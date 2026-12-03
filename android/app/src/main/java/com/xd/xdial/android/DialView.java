@@ -27,6 +27,11 @@ final class DialView extends View {
  private float rotation,elapsed,downX,downY,lastAngle;
  private boolean moved,atStop,manualReturn;
  private long lastFrame;
+ private static final double PRESS_DECAY=.62*2*Math.PI/.3, PRESS_FREQUENCY=2*Math.PI/.3*Math.sqrt(1-.62*.62);
+ private float pressScale=1,pressTarget=1,pressVelocity;
+ private long pressTime;
+ private long feedbackUntil;
+ private final Runnable releasePulse=()->{if(!isPressed()){updatePress(SystemClock.uptimeMillis(),ValueAnimator.areAnimatorsEnabled());pressTarget=1;invalidate();}};
  private final ContentObserver motionObserver=new ContentObserver(new Handler(Looper.getMainLooper())) {
   @Override public void onChange(boolean selfChange){invalidate();}
  };
@@ -49,6 +54,7 @@ final class DialView extends View {
  }
  void show(Phase next,String action){
   if(!action.contentEquals(getContentDescription()))setContentDescription(action);
+  if(SystemClock.uptimeMillis()<feedbackUntil && next!=Phase.ATTENTION)next=Phase.WORKING;
   if(phase==next)return;
   if(isShown() && isAttachedToWindow()){
    if(next==Phase.CONNECTED)performHapticFeedback(android.os.Build.VERSION.SDK_INT>=30?HapticFeedbackConstants.CONFIRM:HapticFeedbackConstants.CONTEXT_CLICK);
@@ -57,12 +63,37 @@ final class DialView extends View {
   phase=next;active=candidate=-1;manualReturn=false;stage=rotation>0?Stage.BACK:Stage.GAP;
   sequence=0;elapsed=0;lastFrame=0;invalidate();
  }
+ void actionStarted(){
+  if(!ValueAnimator.areAnimatorsEnabled())return;
+  feedbackUntil=SystemClock.uptimeMillis()+450;
+  show(Phase.WORKING,getContentDescription().toString());
+ }
  private float scale(){return Math.min(getWidth(),getHeight())*.43f/DISC;}
  private static float cos(float angle){return (float)Math.cos(Math.toRadians(angle));}
  private static float sin(float angle){return (float)Math.sin(Math.toRadians(angle));}
  private static int alpha(int color,int opacity){return (color&0xffffff)|(opacity<<24);}
  private void fill(int color){paint.setStyle(Paint.Style.FILL);paint.setColor(color);}
  private void stroke(int color,float width){paint.setStyle(Paint.Style.STROKE);paint.setColor(color);paint.setStrokeWidth(width);paint.setStrokeCap(Paint.Cap.ROUND);}
+ @Override public void setPressed(boolean pressed){
+  if(pressed!=isPressed()){
+   long now=SystemClock.uptimeMillis();
+   updatePress(now,ValueAnimator.areAnimatorsEnabled());
+   pressTarget=pressed?.955f:1;pressTime=now;invalidate();
+  }
+  super.setPressed(pressed);
+ }
+ private boolean updatePress(long now,boolean motion){
+  if(!motion){pressScale=1;pressVelocity=0;pressTime=now;return false;}
+  if(pressScale==pressTarget && pressVelocity==0)return false;
+  double seconds=(now-pressTime)/1000.0,offset=pressScale-pressTarget;
+  double sine=Math.sin(PRESS_FREQUENCY*seconds),cosine=Math.cos(PRESS_FREQUENCY*seconds),decay=Math.exp(-PRESS_DECAY*seconds);
+  double quadrature=(pressVelocity+PRESS_DECAY*offset)/PRESS_FREQUENCY;
+  double nextOffset=decay*(offset*cosine+quadrature*sine);
+  pressVelocity=(float)(decay*PRESS_FREQUENCY*(quadrature*cosine-offset*sine)-PRESS_DECAY*nextOffset);
+  pressTime=now;pressScale=(float)(pressTarget+nextOffset);
+  if(Math.abs(nextOffset)<.0001 && Math.abs(pressVelocity)<.002){pressScale=pressTarget;pressVelocity=0;return false;}
+  return true;
+ }
  @Override protected void onDraw(Canvas canvas) {
   super.onDraw(canvas);
   boolean motion=ValueAnimator.areAnimatorsEnabled();
@@ -81,7 +112,8 @@ final class DialView extends View {
   int tint=phase==Phase.CONNECTED?0xff259474:phase==Phase.ATTENTION?0xffb66c26:accent;
   int face=lit?tint:dark?0xff39464a:Color.WHITE;
   canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);canvas.scale(unit,unit);
-  if(isPressed() && motion)canvas.scale(.955f,.955f);
+  boolean pressing=updatePress(now,motion);
+  canvas.scale(pressScale,pressScale);
   float width=Math.max(dp(2.5f)/unit,DISC*.028f),ring=DISC+Math.max(dp(9)/unit,DISC*.11f)-width/2;
   fill(alpha(tint,lit?76:phase==Phase.WORKING?51:12));paint.setShadowLayer(.6f,0,0,paint.getColor());canvas.drawCircle(0,0,ring,paint);paint.clearShadowLayer();
   stroke(lit?tint:alpha(ink,phase==Phase.IDLE?18:50),width);canvas.drawCircle(0,0,ring,paint);
@@ -100,7 +132,7 @@ final class DialView extends View {
   stroke(lit?0x61ffffff:alpha(ink,40),dp(1)/unit);canvas.drawCircle(0,0,HUB,paint);
   stroke(lit?Color.WHITE:phase==Phase.WORKING?tint:getResources().getColor(R.color.home_card_accent,getContext().getTheme()),.22f);
   canvas.drawArc(-.88f,-.88f,.88f,.88f,-52,284,false,paint);canvas.drawLine(0,-1,0,-.1f,paint);
-  canvas.restore();if(animating)postInvalidateOnAnimation();
+  canvas.restore();if(animating || pressing)postInvalidateOnAnimation();
  }
  private void drawStop(Canvas canvas,float inner,float outer){canvas.drawLine(cos(STOP)*inner,sin(STOP)*inner,cos(STOP)*outer,sin(STOP)*outer,paint);}
  private float dp(float value){return value*getResources().getDisplayMetrics().density;}
@@ -174,7 +206,11 @@ final class DialView extends View {
   if(phase!=Phase.WORKING && active>=0){manualReturn=rotation>0;active=-1;lastFrame=0;}
   candidate=-1;setPressed(false);getParent().requestDisallowInterceptTouchEvent(false);invalidate();
  }
- @Override public boolean performClick(){super.performClick();return true;}
+ @Override public boolean performClick(){
+  removeCallbacks(releasePulse);
+  if(ValueAnimator.areAnimatorsEnabled()){pressTime=SystemClock.uptimeMillis();pressTarget=.955f;postDelayed(releasePulse,90);invalidate();}
+  super.performClick();return true;
+ }
  @Override protected void onAttachedToWindow(){super.onAttachedToWindow();getContext().getContentResolver().registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),false,motionObserver);}
  @Override protected void onDetachedFromWindow(){
   getContext().getContentResolver().unregisterContentObserver(motionObserver);

@@ -19,6 +19,9 @@ public final class TunnelService extends VpnService {
  private static volatile Libbox_ trafficSource;
  static String homeTrafficTotals(){Libbox_ source=trafficSource;return source==null?"{}":source.trafficTotals();}
  private Network connectedNetwork;
+ private final InitialRecovery initialRecovery=new InitialRecovery();
+ private final TunnelNoticeSession noticeSession=new TunnelNoticeSession();
+ private String observedPath="";
  private boolean endOnNetworkChange(Network next){
   if(!active||settingUp||profileImport!=null||connectedNetwork==null||connectedNetwork.equals(next)||ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER))return false;
   finishProblem(HomeProblem.Kind.NETWORK,"网络已变化，自动连回已关闭");return true;
@@ -73,21 +76,29 @@ public final class TunnelService extends VpnService {
   @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities value) {enqueue(()->{
    if(!network.equals(underlay))return;
    int validated=NetworkCapabilities.NET_CAPABILITY_VALIDATED;
-   if(capabilities!=null && !capabilities.hasCapability(validated) && value.hasCapability(validated)){
+   boolean becameValidated=capabilities!=null && !capabilities.hasCapability(validated) && value.hasCapability(validated);
+   if(becameValidated){
     lifecycle.networkBecameReachable();
    }
-   capabilities=value;observe();
+   capabilities=value;observe(becameValidated);
   });}
   @Override public void onLinkPropertiesChanged(Network network,LinkProperties value) {invalidateImport(network,value,false);observedNetworkRevision.incrementAndGet();enqueue(()->{if(network.equals(underlay)){links=value;observe();}});}
   @Override public void onBlockedStatusChanged(Network network,boolean value) {if(value)invalidateImport(network,null,true);observedNetworkRevision.incrementAndGet();enqueue(()->{if(network.equals(underlay)){blocked=value;observe();}});}
-  @Override public void onLost(Network network) {clearObservation();invalidateImport(network,null,true);observedNetworkRevision.incrementAndGet();enqueue(()->{if(network.equals(underlay)){if(endOnNetworkChange(null))return;underlay=null;links=null;capabilities=null;lifecycle.observeUnderlay("");reconcile();}});}
+  @Override public void onLost(Network network) {clearObservation();invalidateImport(network,null,true);observedNetworkRevision.incrementAndGet();enqueue(()->{if(network.equals(underlay)){if(endOnNetworkChange(null))return;underlay=null;links=null;capabilities=null;updatePath("",false);}});}
  };
  private final ConnectivityManager.NetworkCallback defaultNetwork=new ConnectivityManager.NetworkCallback(){
   @Override public void onAvailable(Network network){enqueue(TunnelService.this::acquireSystemNetwork);}
   @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities value){enqueue(TunnelService.this::acquireSystemNetwork);}
   @Override public void onLost(Network network){enqueue(TunnelService.this::acquireSystemNetwork);}
  };
- @Override public void onCreate(){super.onCreate();connectivity=getSystemService(ConnectivityManager.class);}
+ private PlaceMonitor monitor;
+ private ScheduledFuture<?> surveyTick;
+ private String candidateKey,candidateSSID,candidateCountry;
+ private long candidateMode;
+ private long countryRevision=-1,countryExpiry,countryMode;
+ private String cachedCountry="",countrySSID="";
+ private Libbox_ countryProbe;
+ @Override public void onCreate(){super.onCreate();connectivity=getSystemService(ConnectivityManager.class);monitor=new PlaceMonitor(this);}
  @Override public int onStartCommand(Intent intent,int flags,int id) {
   String action=intent==null?"":intent.getAction();
   if("cancel-import".equals(action)){
@@ -97,7 +108,7 @@ public final class TunnelService extends VpnService {
   }
   final OnlineProfileImport incoming="import-profile".equals(action)?OnlineProfileImport.find(intent.getStringExtra("request")):null;
   if("import-profile".equals(action)&&(incoming==null||incoming.cancelled||active)){if(incoming!=null)incoming.complete();if(!active)stopSelf();return START_NOT_STICKY;}
-  if("stop".equals(action)){cancelPreparation();enqueue(()->{homeProblem=null;state="未连接";finish();});return START_NOT_STICKY;}
+  if("stop".equals(action)){noticeSession.end();cancelPreparation();enqueue(()->{homeProblem=null;state="未连接";finish();});return START_NOT_STICKY;}
   if("switch-scenario".equals(action)){
    final String target=intent.getStringExtra("scenario");final long request=switchRequests.incrementAndGet();
    Libbox_ current=core;if(switching&&current!=null)current.cancelPreparation();
@@ -142,10 +153,12 @@ public final class TunnelService extends VpnService {
    if(active){if(incoming!=null)incoming.complete();return;}
    if(incoming!=null&&incoming.cancelled){incoming.complete();finish();return;}
    homeProblem=null;profileImport=incoming;
+   noticeSession.begin();
    if(stopRequested){state="未连接";finish();return;}
    settingUp="tailscale-setup".equals(action);setupLine=settingUp?intent.getStringExtra("line"):"";tailscaleStatus="";setupMessage="";
    synchronized(ProfileStore.class){active=true;}probeResult="";surveyResult="";lifecycle.requestConnection(true);state="等待可用网络";showNotice(Notice.WAITING);
    if(profileImport!=null){importTimeout=()->{if(profileImport!=null){cancelPreparation();enqueue(()->{state="配置下载超时";finish();});}};mainHandler.postDelayed(importTimeout,35000);}
+   surveyTick=worker.scheduleWithFixedDelay(this::surveyConnected,0,5,TimeUnit.SECONDS);
    acquireSystemNetwork();
   });
   return START_NOT_STICKY;
@@ -206,16 +219,28 @@ public final class TunnelService extends VpnService {
   if(vpnReleaseTimeout!=null){vpnReleaseTimeout.cancel(false);vpnReleaseTimeout=null;}
   if(waitingVpnRelease){try{connectivity.unregisterNetworkCallback(defaultNetwork);}catch(Exception ignored){}waitingVpnRelease=false;}
  }
- private void observe(){
+ private void observe(){observe(false);}
+ private void observe(boolean becameValidated){
   if(underlay==null || links==null || capabilities==null)return;
   boolean usable=!blocked && links.getInterfaceName()!=null && !links.getLinkAddresses().isEmpty() && !links.getDnsServers().isEmpty()
    && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
   // LinkProperties equality includes DNS, addresses and routes; identity stays
   // process-local and is never emitted to logs or sent as product telemetry.
-  lifecycle.observeUnderlay(usable?underlay.toString()+":"+links.toString():"");reconcile();
+  updatePath(usable?underlay.toString()+":"+links.toString():"",becameValidated);
+ }
+ private void updatePath(String path,boolean becameValidated){
+  if(stopRequested||destroyed||!active)return;
+  if(path.isEmpty()&&!observedPath.isEmpty()&&coreEpoch!=0&&connectedNetwork==null&&!settingUp&&profileImport==null&&!ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER)){finishProblem(HomeProblem.Kind.NETWORK,"首次连接时网络已断开");return;}
+  observedPath=path;lifecycle.observeUnderlay(path);
+  if(initialRecovery.waiting()){
+   if(!ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER)){finishProblem(HomeProblem.Kind.NETWORK,"网络变化后自动连回已关闭");return;}
+   if(!initialRecovery.recovered(path,becameValidated))return;
+   lifecycle.networkBecameReachable();
+  }
+  reconcile();
  }
  private void reconcile(){
-  if(destroyed || !active)return;
+  if(destroyed || stopRequested || !active || initialRecovery.waiting())return;
   try {
    JSONObject snapshot=new JSONObject(lifecycle.snapshot());long epoch=snapshot.getLong("epoch");
    if(core!=null && coreEpoch!=epoch)stopCore();
@@ -226,19 +251,37 @@ public final class TunnelService extends VpnService {
    if(attempt!=0)connect(attempt);
   }catch(Exception error){finishProblem(HomeProblem.Kind.SESSION,"连接状态异常，请重新连接");}
  }
- private void connect(final long epoch){
-  state="正在连接";probeResult="";coreEpoch=epoch;showNotice(profileImport!=null?Notice.IMPORTING:settingUp?Notice.SETUP:Notice.CONNECTING);
-  String stage="配置读取";HomeProblem.Kind kind=HomeProblem.Kind.PROFILE;
-  try {
-
+ private String currentSSID(){
    String ssid="";
-   if(capabilities!=null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED) {
+   try{if(capabilities!=null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED) {
     android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
     android.net.wifi.WifiInfo info=wifi.getConnectionInfo();
     if(info!=null && info.getSSID()!=null && !android.net.wifi.WifiManager.UNKNOWN_SSID.equals(info.getSSID())) {
      ssid=info.getSSID();if(ssid.startsWith("\"") && ssid.endsWith("\"")) ssid=ssid.substring(1,ssid.length()-1);
     }
-   }
+   }}catch(SecurityException unavailable){return "";}
+   return ssid;
+ }
+ private boolean waitForWifiName(MobileSelection selection,String key){
+  return key.isEmpty() && selection.hasWifiRules() && capabilities!=null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED
+    && android.provider.Settings.Secure.getInt(getContentResolver(),android.provider.Settings.Secure.LOCATION_MODE,0)!=0;
+ }
+ private void bindProtector(Libbox_ runtime,Network captured)throws Exception{
+   runtime.setSocketProtector(fd->{
+    try{
+     if(!protect((int)fd))throw new IllegalStateException("Socket protection denied");
+     try(ParcelFileDescriptor duplicate=ParcelFileDescriptor.fromFd((int)fd)){captured.bindSocket(duplicate.getFileDescriptor());}
+     protectedSockets.incrementAndGet();
+    }catch(Exception error){protectionFailures.incrementAndGet();throw error;}
+   });
+ }
+ private void connect(final long epoch){
+  state="正在连接";probeResult="";coreEpoch=epoch;showNotice(profileImport!=null?Notice.IMPORTING:settingUp?Notice.SETUP:Notice.CONNECTING);
+  String stage="配置读取";HomeProblem.Kind kind=HomeProblem.Kind.PROFILE;
+  try {
+
+   String ssid=currentSSID();
    String profile=profileImport==null?new ProfileStore(this).load():Libbox.profileLibraryRuntime(profileImport.library);
    kind=HomeProblem.Kind.NETWORK;stage="系统网络";
    final Network captured=underlay;
@@ -261,13 +304,7 @@ public final class TunnelService extends VpnService {
    });
    core.setSecureStateStore(new IdentityStore(this));
    core.setStablePacketIngress(!settingUp);
-   core.setSocketProtector(fd->{
-    try{
-     if(!protect((int)fd))throw new IllegalStateException("Socket protection denied");
-     try(ParcelFileDescriptor duplicate=ParcelFileDescriptor.fromFd((int)fd)){captured.bindSocket(duplicate.getFileDescriptor());}
-     protectedSockets.incrementAndGet();
-    }catch(Exception error){protectionFailures.incrementAndGet();throw error;}
-   });
+   bindProtector(core,captured);
    JSONArray snapshots = new JSONArray();
    JSONObject facts = new JSONObject();
    facts.put("mtu", nic.getMTU());
@@ -294,9 +331,9 @@ public final class TunnelService extends VpnService {
    if(!settingUp){
     kind=HomeProblem.Kind.NETWORK;
     final long observationRevision=observedNetworkRevision.get();
-    MobileSelection selection=MobileSelection.get(this);long survey=selection.beginSurvey();String country="";
+    MobileSelection selection=MobileSelection.get(this);long mode=selection.modeRevision(),survey=selection.beginSurvey();String country="";
     homeObservation="checking";selectionRevision++;
-    boolean queried=selection.needsCountry(ssid);long beforeSurvey=protectedSockets.get();
+    String key=selection.surveyKey(ssid);boolean waitWifi=selection.needsCountry(key)&&waitForWifiName(selection,key);boolean queried=!waitWifi&&selection.needsCountry(key);long beforeSurvey=protectedSockets.get();
     if(queried){
      stage="观察网络地区";state="正在判断网络地区";
      try{country=core.probeAndroidUnderlayCountry(systemDNS.toString(),6000);}
@@ -307,10 +344,12 @@ public final class TunnelService extends VpnService {
     // observation, so a result from a departed network cannot select a scene.
     if(observationRevision!=observedNetworkRevision.get()||!links.equals(connectivity.getLinkProperties(captured)))throw new java.net.SocketException("Underlay changed during survey");
     kind=HomeProblem.Kind.PROFILE;stage="选择场景";
-    selection.observeBeforeConnect(survey,ssid,country);
+    if(!ssid.equals(currentSSID()))throw new java.net.SocketException("Wi-Fi changed during survey");
+    key=selection.surveyKey(ssid);if(!waitWifi || !key.isEmpty())selection.observeBeforeConnect(survey,key,country);
     profile=ScenarioSubscriptions.runtime(new ProfileStore(this).load());
     surveyResult=queried?(country.isEmpty()?"网络地区未查到，保留场景":"网络地区："+country):"";
-    homeObservation=selection.observation(ssid,country);
+    if(queried&&mode==selection.modeRevision())cacheCountry(country,ssid,observationRevision,mode);
+    homeObservation=waitWifi&&key.isEmpty()?"wifi_pending":selection.observation(key,country);
     if(observationRevision!=observedNetworkRevision.get())clearObservation();else selectionRevision++;
     android.util.Log.i("XDialSurvey","queried="+queried+" found="+!country.isEmpty()+" protected="+(protectedSockets.get()-beforeSurvey));
     state="正在连接";
@@ -358,12 +397,18 @@ public final class TunnelService extends VpnService {
    awaitReady(epoch,profile,systemDNS.toString(),SystemClock.elapsedRealtime()+30000);
   }catch(Exception error){
    if(profileImport!=null){state="配置下载未完成，原配置保留";finish();return;}
-   attemptFailed(epoch,kind,error instanceof java.net.SocketException,stage+"失败（"+error.getClass().getSimpleName()+"）");
+   attemptFailed(epoch,kind,error instanceof java.net.SocketException||error instanceof java.net.SocketTimeoutException,stage+"失败（"+error.getClass().getSimpleName()+"）");
   }
  }
  private void attemptFailed(long epoch,HomeProblem.Kind kind,boolean retryable,String message){
   stopCore();
   if(stopRequested){state="未连接";finish();return;}
+  if(retryable&&connectedNetwork==null&&!settingUp&&profileImport==null){
+   if(!ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER)){finishProblem(kind,message);return;}
+   lifecycle.completeAttempt(epoch,false,true,SystemClock.elapsedRealtime());initialRecovery.waitForChange(observedPath);
+   if(tunnel!=null){try{tunnel.close();}catch(java.io.IOException ignored){}tunnel=null;}
+   state="等待网络恢复";showNotice(Notice.WAITING);return;
+  }
   if(retryable&&!settingUp&&profileImport==null&&!ConnectionOptions.enabled(this,ConnectionOptions.RETRY)){finishProblem(kind,message+" · 自动重试已关闭");return;}
   lifecycle.completeAttempt(epoch,false,retryable,SystemClock.elapsedRealtime());
   try{
@@ -390,6 +435,7 @@ public final class TunnelService extends VpnService {
   try{
    if(core.androidSessionReady(profile)){
     coreReady=true;MobileSelection.get(this).connected(true);lifecycle.completeAttempt(epoch,true,false,SystemClock.elapsedRealtime());connectedNetwork=underlay;trafficSource=core;connectedSince=SystemClock.elapsedRealtime();state="已连接";showNotice(Notice.CONNECTED);
+    runningScenario(new JSONObject(profile),false);
     Libbox_ committed=core;String base=getNoBackupFilesDir().getAbsolutePath();
     probes.execute(()->{try{android.util.Log.i("XDialRuleRefresh",committed.refreshAndroidRuleSets(profile,systemDNS,base));}catch(Exception ignored){/* Valid cache and traffic remain usable. */}});
     return;
@@ -397,6 +443,70 @@ public final class TunnelService extends VpnService {
    if(SystemClock.elapsedRealtime()>=deadline){attemptFailed(epoch,HomeProblem.Kind.EXIT,true,"出口连接超时");return;}
    state="正在验证出口连接";showNotice(Notice.VERIFYING);statusRefresh=worker.schedule(()->awaitReady(epoch,profile,systemDNS,deadline),1000,TimeUnit.MILLISECONDS);
   }catch(Exception error){finishProblem(HomeProblem.Kind.EXIT,"出口未就绪，请检查 Tailscale 登录、授权和节点状态");}
+ }
+ private void publishObservation(String value){if(!value.equals(homeObservation)){homeObservation=value;selectionRevision++;}}
+ private void runningScenario(JSONObject profile,boolean liveSwitch){
+  String id=profile.optString("active_scenario_id");
+  if(liveSwitch?noticeSession.switched(id):noticeSession.ready(id)){
+   ConnectionAlerts.scenario(this,HomeCard.byId(profile.optJSONArray("scenarios"),id).optString("name"));
+  }
+ }
+ private boolean candidateCurrent(MobileSelection selection)throws Exception{
+  return candidateKey==null||(selection.modeRevision()==candidateMode&&selection.snapshot().getBoolean("automatic")
+   &&candidateSSID.equals(currentSSID())&&candidateKey.equals(selection.surveyKey(candidateSSID))
+   &&(candidateCountry.isEmpty()||!Places.enabled(this)||SystemClock.elapsedRealtime()<countryExpiry)
+   &&links!=null&&links.equals(connectivity.getLinkProperties(underlay)));
+ }
+ private void surveyConnected(){
+  try{
+   boolean traffic=active&&!destroyed&&!stopRequested&&!settingUp&&profileImport==null;
+   if(!traffic){monitor.reconcile(false);return;}
+   MobileSelection selection=MobileSelection.get(this);
+   boolean automatic=selection.snapshot().getBoolean("automatic");monitor.reconcile(coreReady&&automatic&&Places.enabled(this));
+   if(!automatic){
+    if(countryProbe!=null){countryProbe.cancelPreparation();countryProbe=null;}
+    publishObservation("");return;
+   }
+   if(!coreReady||switching||blocked||underlay==null||links==null)return;
+   long revision=observedNetworkRevision.get(),request=switchRequests.get(),mode=selection.modeRevision();
+   String ssid=currentSSID(),key=selection.surveyKey(ssid),country="";
+   if(selection.needsCountry(key)){
+    if(waitForWifiName(selection,key)){publishObservation("wifi_pending");return;}
+    if(countryRevision!=revision||countryMode!=mode||!countrySSID.equals(ssid)||(Places.enabled(this)&&SystemClock.elapsedRealtime()>=countryExpiry)){
+     publishObservation("checking");
+     if(countryProbe==null)probeCountry(selection,underlay,ssid,revision,mode);
+     return;
+    }
+    country=cachedCountry;
+   }
+   synchronized(selection){
+    if(!switchCurrent(request,coreEpoch,revision)||mode!=selection.modeRevision()||!ssid.equals(currentSSID())
+      ||!key.equals(selection.surveyKey(ssid))||!links.equals(connectivity.getLinkProperties(underlay)))return;
+    switchToken=selection.proposeSurvey(selection.beginSurvey(),key,country);
+   }
+   if(switchToken==0){publishObservation(selection.observation(key,country));return;}
+   publishObservation("checking");candidateKey=key;candidateSSID=ssid;candidateCountry=country;candidateMode=mode;
+   prepareSwitch(request,revision,selection);
+  }catch(Exception failure){if(!switching)publishObservation("unknown");}
+ }
+ private void cacheCountry(String country,String ssid,long revision,long mode){
+  cachedCountry=country;countrySSID=ssid;countryRevision=revision;countryMode=mode;
+  countryExpiry=SystemClock.elapsedRealtime()+(country.isEmpty()?30000:300000);
+ }
+ private void probeCountry(MobileSelection selection,Network network,String ssid,long revision,long mode)throws Exception{
+  Libbox_ probe=Libbox.new_(null);bindProtector(probe,network);
+  probe.setNetworkInterfaces(sessionInterfaces);probe.setDefaultInterface(sessionInterface,sessionInterfaceIndex);
+  String dns=sessionDNS;countryProbe=probe;
+  probes.execute(()->{
+   String observed="";try{observed=probe.probeAndroidUnderlayCountry(dns,6000);}catch(Exception ignored){}
+   final String result=observed;
+   enqueue(()->{
+    if(countryProbe!=probe)return;countryProbe=null;
+    if(!stopRequested&&coreReady&&network.equals(underlay)&&revision==observedNetworkRevision.get()&&mode==selection.modeRevision()){
+     cacheCountry(result,ssid,revision,mode);surveyConnected();
+    }
+   });
+  });
  }
  private boolean switchCurrent(long request,long epoch,long networkRevision){
   return !destroyed&&!stopRequested&&active&&core!=null&&coreReady&&coreEpoch==epoch
@@ -407,22 +517,28 @@ public final class TunnelService extends VpnService {
   abortSwitch();
   if(core==null||!coreReady||settingUp){state="请等待连接就绪后选择场景";return;}
   try{
-   MobileSelection selection=MobileSelection.get(this);switchToken=selection.proposeConnected(target);
+   MobileSelection selection=MobileSelection.get(this);switchToken=selection.proposeConnected(target);clearObservation();
    if(switchToken==0){selectionRevision++;state="已连接 · 手动选择";return;}
+   prepareSwitch(request,observedNetworkRevision.get(),selection);
+  }catch(Exception failure){abortSwitch();if(!stopRequested)state="场景准备失败 · 原连接继续使用";}
+ }
+ private void prepareSwitch(long request,long revision,MobileSelection selection){
+  try{
    // A no-op above leaves the drain timer intact; a real candidate first
    // retires the retained source so only two generations can own leases.
    if(retireSwitch!=null){retireSwitch.cancel(false);retireSwitch=null;}
    core.retireCommittedSwitch();
    String profile=selection.candidate(switchToken);
    if(core.androidSwitchRequiresReconnect(profile)){
-    if(stopRequested||request!=switchRequests.get()){abortSwitch();return;}
-    selection.commitReconnect(switchToken);switchToken=0;selectionRevision++;
+    if(!switchCurrent(request,coreEpoch,revision)||!candidateCurrent(selection)){abortSwitch();return;}
+    String target=new JSONObject(profile).getString("active_scenario_id");
+    selection.commitReconnect(switchToken);switchToken=0;selectionRevision++;noticeSession.reconnect(target);
     state="线路身份变化，正在重新连接";stopCore();
     if(tunnel!=null){tunnel.close();tunnel=null;}logTunnelOwnership("switch-reconnect");
     if(stopRequested){state="未连接";finish();return;}
     lifecycle.requestConnection(false);lifecycle.requestConnection(true);reconcile();return;
    }
-   final long epoch=coreEpoch,revision=observedNetworkRevision.get();switching=true;
+   final long epoch=coreEpoch;switching=true;
    state="正在准备场景 · 原连接继续使用";logTunnelOwnership("switch-preparing");
    core.prepareAndroidSwitch(profile,sessionDNS,getNoBackupFilesDir().getAbsolutePath(),sessionInterfaces,sessionInterface,sessionInterfaceIndex);
    awaitSwitch(request,epoch,revision,profile,SystemClock.elapsedRealtime()+30000);
@@ -435,13 +551,18 @@ public final class TunnelService extends VpnService {
  private void awaitSwitch(long request,long epoch,long revision,String profile,long deadline){
   if(!switchCurrent(request,epoch,revision)){abortSwitch();if(!stopRequested)state="场景准备已取消 · 原连接继续使用";return;}
   try{
+   MobileSelection selection=MobileSelection.get(this);
+   if(!candidateCurrent(selection))throw new java.io.InterruptedIOException("Stale observation");
    if(!core.androidPreparedSwitchReady(profile)){
     if(SystemClock.elapsedRealtime()>=deadline)throw new java.io.IOException("Candidate readiness timeout");
     switchRefresh=worker.schedule(()->awaitSwitch(request,epoch,revision,profile,deadline),500,TimeUnit.MILLISECONDS);return;
    }
-   if(!switchCurrent(request,epoch,revision))throw new java.io.InterruptedIOException("Stale candidate");
-   MobileSelection.get(this).commitConnected(switchToken,core);
+   if(!switchCurrent(request,epoch,revision)||!candidateCurrent(selection))throw new java.io.InterruptedIOException("Stale candidate");
+   JSONObject committedProfile=new JSONObject(profile);
+   selection.commitConnected(switchToken,core);
+   runningScenario(committedProfile,true);
    switchToken=0;switching=false;switchRefresh=null;selectionRevision++;state="已连接";event("场景切换完成");logTunnelOwnership("switch-committed");
+   if(candidateKey!=null){publishObservation(selection.observation(candidateKey,candidateCountry));candidateKey=null;}
    final Libbox_ committed=core;
    retireSwitch=worker.schedule(()->{retireSwitch=null;if(core==committed)try{committed.retireCommittedSwitch();logTunnelOwnership("switch-retired");}catch(Exception error){finishProblem(HomeProblem.Kind.SCENE,"场景清理异常，请重新连接");}},1,TimeUnit.SECONDS);
    String dns=sessionDNS,base=getNoBackupFilesDir().getAbsolutePath();
@@ -450,6 +571,7 @@ public final class TunnelService extends VpnService {
   catch(Exception failure){abortSwitch();if(!stopRequested)state="场景切换失败 · 原连接继续使用";}
  }
  private void abortSwitch(){
+  candidateKey=null;
   if(switchRefresh!=null){switchRefresh.cancel(false);switchRefresh=null;}
   if(switchToken!=0){
    if(core!=null)try{core.abortPreparedSwitch();}catch(Exception ignored){}
@@ -468,6 +590,7 @@ public final class TunnelService extends VpnService {
   }catch(Exception ignored){}
  }
  private void stopCore(){
+  if(countryProbe!=null){countryProbe.cancelPreparation();countryProbe=null;}countryRevision=-1;
   connectedSince=0;
   if(coreReady&&!destroyed&&!stopRequested)showNotice(Notice.CONNECTING);
   trafficSource=null;
@@ -479,7 +602,9 @@ public final class TunnelService extends VpnService {
   try{MobileSelection.get(this).connected(false);}catch(Exception ignored){}
  }
  private void cleanup(){
-  connectedNetwork=null;
+  noticeSession.end();
+  if(surveyTick!=null){surveyTick.cancel(false);surveyTick=null;}monitor.reconcile(false);
+  connectedNetwork=null;initialRecovery.cancel();observedPath="";coreEpoch=0;
   if(importTimeout!=null){mainHandler.removeCallbacks(importTimeout);importTimeout=null;}
   stopWaitingForVpnRelease();
   lifecycle.requestConnection(false);if(retry!=null){retry.cancel(false);retry=null;}
@@ -501,11 +626,12 @@ public final class TunnelService extends VpnService {
   android.util.Log.i("XDialLifecycle","phase="+phase+" tun_descriptors="+count);
  }
  private void finishProblem(HomeProblem.Kind kind,String message){
+  if(noticeSession.end())ConnectionAlerts.disconnected(this,false);
   if(!settingUp&&profileImport==null){homeProblem=new HomeProblem(kind,message);event(kind.title);}
   state=message;finish();
  }
  private void finish(){showNotice(Notice.STOPPING);try{cleanup();}finally{removeNotification();stopSelf();}}
  private void cancelPreparation(){stopRequested=true;showNotice(Notice.STOPPING);OnlineProfileImport request=profileImport;if(request!=null)request.cancelled=true;switchRequests.incrementAndGet();Libbox_ preparing=core;if(preparing!=null)preparing.cancelPreparation();}
- @Override public void onRevoke(){cancelPreparation();enqueue(()->{finishProblem(HomeProblem.Kind.VPN,"VPN 授权已撤销");});}
- @Override public void onDestroy(){destroyed=true;cancelPreparation();probes.shutdownNow();worker.execute(this::cleanup);worker.shutdown();super.onDestroy();}
+ @Override public void onRevoke(){if(noticeSession.end())ConnectionAlerts.disconnected(this,true);cancelPreparation();enqueue(()->{finishProblem(HomeProblem.Kind.VPN,"VPN 授权已撤销");});}
+ @Override public void onDestroy(){noticeSession.end();destroyed=true;cancelPreparation();probes.shutdownNow();worker.execute(()->{try{cleanup();}finally{monitor.close();}});worker.shutdown();super.onDestroy();}
 }

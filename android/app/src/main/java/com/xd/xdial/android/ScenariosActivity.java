@@ -22,7 +22,7 @@ public final class ScenariosActivity extends LocalizedActivity {
   scroll.setOnApplyWindowInsetsListener((v,insets)->{if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom);}else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
   new SettingsForm(page,dark).navigation(local("编辑场景","Edit Scenario"),local("线路与规则","Lines & Rules"),this::leave);
   status=new TextView(this);page.addView(status);content=new LinearLayout(this);content.setOrientation(1);page.addView(content);setContentView(scroll);form=new SettingsForm(content,dark);
-  try{employeeLocked=new ProfileStore(this).catalog().enabled();Draft retained=(Draft)getLastNonConfigurationInstance();if(retained!=null){original=retained.original;draft=retained.text;editing=retained.id;}else{original=new ProfileStore(this).load();draft=original;editing=getIntent().getStringExtra("scene");if(editing==null)editing="";}render();if(state==null&&getIntent().getBooleanExtra("create",false)){JSONObject view=new JSONObject(Libbox.scenarioEditor(draft,""));ScenarioSubscriptions.choices(new JSONObject(draft),view.getJSONArray("lines"));textDialog(local("新建场景","New scenario"),"",name->chooseLine(view,line->apply(new JSONObject().put("action","create").put("name",name).put("line_id",line))));}}
+  try{employeeLocked=new ProfileStore(this).catalog().enabled();Draft retained=(Draft)getLastNonConfigurationInstance();if(retained!=null){original=retained.original;draft=retained.text;editing=retained.id;}else{original=new ProfileStore(this).load();draft=original;editing=getIntent().getStringExtra("scene");if(editing==null)editing="";}render();if(state==null&&getIntent().getBooleanExtra("create",false))chooseTemplate();}
   catch(Exception error){status.setText(local("无法读取配置库，请先导入配置后重试。","Couldn’t read the profile library. Import a profile and try again."));}
  }
  @Override public Object onRetainNonConfigurationInstance(){return new Draft(original,draft,editing);}
@@ -37,7 +37,7 @@ public final class ScenariosActivity extends LocalizedActivity {
  private JSONObject command(String action)throws Exception{return new JSONObject().put("action",action).put("id",editing);}
  private void apply(JSONObject command){
   if(!editable())return;
-  try{draft=Libbox.editScenario(ScenarioSubscriptions.forEdit(draft,command.optString("line_id")),command.toString());if(command.optString("action").equals("create")){JSONArray scenes=new JSONObject(Libbox.scenarioEditor(draft,"")).getJSONArray("scenarios");editing=scenes.getJSONObject(scenes.length()-1).getString("id");}else if(command.optString("action").equals("delete"))editing="";render();}
+  try{draft=Libbox.editScenario(ScenarioSubscriptions.forEdit(draft,command.optString("line_id")),command.toString());if(command.optString("action").equals("delete"))editing="";render();}
   catch(Exception error){status.setText(local("无法修改：请检查名称、可用出口和规则引用。删除前请切换到其它场景，并清除它的自动条件；调整顺序前请改用列表顺序。草稿保留。","Check the name, available exits, and rule references. Before deleting a scenario, select another one and clear the automatic conditions on the scenario you want to delete. To reorder rules, switch to list order first. Your draft is unchanged."));}
  }
  private interface Value {void accept(String value)throws Exception;}
@@ -47,7 +47,58 @@ public final class ScenariosActivity extends LocalizedActivity {
   AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(name).setNegativeButton(local("取消","Cancel"),null).setPositiveButton(local("确定","OK"),null).create();
   dialog.setOnShowListener(d->{dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{done.accept(name.getText().toString());dialog.dismiss();}catch(Exception e){name.setError(local("无法读取选择，请重新打开编辑器","Couldn’t read the selection. Reopen the editor."));}});});dialog.show();
  }
- private void chooseLine(JSONObject view,Value done){chooseExit(view,null,null,done);}
+ private void chooseTemplate(){
+  if(!editable())return;
+  if(employeeLocked){status.setText(employeeMessage());return;}
+  try{
+   ScenarioTemplates templates=new ScenarioTemplates(draft);ScenarioTemplates.Kind[] kinds=ScenarioTemplates.Kind.values();
+   String[] titles=new String[kinds.length];for(int index=0;index<kinds.length;index++)titles[index]=local(kinds[index].chinese,kinds[index].english);
+   ArrayAdapter<String> choices=new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,titles){
+    @Override public boolean areAllItemsEnabled(){return false;}
+    @Override public boolean isEnabled(int position){return templates.available(kinds[position]);}
+    @Override public View getView(int position,View recycled,ViewGroup parent){View row=super.getView(position,recycled,parent);row.setEnabled(isEnabled(position));row.setAlpha(isEnabled(position)?1f:.45f);return row;}
+   };
+   new AlertDialog.Builder(this).setTitle(local("新建场景","New scenario")).setAdapter(choices,(dialog,index)->{
+    if(!editable()||employeeLocked||!templates.available(kinds[index]))return;
+    try{JSONObject next=templates.create(kinds[index],titles[index]);JSONArray scenes=next.getJSONArray("scenarios");editing=scenes.getJSONObject(scenes.length()-1).getString("id");draft=next.toString();render();}
+    catch(Exception failure){status.setText(local("未能创建场景，请检查配置中的线路和规则。","Could not create the scenario. Check the profile’s lines and rules."));}
+   }).setNegativeButton(local("取消","Cancel"),null).show();
+  }catch(JSONException invalid){status.setText(local("无法读取场景模板。","Could not read scenario templates."));}
+ }
+ static void addScenario(LinesRulesActivity host){
+  if(TunnelService.active||TunnelService.settingUp)return;
+  try{
+   EmployeeCatalog catalog=new ProfileStore(host).catalog();String expected=catalog.full();
+   ScenarioTemplates templates=new ScenarioTemplates(expected);
+   PopupMenu menu=host.newAddMenu();
+   for(ScenarioTemplates.Kind kind:ScenarioTemplates.Kind.values()){
+    String title=host.t(kind.chinese,kind.english);
+    menu.getMenu().add(title).setEnabled(templates.available(kind)).setOnMenuItemClickListener(item->{
+     Runnable create=()->persistTemplate(host,expected,templates,kind,title,catalog.enabled());
+     if(catalog.enabled())new AlertDialog.Builder(host).setTitle(host.t("新建个人场景？","Create a personal scenario?"))
+      .setMessage(host.t("创建后切换到全部场景，公司目录的四个场景保持不变。","Creating this scenario switches to All Scenarios. The four employee scenarios stay unchanged."))
+      .setNegativeButton(host.t("取消","Cancel"),null).setPositiveButton(host.t("创建","Create"),(dialog,which)->create.run()).show();
+     else create.run();return true;
+    });
+   }
+   menu.show();
+  }catch(Exception failure){Toast.makeText(host,host.t("无法读取场景模板。","Could not read scenario templates."),Toast.LENGTH_LONG).show();host.reload();}
+ }
+ private static void persistTemplate(LinesRulesActivity host,String expected,ScenarioTemplates templates,ScenarioTemplates.Kind kind,String title,boolean switchCatalog){
+  boolean saved=false;
+  try{
+   String draft=templates.create(kind,title).toString();
+   synchronized(MobileSelection.class){synchronized(ProfileStore.class){
+    MobileSelection.saveScenarioDraft(host,expected,draft);saved=true;
+    if(switchCatalog)MobileSelection.setEmployeeCatalog(host,false);
+   }}
+  }catch(Exception failure){
+   String message=saved?host.t("场景已保存，请切换到全部场景查看。","Scenario saved. Switch to All Scenarios to see it."):
+    host.t("未创建场景。请确认已断开连接，并从刷新后的列表重试。","Scenario not created. Disconnect and try again from the refreshed list.");
+   Toast.makeText(host,message,Toast.LENGTH_LONG).show();
+  }
+  host.reload();
+ }
  private void chooseExit(JSONObject view,String current,String first,Value done){
   try{PopupMenu menu=new PopupMenu(this,pickerAnchor==null?content:pickerAnchor,Gravity.END);if(android.os.Build.VERSION.SDK_INT>=29)menu.setForceShowIcon(true);java.util.ArrayList<String> ids=new java.util.ArrayList<>();if(first!=null){ids.add("");menu.getMenu().add(1,1,1,first);}JSONObject profile=new JSONObject(draft);JSONArray lines=view.getJSONArray("lines");
    for(int pos=0;pos<lines.length();pos++){JSONObject item=lines.getJSONObject(pos);if(!item.optBoolean("enabled"))continue;String id=item.getString("id");JSONObject line=HomeCard.byId(profile.optJSONArray("lines"),id);String type=line.optString("type");if(type.equals("vpn")&&(line.optString("vpn_server").trim().isEmpty()||line.optString("vpn_username").trim().isEmpty()||line.optString("vpn_password").isEmpty()))continue;if(type.equals("tailscale")&&(!line.optBoolean("tailscale_authenticated")||!local("跟随默认","Follow default").equals(first)&&line.optString("tailscale_exit_node").trim().isEmpty()))continue;ids.add(id);menu.getMenu().add(1,ids.size(),ids.size(),exitLabel(item)).setIcon(type.equals("vpn")?R.drawable.home_office:id.equals("direct")||type.equals("direct")?R.drawable.exit_direct:R.drawable.settings_globe);}
@@ -65,7 +116,7 @@ public final class ScenariosActivity extends LocalizedActivity {
   content.removeAllViews();group=null;JSONObject view=new JSONObject(Libbox.scenarioEditor(draft,editing));ScenarioSubscriptions.choices(new JSONObject(draft),view.getJSONArray("lines"));
   status.setText(TunnelService.active?local("连接期间只可查看。","Read-only while connected."):draft.equals(original)?local("修改只影响场景，不改变来源线路和规则。","Changes affect only this scenario, not its source lines or rules."):local("草稿尚未保存；当前连接场景保持不变。","Your draft hasn’t been saved. The selected scenario is unchanged."));
   if(!draft.equals(original))button(content,local("保存修改","Save changes"),()->{if(!editable()||draft.equals(original))return;try{MobileSelection.saveScenarioDraft(this,original,draft);original=new ProfileStore(this).load();draft=original;render();status.setText(local("场景已保存，当前选择保持不变。","Scenario saved. Your selection is unchanged."));}catch(Exception error){status.setText(local("保存失败或配置已变化。草稿保留，请返回后重新打开；原配置不会被覆盖。","Couldn’t save, or the profile has changed. Your draft is still here. Go back and reopen the editor; the original profile will not be overwritten."));}});
-  if(editing.isEmpty()&&!employeeLocked)button(content,local("新建场景","New scenario"),()->textDialog(local("新建场景","New scenario"),"",name->chooseLine(view,line->apply(new JSONObject().put("action","create").put("name",name).put("line_id",line)))));
+  if(editing.isEmpty()&&!employeeLocked)button(content,local("新建场景","New scenario"),this::chooseTemplate);
   JSONArray scenes=view.getJSONArray("scenarios"),lines=view.getJSONArray("lines"),rules=view.getJSONArray("rules");
   if(editing.isEmpty())for(int i=0;i<scenes.length();i++){JSONObject item=scenes.getJSONObject(i);String id=item.getString("id");button(content,label(item)+(id.equals(view.getString("selected"))?local(" · 当前选择"," · Selected"):"")+(id.equals(editing)?local(" · 正在编辑"," · Editing"):""),()->{editing=id;try{render();}catch(Exception e){status.setText(local("无法读取场景，请重新打开。","Couldn’t read the scenario. Reopen the editor."));}});}
   JSONObject scene=view.optJSONObject("scenario");if(scene==null)return;

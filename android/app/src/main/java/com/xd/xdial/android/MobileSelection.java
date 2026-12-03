@@ -14,10 +14,23 @@ final class MobileSelection {
  private final ScenarioController controller;
  private final EmployeeCatalog catalog;
  private final String fullProfile;
+ private final String placePrefix=java.util.UUID.randomUUID().toString()+":";
+ private final java.util.Set<String> choices=new java.util.HashSet<>();
+ private long modeRevision;
+ private boolean wifiRules;
+ boolean hasWifiRules(){return wifiRules;}
  private MobileSelection(Context context) throws Exception {
   this.context=context.getApplicationContext();
   catalog=new ProfileStore(context).catalog();fullProfile=catalog.full();
-  String profile=catalog.controllerProfile();
+  JSONObject draft=new JSONObject(catalog.controllerProfile());
+  org.json.JSONArray scenarios=draft.getJSONArray("scenarios");
+  for(int index=0;index<scenarios.length();index++){
+   JSONObject scene=scenarios.getJSONObject(index);String id=scene.getString("id");choices.add(id);
+   org.json.JSONArray names=scene.optJSONArray("match_ssids");if(names==null)scene.put("match_ssids",names=new org.json.JSONArray());
+   for(int pos=0;pos<names.length();pos++)if(!names.optString(pos).trim().isEmpty())wifiRules=true;
+   names.put(placePrefix+id);
+  }
+  String profile=draft.toString();
   JSONObject regions=new JSONObject(profile).optJSONObject("region_scenarios");
   controller=Libbox.newScenarioController(profile,regions==null?"{}":regions.toString(),
     new JSONObject(profile).optBoolean("mobile_automatic",context.getSharedPreferences("selection",0).getBoolean("automatic",true)));
@@ -39,7 +52,9 @@ final class MobileSelection {
  synchronized void connected(boolean value) throws Exception {controller.setConnected(value);}
  synchronized void automatic(boolean enabled) throws Exception {
   boolean previous=snapshot().getBoolean("automatic");
-  controller.setAutomatic(enabled);
+  JSONObject pending=snapshot().optJSONObject("pending");
+  if(!enabled&&pending!=null&&pending.optBoolean("automatic"))controller.abort(pending.getLong("token"));
+  controller.setAutomatic(enabled);modeRevision++;
   try {
    JSONObject saved=new JSONObject(new ProfileStore(context).load());saved.put("mobile_automatic",enabled);
    new ProfileStore(context).saveSelection(saved.toString());
@@ -88,11 +103,24 @@ final class MobileSelection {
  static final class SelectionRollbackException extends Exception {
   SelectionRollbackException(Exception cause){super(cause);}
  }
+ synchronized long modeRevision(){return modeRevision;}
+ synchronized String surveyKey(String ssid)throws Exception {
+  JSONObject state=snapshot();if(state.getBoolean("automatic")&&Places.enabled(context)){
+   String id=Places.match(context,state.getJSONArray("choices"));if(choices.contains(id))return placePrefix+id;
+  }
+  return ssid;
+ }
+ synchronized long proposeSurvey(long ticket,String key,String country)throws Exception {
+  JSONObject result=new JSONObject(controller.completeSurvey(ticket,key,country,SystemClock.elapsedRealtime()));
+  JSONObject pending=result.optJSONObject("pending");return pending==null||!pending.optBoolean("automatic")?0:pending.getLong("token");
+ }
  synchronized String observation(String ssid,String country)throws Exception {
   JSONObject state=snapshot();if(!state.optBoolean("automatic"))return "";
   JSONObject scoped=new JSONObject(catalog.controllerProfile());String selected=state.getString("selected");
+  if(ssid.startsWith(placePrefix))return ssid.equals(placePrefix+selected)?"place":"unknown";
   org.json.JSONArray names=HomeCard.byId(scoped.optJSONArray("scenarios"),selected).optJSONArray("match_ssids");
   for(int pos=0;!ssid.isEmpty()&&names!=null&&pos<names.length();pos++)if(ssid.trim().equals(names.optString(pos).trim()))return "wifi";
+  if(!controller.needsCountrySurvey(ssid))return "unknown";
   JSONObject regions=scoped.optJSONObject("region_scenarios");String code=country.toUpperCase(java.util.Locale.ROOT);
   return code.matches("[A-Z]{2}")&&regions!=null&&selected.equals(regions.optString(code,regions.optString("*")))?"region:"+code:"unknown";
  }

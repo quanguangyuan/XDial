@@ -24,7 +24,7 @@ final class SettingsForm {
  void header(String title,String done,Runnable close){
   FrameLayout bar=new FrameLayout(context);root.addView(bar);
   TextView name=label(title,17,ink);heading(name);bar.addView(name,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-  Button action=button(done,close);action.setTextColor(accent);bar.addView(action,new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
+  Button action=button(done,close);action.setTextColor(accent);action.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);action.setMinWidth(dp(48));action.setMinimumWidth(dp(48));action.setPaddingRelative(dp(8),dp(4),dp(8),dp(4));action.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));action.setLetterSpacing(0);bar.addView(action,new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
   if(Build.VERSION.SDK_INT>=28)root.setAccessibilityPaneTitle(title);
  }
  void navigation(String title,String parent,Runnable back){FrameLayout bar=new FrameLayout(context);root.addView(bar,new LinearLayout.LayoutParams(-1,dp(50)));TextView caption=label(title,17,ink);heading(caption);bar.addView(caption,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));Button action=button("‹ "+parent,back);action.setTextColor(accent);action.setPaddingRelative(0,0,dp(4),0);bar.addView(action,new FrameLayout.LayoutParams(-2,-1,Gravity.START));}

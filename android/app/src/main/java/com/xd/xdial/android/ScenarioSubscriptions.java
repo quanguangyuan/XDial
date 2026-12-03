@@ -21,7 +21,7 @@ final class ScenarioSubscriptions {
   for(int index=choices.length()-1;index>=0;index--)if(choices.getJSONObject(index).getString("id").startsWith(PREFIX))choices.remove(index);
   for(Map.Entry<String,JSONObject> item:catalog(profile).entrySet())choices.put(new JSONObject().put("id",item.getKey()).put("name",item.getValue().getString("name")).put("enabled",usable(item.getValue())));
  }
- private static void checkAnchor(JSONObject line)throws JSONException {
+ static void checkAnchor(JSONObject line)throws JSONException {
   if(!line.getString("type").equals("selector")||!line.getBoolean("enabled")||!line.getString("id").equals(PREFIX+line.getString("android_subscription_anchor"))||line.getJSONArray("group_members").length()!=0||!line.optString("group_default").isEmpty())throw new JSONException("Invalid subscription target");
  }
  static String forEdit(String raw,String target)throws JSONException {

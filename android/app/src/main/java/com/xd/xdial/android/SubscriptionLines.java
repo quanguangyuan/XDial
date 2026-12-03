@@ -27,8 +27,14 @@ final class SubscriptionLines {
   return java.util.Objects.equals(left,right);
  }
  static void merge(JSONObject draft,JSONObject library,JSONObject entry,JSONArray parsed)throws Exception{
+  reconcile(draft,library,entry,parsed,false);
+ }
+ static void remove(JSONObject draft,JSONObject library,JSONObject entry)throws Exception{
+  reconcile(draft,library,entry,null,true);
+ }
+ private static void reconcile(JSONObject draft,JSONObject library,JSONObject entry,JSONArray parsed,boolean removing)throws Exception{
   String owner=entry.getString("id");Map<String,JSONObject> previous=nodes(owner,entry.optBoolean("materialized")?entry.getJSONArray("lines"):null),next=nodes(owner,parsed);
-  if(next.isEmpty())throw new JSONException("No usable nodes");
+  if(!removing&&next.isEmpty())throw new JSONException("No usable nodes");
   JSONArray existing=draft.getJSONArray("lines"),merged=new JSONArray();
   for(int pos=0;pos<existing.length();pos++){
    JSONObject current=existing.getJSONObject(pos);String id=current.getString("id");JSONObject old=previous.remove(id),replacement=next.remove(id);
@@ -38,10 +44,10 @@ final class SubscriptionLines {
    if(replacement!=null){comparison.put("enabled",old.getBoolean("enabled"));replacement.put("enabled",current.getBoolean("enabled"));}
    if(!equal(old,comparison))throw new JSONException("Local edits conflict");
    if(replacement!=null)merged.put(replacement);
-   else if(LineEditor.referenced(draft,library,id))throw new JSONException("Removed node is in use");
+   else if(LineEditor.referenced(draft,library,id)||ResourceDeletion.fetchReference(draft.optJSONArray("rule_sets"),id))throw new JSONException("Removed node is in use");
   }
   for(String missing:previous.keySet())if(next.containsKey(missing))throw new JSONException("Node was locally removed");
   for(JSONObject node:next.values())merged.put(node);
-  draft.put("lines",merged);entry.put("materialized",true);
+  draft.put("lines",merged);if(!removing)entry.put("materialized",true);
  }
 }

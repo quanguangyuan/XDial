@@ -94,13 +94,20 @@ final class HomeCard {
  static int dp(Context ctx,int value){return Math.round(ctx.getResources().getDisplayMetrics().density*value);}
  static GradientDrawable shape(int color,int radius){GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(radius);return bg;}
  static void add(LinearLayout parent,String symbol,String title,String subtitle,boolean selected,boolean account,Runnable action){
+  add(parent,symbol,title,subtitle,selected,account,false,action);
+ }
+ static void settingsAccount(LinearLayout parent,String title,String subtitle,Runnable action){
+  add(parent,"",title,subtitle,false,true,true,action);
+ }
+ private static void add(LinearLayout parent,String symbol,String title,String subtitle,boolean selected,boolean account,boolean grouped,Runnable action){
   Context ctx=parent.getContext();int accent=ctx.getColor(R.color.home_card_accent),surface=ctx.getColor(R.color.home_card_surface);
   LinearLayout row=new LinearLayout(ctx);row.setGravity(Gravity.CENTER_VERTICAL);int inset=dp(ctx,16);row.setPadding(inset,inset,inset,inset);
   GradientDrawable bg=shape(surface,dp(ctx,22));if(selected)bg.setStroke(Math.round(dp(ctx,3)/2f),accent);
-  row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf((accent&0xffffff)|0x1f000000),bg,null));row.setElevation(dp(ctx,1));
-  LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(ctx,10);parent.addView(row,params);
+  row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf((accent&0xffffff)|0x1f000000),grouped?null:bg,grouped?shape(0xffffffff,0):null));if(!grouped)row.setElevation(dp(ctx,1));
+  if(grouped)row.setPadding(inset,dp(ctx,10),inset,dp(ctx,10));
+  LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);if(!grouped)params.topMargin=dp(ctx,10);parent.addView(row,params);
   int resource=account?(ctx.getString(R.string.hh_signed_out).equals(subtitle)?R.drawable.home_account_add:R.drawable.home_account):scenarioDrawable(symbol);
-  ImageView badge=image(ctx,resource,selected?surface:accent);if(!account)badge.setBackground(shape(selected?accent:(accent&0xffffff)|0x1f000000,dp(ctx,13)));row.addView(badge,dp(ctx,44),dp(ctx,44));
+  ImageView badge=image(ctx,grouped?R.drawable.home_account:resource,selected?surface:accent);if(!account)badge.setBackground(shape(selected?accent:(accent&0xffffff)|0x1f000000,dp(ctx,13)));int badgeSize=dp(ctx,grouped?30:44);row.addView(badge,badgeSize,badgeSize);
   LinearLayout copy=new LinearLayout(ctx);copy.setOrientation(LinearLayout.VERTICAL);copy.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);copy.setPaddingRelative(dp(ctx,14),0,dp(ctx,8),0);row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
   TextView name=new TextView(ctx);name.setIncludeFontPadding(false);name.setTextSize(17);name.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));name.setTextColor(ctx.getColor(R.color.home_card_ink));name.setText(title);copy.addView(name);
   TextView detail=new TextView(ctx);detail.setIncludeFontPadding(false);detail.setTextSize(15);detail.setTextColor(ctx.getColor(R.color.home_card_secondary));detail.setText(subtitle);

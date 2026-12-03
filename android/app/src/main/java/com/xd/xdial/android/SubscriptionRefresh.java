@@ -1,9 +1,8 @@
 package com.xd.xdial.android;
 
 import android.app.AlertDialog;
-import android.text.InputType;
-import android.view.View;
-import android.view.WindowManager;
+import android.content.Context;
+import android.content.Intent;
 import android.widget.*;
 import java.util.HashSet;
 import java.util.UUID;
@@ -12,7 +11,6 @@ import org.json.*;
 
 final class SubscriptionRefresh {
  static final String KEY="android_subscription_catalog";
- private static final String[] FORMATS={"auto","clash","surge","base64"};
  private static final HashSet<String> running=new HashSet<>();
 
  private static JSONArray catalog(JSONObject profile)throws JSONException{
@@ -32,33 +30,34 @@ final class SubscriptionRefresh {
   if(TunnelService.active||TunnelService.settingUp){notice(host,host.t("请先断开连接并结束设置。","Disconnect and finish setup first."));return;}
   String scope=host.t("下载订阅不会自动更改当前场景。在场景编辑器中选择整份订阅，而不是其中一个节点，才能使用订阅的出口策略。","Downloading a subscription does not change your current scenario. Choose the whole subscription, rather than an individual node, to use its exit policy.");
   if(id!=null){new AlertDialog.Builder(host).setTitle(host.t("刷新订阅？","Refresh subscription?")).setMessage(scope)
-   .setNegativeButton(android.R.string.cancel,null).setPositiveButton(host.t("刷新","Refresh"),(dialog,which)->start(host,id,null,null,null)).show();return;}
-  LinearLayout fields=new LinearLayout(host);fields.setOrientation(LinearLayout.VERTICAL);int pad=Math.round(20*host.getResources().getDisplayMetrics().density);fields.setPadding(pad,0,pad,pad);
-  TextView explanation=new TextView(host);explanation.setText(scope);fields.addView(explanation);
-  EditText name=new EditText(host);name.setSingleLine();name.setHint(host.t("订阅名称","Subscription name"));fields.addView(name);
-  EditText address=new EditText(host);address.setSingleLine();address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);address.setSaveEnabled(false);address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);address.setHint(host.t("HTTPS 订阅地址","HTTPS subscription URL"));fields.addView(address);
-  Spinner format=new Spinner(host);format.setContentDescription(host.t("订阅格式","Subscription format"));format.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,FORMATS));fields.addView(format);
-  AlertDialog dialog=new AlertDialog.Builder(host).setTitle(host.t("新增订阅","Add subscription")).setView(fields).setNegativeButton(android.R.string.cancel,null).setPositiveButton(host.t("下载并保存","Download and save"),null).create();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
-  dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{String label=name.getText().toString().trim(),url=address.getText().toString().trim();
-   if(label.isEmpty()){name.setError(host.t("请输入名称","Enter a name"));return;}try{Libbox.validateProfileSourceURL(url);}catch(Exception invalid){address.setError(host.t("请输入公开 HTTPS 地址","Enter a public HTTPS URL"));return;}
-   dialog.dismiss();start(host,UUID.randomUUID().toString(),label,url,(String)format.getSelectedItem());
-  });
+   .setNegativeButton(android.R.string.cancel,null).setPositiveButton(host.t("刷新","Refresh"),(dialog,which)->start(host,id)).show();return;}
+  host.startActivity(new Intent(host,AddSubscriptionActivity.class));
+  host.overridePendingTransition(0,0);
  }
  private static JSONObject find(JSONArray entries,String key,String value)throws JSONException{
   for(int pos=0;pos<entries.length();pos++){JSONObject entry=entries.getJSONObject(pos);if(value.equals(entry.optString(key)))return entry;}return null;
  }
- private static void start(LinesRulesActivity host,String id,String name,String url,String format){
+ static void savePreview(Context context,String name,String url,String format,String strategy,JSONObject parsed)throws Exception{
+  if(TunnelService.active||TunnelService.settingUp)throw new IllegalStateException();
+  ProfileStore store=new ProfileStore(context);JSONObject draft=new JSONObject(store.load());JSONArray entries=catalog(draft);
+  JSONObject entry=new JSONObject().put("id",UUID.randomUUID().toString()).put("name",name).put("url",url).put("format",format).put("strategy",strategy).put("enabled",true);
+  entries.put(entry);persist(store,draft,entries,entry,parsed);
+ }
+ private static void persist(ProfileStore store,JSONObject draft,JSONArray entries,JSONObject entry,JSONObject parsed)throws Exception{
+  SubscriptionLines.merge(draft,new JSONObject(store.librarySnapshot()),entry,parsed.getJSONArray("lines"));apply(entry,parsed);
+  draft.put(KEY,entries);store.saveIdleResource(draft.toString());MobileSelection.invalidate();
+ }
+ private static void start(LinesRulesActivity host,String id){
   synchronized(running){if(!running.add(id)){notice(host,host.t("订阅正在刷新。","Refresh already in progress."));return;}}
   notice(host,host.t("正在下载订阅…","Downloading subscription…"));
   new Thread(()->{boolean saved=false;
    try{
     if(TunnelService.active||TunnelService.settingUp)throw new IllegalStateException();ProfileStore store=new ProfileStore(host);JSONObject draft=new JSONObject(store.load());JSONArray entries=catalog(draft);
-    JSONObject entry=find(entries,"id",id);if((name==null)!=(entry!=null))throw new JSONException("Invalid subscription ID");
-    if(entry==null){entry=new JSONObject().put("id",id).put("name",name).put("url",url).put("format",format).put("enabled",true).put("strategy","urltest");entries.put(entry);}
+    JSONObject entry=find(entries,"id",id);if(entry==null)throw new JSONException("Invalid subscription ID");
+    if(entry.optString("url").isEmpty()){host.runOnUiThread(()->notice(host,host.t("本地文件订阅没有可刷新的 URL。","Local file subscriptions have no URL to refresh.")));return;}
     String source=entry.getString("url");Libbox.validateProfileSourceURL(source);
     JSONObject parsed=new JSONObject(Libbox.parseSubscription(source,"",entry.optString("format","auto")));
-    SubscriptionLines.merge(draft,new JSONObject(store.librarySnapshot()),entry,parsed.getJSONArray("lines"));apply(entry,parsed);
-    draft.put(KEY,entries);store.saveIdleResource(draft.toString());MobileSelection.invalidate();saved=true;
+    persist(store,draft,entries,entry,parsed);saved=true;
    }catch(Exception ignored){}finally{synchronized(running){running.remove(id);}}
    final boolean success=saved;host.runOnUiThread(()->{if(host.isDestroyed()||host.isFinishing())return;host.reload();notice(host,success?host.t("订阅已更新。","Subscription updated."):host.t("下载、校验或保存失败。原订阅未修改，请重新刷新。","Download, validation or save failed. The previous subscription is unchanged. Refresh again."));});
   },"subscription-refresh").start();

@@ -10,6 +10,7 @@ import android.os.Build;
 import android.content.res.Configuration;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 public final class SettingsHelp {
  private SettingsHelp() {}
@@ -29,14 +30,39 @@ public final class SettingsHelp {
  }
 
  public static void showPrivacy(Activity activity,String policyTitle,Runnable openPolicy) {
-  Reader reader=new Reader(activity,R.string.hh_privacy);
-  for(String section:activity.getString(R.string.hh_privacy_body).split("\n\n")){
-   int split=section.indexOf('\n');
-   if(split<0)reader.form.passage(reader.content,section,false);
-   else reader.form.passage(reader.form.group(section.substring(0,split)),section.substring(split+1),false);
+  boolean dark=(activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+  android.app.Dialog page=new android.app.Dialog(activity,dark?android.R.style.Theme_Material_Dialog_NoActionBar:android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+  LinearLayout root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);
+  android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable();float radius=dp(activity,20);
+  surface.setCornerRadii(new float[]{radius,radius,radius,radius,radius,radius,radius,radius});surface.setColor(dark?0xff1d292d:0xfff2f2f7);root.setBackground(surface);root.setClipToOutline(true);
+  SettingsForm form=new SettingsForm(root,dark);
+  form.header(activity.getString(R.string.hh_privacy),activity.getString(R.string.hh_done),page::dismiss);
+  ScrollView scroll=new ScrollView(activity);root.addView(scroll,-1,-1);
+  LinearLayout content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);
+  int inset=dp(activity,24);content.setPadding(inset,inset,inset,inset);scroll.addView(content);
+  int ink=activity.getColor(R.color.home_card_ink),secondary=activity.getColor(R.color.home_card_secondary);
+  content.addView(noticeText(activity,activity.getString(R.string.notice_intro),17,ink));
+  int[][] sections={{R.array.notice_client,R.drawable.settings_hand},{R.array.notice_traffic,R.drawable.exit_direct},{R.array.notice_services,R.drawable.settings_globe},{R.array.notice_storage,R.drawable.settings_doc},{R.array.notice_server,R.drawable.settings_diagnostics},{R.array.notice_alerts,R.drawable.settings_sliders}};
+  for(int[] section:sections){
+   String[] items=activity.getResources().getStringArray(section[0]);TextView title=noticeText(activity,items[0],17,ink);
+   title.setPadding(0,dp(activity,22),0,0);title.setTypeface(null,android.graphics.Typeface.BOLD);
+   if(Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
+   android.graphics.drawable.Drawable icon=activity.getDrawable(section[1]).mutate();icon.setTint(ink);icon.setBounds(0,0,dp(activity,18),dp(activity,18));
+   title.setCompoundDrawablesRelative(icon,null,null,null);title.setCompoundDrawablePadding(dp(activity,8));content.addView(title);
+   for(int pos=1;pos<items.length;pos++){
+    android.text.SpannableString point=new android.text.SpannableString(items[pos]);point.setSpan(new android.text.style.BulletSpan(dp(activity,8),secondary),0,point.length(),0);
+    TextView text=noticeText(activity,point,15,secondary);text.setPadding(0,dp(activity,8),0,0);content.addView(text);
+   }
   }
-  reader.form.action(reader.content,policyTitle,openPolicy);reader.dialog.show();
+  android.widget.Button policy=form.action(content,policyTitle,openPolicy);policy.setTextColor(activity.getColor(R.color.home_card_accent));policy.setPadding(0,dp(activity,16),0,0);
+  page.setContentView(root);android.view.Window window=page.getWindow();
+  android.graphics.Rect frame=new android.graphics.Rect();activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(frame);
+  window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(android.view.Gravity.BOTTOM|android.view.Gravity.CENTER_HORIZONTAL);
+  window.setDimAmount(.32f);window.setWindowAnimations(android.R.style.Animation_InputMethod);
+  window.setLayout(Math.min(frame.width(),dp(activity,640)),frame.height()-dp(activity,22));page.show();
  }
+ private static int dp(Activity activity,int size){return Math.round(size*activity.getResources().getDisplayMetrics().density);}
+ private static TextView noticeText(Activity activity,CharSequence text,int size,int color){TextView view=new TextView(activity);view.setTextSize(size);view.setTextColor(color);view.setText(text);return view;}
 
  public static void showDiagnostics(Activity activity,Runnable checks) {
   int status = TunnelService.settingUp ? R.string.hh_setup : TunnelService.active ? R.string.hh_started : R.string.hh_stopped;
