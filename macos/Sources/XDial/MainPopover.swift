@@ -11,6 +11,7 @@ private struct PolicyMapping: Identifiable {
 
 private struct FailurePresentation {
     let title: String
+    var advice: String? = nil
     let detail: String?
     var collapsesDetail = false
 }
@@ -462,6 +463,7 @@ struct MainPopover: View {
                                 summary: ScenarioDescriber.summary(for: scenario, in: state.profile, isChinese: state.language == .zh),
                                 symbol: ScenarioDescriber.symbol(for: scenario, in: state.profile),
                                 isActive: scenario.id == state.profile.activeScenarioID,
+                                isSwitching: state.scenarioSwitchTargetID == scenario.id,
                                 requiresConfirmation: state.isConnected || state.isBusy,
                                 compact: true, tr: state.tr
                             ) {
@@ -495,8 +497,10 @@ struct MainPopover: View {
             return state.tr("正在选择场景…", "Choosing a scenario…")
         }
         if state.isBusy { return dialActivityTitle }
-        if AnyConnectLoginFailure(message: state.statusText) != nil {
-            return state.tr("VPN 连接失败", "VPN connection failed")
+        if let loginFailure = AnyConnectLoginFailure(message: state.statusText) {
+            return loginFailure == .rejectedSession
+                ? state.tr("VPN 网关拒绝连接", "VPN connection rejected")
+                : state.tr("VPN 连接失败", "VPN connection failed")
         }
         return state.statusText
     }
@@ -507,24 +511,40 @@ struct MainPopover: View {
         if state.isConnected { return state.tr("点按拨盘断开", "Click the dial to disconnect") }
         if state.surveyingRegion { return state.tr("正在检查网络出口", "Checking the network exit") }
         if state.activeScenario == nil { return state.tr("请先添加场景", "Add a scenario to connect") }
-        if AnyConnectLoginFailure(message: state.statusText) != nil {
-            return state.tr("点拨盘重新登录", "Click the dial to sign in again")
+        if let loginFailure = AnyConnectLoginFailure(message: state.statusText) {
+            return loginFailure.dialHint(tr: state.tr)
         }
         return state.tr("点按拨盘连接", "Click the dial to connect")
     }
 
     private var selectionReason: String {
-        if let ssid = state.currentSSID, state.profile.scenario(matchingSSID: ssid) != nil {
+        let reason = ScenarioSelectionReason.resolve(
+            matchedSSID: state.currentSSID.flatMap { state.profile.scenario(matchingSSID: $0) == nil ? nil : $0 },
+            surveying: state.surveyingRegion,
+            exitCountry: state.exitCountry,
+            surveyFailed: state.regionSurveyFailed,
+            regionScenarios: state.regionScenarioTargets,
+            scenarioIDs: state.profile.scenarios.map(\.id)
+        )
+        func region(_ code: String) -> String {
+            Locale(identifier: state.language == .zh ? "zh-Hans" : "en").localizedString(forRegionCode: code) ?? code
+        }
+        switch reason {
+        case let .wifi(ssid):
             return state.tr("已连上 Wi-Fi「\(ssid)」", "Connected to Wi-Fi “\(ssid)”")
+        case .checking:
+            return state.tr("正在判断所在网络…", "Checking the network…")
+        case let .exit(code):
+            return state.tr("网络出口在\(region(code))", "Network exits in \(region(code))")
+        case let .exitWithoutScenario(code):
+            return state.tr("网络出口在\(region(code))，保持当前选择",
+                            "Network exits in \(region(code)). Keeping current selection.")
+        case .noRule:
+            return state.tr("当前网络没有对应场景，保持当前选择",
+                            "No scenario matches this network. Keeping current selection.")
+        case .undetermined:
+            return state.tr("没判断出来，保持当前选择", "Network unrecognized. Keeping current selection.")
         }
-        if let code = state.exitCountry, let target = state.regionScenarioTargets[code] ?? state.regionScenarioTargets["*"],
-           state.profile.scenarios.contains(where: { $0.id == target }) {
-            let locale = Locale(identifier: state.language == .zh ? "zh-Hans" : "en")
-            let region = locale.localizedString(forRegionCode: code) ?? code
-            return state.tr("网络出口在\(region)", "Network exits in \(region)")
-        }
-        return state.surveyingRegion ? state.tr("正在判断所在网络…", "Checking the network…")
-            : state.tr("没判断出来，保持当前选择", "Network unrecognized. Keeping current selection.")
     }
 
     private var homeAccountLine: Line? {
@@ -838,6 +858,7 @@ struct MainPopover: View {
             ? state.tr("刷新“\(sourceName)”失败，原连接仍在使用", "Couldn’t refresh “\(sourceName)”. The existing connection is still active.")
             : state.tr("切换到“\(targetName)”失败，仍在使用“\(sourceName)”", "Couldn’t switch to “\(targetName)”; still using “\(sourceName)”")
         let detail = scenarioSwitchFailureDetail(projection)
+        let loginFailure = AnyConnectLoginFailure(message: detail)
         return HStack(alignment: .top, spacing: 9) {
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -848,11 +869,30 @@ struct MainPopover: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.88))
                 .fixedSize(horizontal: false, vertical: true)
-                Text(detail)
+                if let loginFailure {
+                    Text(loginFailure.reason(tr: state.tr))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(loginFailure.advice(tr: state.tr))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup(state.tr("诊断详情", "Diagnostic details")) {
+                        Text(detail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(detail)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 6)
             Button {
@@ -1221,6 +1261,12 @@ struct MainPopover: View {
                 Text(failure.title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
+                if let advice = failure.advice, !advice.isEmpty {
+                    Text(advice)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let detail = failure.detail, !detail.isEmpty {
                     let message = Text(detail)
                         .font(.system(size: 11))
@@ -1248,8 +1294,12 @@ struct MainPopover: View {
             ?? state.engine.lastError
             ?? state.tr("连接失败", "Connection failed")
         if let loginFailure = AnyConnectLoginFailure(message: rawMessage) {
-            return FailurePresentation(title: loginFailure.reason(tr: state.tr),
-                                       detail: rawMessage, collapsesDetail: true)
+            return FailurePresentation(
+                title: loginFailure.reason(tr: state.tr),
+                advice: loginFailure.advice(tr: state.tr),
+                detail: rawMessage,
+                collapsesDetail: true
+            )
         }
         let taskName = error.flatMap { failure in
             report.tasks.first { $0.id == failure.taskID }?.name

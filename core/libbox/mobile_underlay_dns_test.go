@@ -195,3 +195,88 @@ func TestMobileUnderlayDNSTransportIsRegistered(t *testing.T) {
 	// Ensure Start binds fallback dependency cleanly when transportManager is provided.
 	var _ adapter.DNSTransport = (*mobileUnderlayDNSTransport)(nil)
 }
+
+func TestMobileUnderlayDNSIsolatesAddressAndAuxiliaryRecordPools(t *testing.T) {
+	var seenAddressTimeout, seenIPv6Timeout, seenRecordTimeout time.Duration
+	transport := &mobileUnderlayDNSTransport{
+		TransportAdapter: boxDNS.NewTransportAdapter(typeMobileUnderlayDNS, "xdial-direct-dns", nil),
+		interfaceIndex:   func() int { return 7 },
+		lookup: func(_ context.Context, _ int, question mDNS.Question, timeout time.Duration) (underlayLookupResult, error) {
+			switch question.Qtype {
+			case mDNS.TypeA:
+				seenAddressTimeout = timeout
+				return underlayLookupResult{addresses: []netip.Addr{netip.MustParseAddr("203.0.113.5")}, ttl: 60}, nil
+			case mDNS.TypeAAAA:
+				seenIPv6Timeout = timeout
+				return underlayLookupResult{}, errMobileUnderlayDNSNoData
+			case mDNS.TypeHTTPS:
+				seenRecordTimeout = timeout
+				return underlayLookupResult{}, errMobileUnderlayDNSNoData
+			default:
+				return underlayLookupResult{}, errMobileUnderlayDNSNoData
+			}
+		},
+	}
+
+	// Exhaust the entire IPv6 and auxiliary record pools (simulating stalled AAAA and Type 65 HTTPS queries).
+	for i := 0; i < mobileUnderlayIPv6Slots; i++ {
+		mobileUnderlayIPv6Semaphore <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < mobileUnderlayIPv6Slots; i++ {
+			<-mobileUnderlayIPv6Semaphore
+		}
+	}()
+	for i := 0; i < mobileUnderlayRecordSlots; i++ {
+		mobileUnderlayRecordSemaphore <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < mobileUnderlayRecordSlots; i++ {
+			<-mobileUnderlayRecordSemaphore
+		}
+	}()
+
+	// An A lookup must still complete immediately without being blocked by stalled AAAA or Type 65 slots.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	reqA := new(mDNS.Msg)
+	reqA.SetQuestion("pull-flv.douyincdn.com.", mDNS.TypeA)
+	respA, err := transport.Exchange(ctx, reqA)
+	if err != nil {
+		t.Fatalf("A query was starved by exhausted IPv6/auxiliary pools: %v", err)
+	}
+	if respA.Rcode != mDNS.RcodeSuccess || len(respA.Answer) != 1 {
+		t.Fatalf("unexpected A response: %v", respA)
+	}
+
+	// Verify AAAA uses its own 2s budget once a slot is free.
+	<-mobileUnderlayIPv6Semaphore
+	defer func() { mobileUnderlayIPv6Semaphore <- struct{}{} }()
+	reqAAAA := new(mDNS.Msg)
+	reqAAAA.SetQuestion("sns-video-bd.xhscdn.com.", mDNS.TypeAAAA)
+	if _, err := transport.Exchange(context.Background(), reqAAAA); err != nil {
+		t.Fatalf("AAAA query failed: %v", err)
+	}
+	if seenIPv6Timeout != mobileUnderlayIPv6Timeout {
+		t.Fatalf("AAAA timeout = %v, want %v", seenIPv6Timeout, mobileUnderlayIPv6Timeout)
+	}
+
+	// Verify auxiliary pool uses shorter 1.5s timeout once slots are free.
+	<-mobileUnderlayRecordSemaphore
+	defer func() { mobileUnderlayRecordSemaphore <- struct{}{} }()
+	reqHTTPS := new(mDNS.Msg)
+	reqHTTPS.SetQuestion("pull-flv.douyincdn.com.", mDNS.TypeHTTPS)
+	if _, err := transport.Exchange(context.Background(), reqHTTPS); err != nil {
+		t.Fatalf("HTTPS query failed: %v", err)
+	}
+	if seenRecordTimeout != mobileUnderlayRecordTimeout {
+		t.Fatalf("HTTPS timeout = %v, want %v", seenRecordTimeout, mobileUnderlayRecordTimeout)
+	}
+	// Address timeout capped by ctx deadline (200ms) above; verify unbounded A uses 5s.
+	if _, err := transport.Exchange(context.Background(), reqA); err != nil {
+		t.Fatalf("unbounded A query failed: %v", err)
+	}
+	if seenAddressTimeout != mobileUnderlayAddressTimeout {
+		t.Fatalf("A timeout = %v, want %v", seenAddressTimeout, mobileUnderlayAddressTimeout)
+	}
+}

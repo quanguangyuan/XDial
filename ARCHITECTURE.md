@@ -217,8 +217,9 @@ sing-box transport 查询该 stub，保留 resolved 的 per-link/split DNS。代
 MainPID/非委托 cgroup、内核进程和实际 stub socket 所有权必须一致。pidfd、总线
 owner 与持有的 cgroup handle 限定租约；退出/身份变化先撤捕获，不能用客户端自报
 PID/UID 或宽泛 root UID 豁免。这个保护不等于应用原生解析 IPC 已接管：`nss-resolve`
-与 nscd 会丢失原应用网络身份，当前服务拒绝这些配置，变化时断开。未来需要带内核
-调用者身份的原生解析入口；不能把 DNS socket 证据称为所有 D-Bus/Varlink API 已覆盖。
+与 nscd 会丢失原应用网络身份，当前服务拒绝这些配置，变化时断开。私有的调用者入口
+协议已能核对内核身份，但还没有安装成应用实际使用的路径，所以不能据此放行这些配置，
+也不能把 DNS socket 证据称为所有 D-Bus/Varlink API 已覆盖。
 入口：[Linux resolver 租约](core/linuxresolver/resolved_linux.go)、
 [系统验收](docs/verification/linux-resolved.md)。
 
@@ -258,14 +259,19 @@ mDNSResponder 在接管前建立的 querier、应用内置的解析器或接管�
 到达的范围。证书校验仍在应用与服务端之间完成。
 DEBUG 路由探针只返回本窗口内被纠正的 flow 数，不返回原地址或名字。
 
-macOS 透明代理支持同一 UDP 套接字访问多个目标。SOCKS 入口按目标地址和端口分别建立转发，
-由 sing-box 匹配规则，同一目标复用已有转发。各目标沿用应用身份和绑定接口，回包携带对应来源。
-同一 UDP 关联内命中同一 Direct 出口、同一绑定接口与同一地址族的非连接目标共享同一个底层
-未连接 UDP 套接字，保持 Endpoint-Independent Mapping（Full-Cone NAT 语义），并将该套接字
-收到的任意远端回包按原来源送回该关联；命中不同出口的目标仍独立转发、互不串路。
+全平台数据面（macOS 透明代理与本地 SOCKS 共享、iOS / tvOS / Android / 桌面 TUN、
+Linux TProxy 以及 Windows / Linux NativeFlow）统一支持同一 UDP 套接字访问多个目标。
+SOCKS 入口与路由器层按目标地址和端口分别建立转发，由 sing-box 独立匹配规则（不会被首个
+目标锁死整条关联的出口），同一目标复用已有转发，各目标沿用应用身份、绑定接口与原始来源，
+回包携带对应远端来源地址。同一 UDP 关联内命中同一 Direct 出口、同一绑定接口与同一地址族
+的非连接目标通过共享的 `adapter.XDialDirectPacketPool` 复用同一个底层未连接 UDP 套接字，
+保持 Endpoint-Independent Mapping 与 Endpoint-Independent Filtering（Full-Cone NAT 语义），
+并将该套接字收到的任意远端回包按原来源送回该关联；命中不同出口的目标仍独立转发、互不串路。
+路由器层除单个目标的超时外，也按整个关联的收发活动回收空闲关联及其共享 Direct 套接字。
 系统提供的 flow 域名仅用于初始目标。跨 Line 的 NAT 映射和 QUIC 连接迁移仍由各出口决定。
 
 入口：[地址核对补丁](patches/sing-box/0017-correct-flow-address-from-matched-line.patch)、
+[跨平台 UDP 按目标分流与 Direct EIM 补丁](patches/sing-box/0025-route-udp-by-destination-and-direct-eim.patch)、
 [生成器标记](core/config/generator.go)（`markLineOwnedFlowAddressCorrection`）。
 
 ### 4.5 fake IP（D-FAKEIP）
@@ -365,7 +371,7 @@ Box 与候选 Box；平台只提供原始端点和 OS 进程事实，出口/DNS/
 系统回调锁，不能从关闭回调同步重入等待该流退出的生命周期操作。此接口的存在
 不代表 OS 拦截器或安装事务已就绪。见 [原生流入口](core/libbox/native_flow.go)。
 
-Windows SCM 控制面见 [服务边界](docs/agent/windows-service.md)。它复用同一连接事务，当前系统入口固定不可用，不安装 WFP、路由或 DNS。
+Windows SCM 控制面见 [服务边界](docs/agent/windows-service.md)。它复用同一连接事务。系统入口是 WFP 事务适配器，签名 callout 不在本仓库，安装前固定不可用，不安装 WFP、路由或 DNS。见 [系统入口](docs/agent/windows-ingress.md)。非特权桌面只调用这四个操作并保存用户侧配置库，不决定出口或 DNS，见 [桌面界面](docs/agent/windows-desktop.md)。
 
 Linux TProxy 适配独立持有稳定 sing-box listener/UDP NAT，内核原目标进入同一
 generation Router；进程事实由 sing-box 从 OS 查询。捕获 mark 与核心/透明回包的

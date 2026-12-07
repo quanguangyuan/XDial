@@ -261,6 +261,11 @@ protocol TunnelManaging: AnyObject {
                       completion: @escaping @Sendable (Result<Void, Error>) -> Void)
     /// 保存用户的系统级重连意图。手动启动提交成功且安全启动包可用后由系统接管。
     func setSystemOnDemandEnabled(_ enabled: Bool)
+    func setAppAutoReconnectEnabled(_ enabled: Bool)
+    #if os(iOS)
+    func foregroundReconnectScheduled()
+    func cancelReconnectNoticeRecovery()
+    #endif
     /// Tailscale 独立设置期间临时暂停系统接管。与用户开关不同，这个租约必须保留
     /// 已验收的安全启动包，并在系统偏好确认停用后才回调。
     func setSystemOnDemandSuspendedForSetup(
@@ -332,6 +337,11 @@ extension TunnelManaging {
     func clearPendingAppUpdateRecovery() {}
 
     func setSystemOnDemandEnabled(_ enabled: Bool) {}
+    func setAppAutoReconnectEnabled(_ enabled: Bool) {}
+    #if os(iOS)
+    func foregroundReconnectScheduled() {}
+    func cancelReconnectNoticeRecovery() {}
+    #endif
     func recheckDataPath() {}
     func setSystemOnDemandSuspendedForSetup(
         _ suspended: Bool,
@@ -542,6 +552,7 @@ final class AppState: ObservableObject {
     @Published var autoReconnectEnabled: Bool {
         didSet {
             persistence.defaults.set(autoReconnectEnabled, forKey: persistence.autoReconnectKey)
+            tunnelManager?.setAppAutoReconnectEnabled(autoReconnectEnabled)
             if !autoReconnectEnabled {
                 autoReconnectTask?.cancel()
                 autoReconnectTask = nil
@@ -574,6 +585,19 @@ final class AppState: ObservableObject {
     /// 本次启动还没处理过「打开后自动连接」。每次启动只用一次；用户先点了连接或断开就作废，
     /// 之后切换前后台、重新渲染首页都不会再发起连接。
     private var openConnectPending = false
+    private enum CloudSetupConnection {
+        case awaitingConfiguration, pending, finished
+    }
+    @Published private var cloudSetupConnection: CloudSetupConnection
+    @Published var cloudSetupForegroundActive = false
+    var cloudSetupConnectionReady: Bool {
+        cloudSetupConnection == .pending && cloudSetupForegroundActive && dataUseNoticeAccepted
+    }
+    #if os(tvOS)
+    static let platformConnectsAfterFirstCloudConfiguration = true
+    #else
+    static let platformConnectsAfterFirstCloudConfiguration = false
+    #endif
 
     @Published var systemOnDemandEnabled: Bool {
         didSet {
@@ -638,11 +662,25 @@ final class AppState: ObservableObject {
     private var interruptedTailscaleSetupRecoveryPending = false
 
     #if os(iOS)
+    /// 隧道内切换场景失败时的用户可见提示，保留原连接和原场景。
+    struct ScenarioSwitchFailure: Equatable {
+        let targetID: String
+        let targetName: String
+        let message: String
+    }
+
     /// iOS 主屏提供的自动选场景规则（「自动」开关、各场景登记的 Wi-Fi、打包注入的地区表）。
     var scenarioAutoPolicyProvider: (@MainActor (Profile) -> ScenarioAutoPolicy)?
     /// 正在运行的 VPN 扩展报告的场景状态（判断经过、建议、最近一次切换）。
     @Published private(set) var tunnelScenarioState: TunnelScenarioState?
     @Published private(set) var isSwitchingScenarioInTunnel = false
+    /// 当前正在隧道内切换的目标场景 ID；结束或断开时清空。
+    @Published private(set) var switchingScenarioTargetID: String?
+    /// 最近一次隧道内切换失败的提示；成功、重新切换、断开或用户关闭时清空。
+    @Published private(set) var scenarioSwitchFailure: ScenarioSwitchFailure?
+    /// 正在向 VPN 扩展请求判断当前网络。
+    @Published private(set) var isEvaluatingTunnelScenario = false
+    private var tunnelScenarioGeneration: UInt64 = 0
     private var scenarioCatalogTask: Task<Void, Never>?
     #endif
 
@@ -1212,7 +1250,12 @@ final class AppState: ObservableObject {
         case "disconnecting": return tr("正在断开…", "Disconnecting…")
         case "reconnecting": return tr("正在重连…", "Reconnecting…")
         default:
-            if let err = engine.lastError { return userFacingConnectionText(err) }
+            if let err = engine.lastError {
+                if let loginFailure = AnyConnectLoginFailure(message: err) {
+                    return loginFailure.reason(tr: tr)
+                }
+                return userFacingConnectionText(err)
+            }
             return tr("未连接", "Not Connected")
         }
     }
@@ -1226,12 +1269,14 @@ final class AppState: ObservableObject {
         tunnelManager: TunnelManaging? = nil,
         tailscaleSetupRuntime: TailscaleSetupRuntime? = nil,
         persistence: AppPersistenceContext = .production,
-        seed: ProfileSeed? = nil
+        seed: ProfileSeed? = nil,
+        connectsAfterFirstCloudConfiguration: Bool = AppState.platformConnectsAfterFirstCloudConfiguration
     ) {
         self.engine = engine
         self.tunnelManager = tunnelManager
         self.tailscaleSetupRuntime = tailscaleSetupRuntime
         self.persistence = persistence
+        self.cloudSetupConnection = connectsAfterFirstCloudConfiguration ? .awaitingConfiguration : .finished
         self.cloudSync = ConfigurationSync(defaults: persistence.defaults)
         self.seed = seed
 
@@ -1271,6 +1316,7 @@ final class AppState: ObservableObject {
             persistence.defaults.removeObject(forKey: persistence.tailscaleSetupLineKey)
             persistence.defaults.synchronize()
         }
+        tunnelManager?.setAppAutoReconnectEnabled(autoReconnectEnabled)
         tunnelManager?.setSystemOnDemandEnabled(systemOnDemandEnabled)
 
         observedEngineStatus = engine.status
@@ -1342,6 +1388,9 @@ final class AppState: ObservableObject {
         runtimeTailscaleNeedsLoginIDs = []
         let hadRunningConfiguration = runningProfileSnapshot != nil
         runningProfileSnapshot = nil
+        #if os(iOS)
+        invalidateTunnelScenarioRequests()
+        #endif
         updatePendingRuntimeChanges()
         if reconnectAfterDisconnect {
             reconnectAfterDisconnect = false
@@ -1367,6 +1416,9 @@ final class AppState: ObservableObject {
             return
         }
         guard engine.consumeAutomaticReconnectPermission() else {
+            #if os(iOS)
+            tunnelManager?.cancelReconnectNoticeRecovery()
+            #endif
             autoReconnectAttempt = 0
             autoReconnectTask?.cancel()
             autoReconnectTask = nil
@@ -1386,8 +1438,20 @@ final class AppState: ObservableObject {
               wasUnexpected,
               !engine.isBusy,
               isConnectionConfigured,
-              delaySeconds > 0 else { return }
+              delaySeconds > 0 else {
+            #if os(iOS)
+            if wasUnexpected {
+                tunnelManager?.cancelReconnectNoticeRecovery()
+            }
+            #endif
+            return
+        }
         autoReconnectAttempt += 1
+        #if os(iOS)
+        if autoReconnectAttempt == 1 {
+            tunnelManager?.foregroundReconnectScheduled()
+        }
+        #endif
         engine.lastError = tr(
             "连接中断，\(delaySeconds) 秒后自动重试（\(autoReconnectAttempt)/\(LibboxConnectionRetryLimit)）",
             "Connection interrupted; retrying in \(delaySeconds)s (\(autoReconnectAttempt)/\(LibboxConnectionRetryLimit))"
@@ -1403,6 +1467,7 @@ final class AppState: ObservableObject {
 
     func cancelPendingLaunchConnection() {
         openConnectPending = false
+        if cloudSetupConnection != .finished { cloudSetupConnection = .finished }
     }
 
     /// 打开 XDial 后自动连接一次。首页在 App 回到前台、读完系统里的连接状态并按网络选好场景后调用。
@@ -1467,7 +1532,7 @@ final class AppState: ObservableObject {
 
     func connect(origin: ConnectionTimeline.StartOrigin = .user) {
         if origin != .launch && origin != .updateRecovery {
-            openConnectPending = false
+            cancelPendingLaunchConnection()
             tunnelManager?.clearPendingAppUpdateRecovery()
         }
         guard dataUseNoticeAccepted else {
@@ -1552,10 +1617,13 @@ final class AppState: ObservableObject {
     // MARK: - Connect
 
     func disconnect() {
-        openConnectPending = false
+        cancelPendingLaunchConnection()
         tunnelManager?.clearPendingAppUpdateRecovery()
         if !persistenceRequiresRecovery { engine.lastError = nil }
         disconnectRequested = engine.status != "disconnected"
+        #if os(iOS)
+        invalidateTunnelScenarioRequests()
+        #endif
         autoReconnectTask?.cancel()
         autoReconnectTask = nil
         if let tunnelManager {
@@ -3244,6 +3312,20 @@ enum InTunnelScenarioSwitchResult: Equatable {
 }
 
 extension AppState {
+    private func invalidateTunnelScenarioRequests() {
+        tunnelScenarioGeneration &+= 1
+        scenarioCatalogTask?.cancel()
+        scenarioCatalogTask = nil
+        isSwitchingScenarioInTunnel = false
+        switchingScenarioTargetID = nil
+        scenarioSwitchFailure = nil
+        isEvaluatingTunnelScenario = false
+    }
+
+    private func isCurrentTunnelScenarioRequest(_ generation: UInt64) -> Bool {
+        generation == tunnelScenarioGeneration && isConnected && !disconnectRequested
+    }
+
     /// 连接成功后，为可能被自动选中的场景生成启动包，交给 VPN 扩展备用。
     func refreshScenarioCatalog() {
         guard let tunnelManager, let snapshot = runningProfileSnapshot,
@@ -3271,39 +3353,75 @@ extension AppState {
         _ = tunnelManager.updateScenarioCatalogPolicy(policy)
     }
 
+    /// 关闭已连接时的场景切换失败提示，不影响当前连接。
+    func dismissScenarioSwitchFailure() {
+        let previous = scenarioSwitchFailure
+        scenarioSwitchFailure = nil
+        if let previous, engine.lastError == previous.message {
+            engine.lastError = nil
+        }
+    }
+
     /// 已连接时不断开系统 VPN 地切换场景。尚未应用的配置改动随新场景一起生效。
     func switchScenarioInTunnel(to id: String) async -> InTunnelScenarioSwitchResult {
-        guard let tunnelManager, isConnected, runningProfileSnapshot != nil,
+        guard let tunnelManager, isConnected, !disconnectRequested, runningProfileSnapshot != nil,
               !isSwitchingScenarioInTunnel,
               let policy = scenarioAutoPolicyProvider?(profile) else { return .unavailable }
         guard let scenario = profile.scenarios.first(where: { $0.id == id }) else { return .failed }
+        scenarioSwitchFailure = nil
         let issues = configurationIssues(for: scenario)
         guard issues.isEmpty else {
-            engine.lastError = issues.prefix(3).joined(separator: tr("；", "; "))
+            let message = issues.prefix(3).joined(separator: tr("；", "; "))
+            engine.lastError = message
+            scenarioSwitchFailure = ScenarioSwitchFailure(
+                targetID: id, targetName: scenario.name, message: message
+            )
             return .failed
         }
+        let generation = tunnelScenarioGeneration
         isSwitchingScenarioInTunnel = true
-        defer { isSwitchingScenarioInTunnel = false }
+        switchingScenarioTargetID = id
+        defer {
+            if generation == tunnelScenarioGeneration {
+                isSwitchingScenarioInTunnel = false
+                switchingScenarioTargetID = nil
+            }
+        }
         let base = profile
         scenarioCatalogTask?.cancel()
         scenarioCatalogTask = nil
         // 先只生成目标场景，切完再按新配置补齐其他场景。
-        guard let target = scenarioCatalogInput(for: id, in: base),
-              let revision = await tunnelManager.rebuildScenarioCatalog(
-                  inputs: [target], policy: policy, keepingOthers: true
-              ) else {
-            engine.lastError = tr("无法准备新场景的连接配置", "Couldn't prepare the new scenario")
+        var revision: String?
+        if let target = scenarioCatalogInput(for: id, in: base) {
+            revision = await tunnelManager.rebuildScenarioCatalog(inputs: [target], policy: policy, keepingOthers: true)
+        }
+        guard isCurrentTunnelScenarioRequest(generation) else { return .failed }
+        guard let revision else {
+            let message = tr("无法准备新场景的连接配置", "Couldn't prepare the new scenario")
+            engine.lastError = message
+            scenarioSwitchFailure = ScenarioSwitchFailure(
+                targetID: id, targetName: scenario.name, message: message
+            )
             return .failed
         }
-        switch await tunnelManager.requestScenarioSwitch(to: id, revision: revision, reapply: runningProfileSnapshot?.activeScenarioID == id) {
+        let reply = await tunnelManager.requestScenarioSwitch(
+            to: id, revision: revision, reapply: runningProfileSnapshot?.activeScenarioID == id
+        )
+        guard isCurrentTunnelScenarioRequest(generation) else { return .failed }
+        switch reply {
         case .switched(let state):
             engine.lastError = nil
+            scenarioSwitchFailure = nil
             adoptTunnelScenario(state, base: base)
             refreshScenarioCatalog()
             return .switched
         case .failed(let message, let state):
             if let state { tunnelScenarioState = state }
-            engine.lastError = userFacingConnectionText(message)
+            let friendly = userFacingConnectionText(message)
+            engine.lastError = friendly
+            scenarioSwitchFailure = ScenarioSwitchFailure(
+                targetID: id, targetName: scenario.name, message: friendly
+            )
             return .failed
         case .unsupported:
             return .unavailable
@@ -3313,8 +3431,15 @@ extension AppState {
     /// App 回到前台、打开「自动」或网络变化时：请扩展按当前网络判断一次。
     /// 用户确认数据使用说明之前不请扩展判断：判断可能查询出口地区。确认后首页会重新判断一次。
     func requestTunnelScenarioEvaluation() async -> TunnelScenarioEvaluationResult {
-        guard dataUseNoticeAccepted, isConnected, let tunnelManager else { return .unavailable }
-        switch await tunnelManager.requestScenarioEvaluation() {
+        guard dataUseNoticeAccepted, isConnected, !disconnectRequested, let tunnelManager else { return .unavailable }
+        let generation = tunnelScenarioGeneration
+        isEvaluatingTunnelScenario = true
+        defer {
+            if generation == tunnelScenarioGeneration { isEvaluatingTunnelScenario = false }
+        }
+        let reply = await tunnelManager.requestScenarioEvaluation()
+        guard isCurrentTunnelScenarioRequest(generation) else { return .unavailable }
+        switch reply {
         case .evaluated(let state):
             adoptTunnelScenario(state, base: nil)
             return .handled
@@ -3327,8 +3452,10 @@ extension AppState {
 
     /// 扩展通知场景状态变了，或 App 刚回到前台：向扩展读一次并同步。
     func refreshTunnelScenarioState() async {
-        guard isConnected, let tunnelManager,
-              let state = await tunnelManager.requestScenarioState() else { return }
+        let generation = tunnelScenarioGeneration
+        guard isCurrentTunnelScenarioRequest(generation), let tunnelManager,
+              let state = await tunnelManager.requestScenarioState(),
+              isCurrentTunnelScenarioRequest(generation) else { return }
         adoptTunnelScenario(state, base: nil)
     }
 
@@ -3348,6 +3475,7 @@ extension AppState {
         }
         updatePendingRuntimeChanges()
         if base != nil || snapshotScenario != running {
+            dismissScenarioSwitchFailure()
             tunnelManager?.adoptSwitchedScenario(running)
         }
     }
@@ -3424,15 +3552,49 @@ extension AppState {
         return CloudConfiguration(profile: profile.forCloud, settings: cloudPreferences())
     }
 
+    /// 本机从没保存过自己的配置，仍是包内默认或公司预置；首次同步直接采用 iCloud 里的配置。
+    var hasNeverSavedConfiguration: Bool {
+        !persistenceRequiresRecovery && persistence.defaults.data(forKey: persistence.profileKey) == nil
+    }
+
     func applyCloudConfiguration(_ archive: CloudConfiguration) throws {
         guard canMutateConfiguration else {
             throw CloudSyncIssue("断开后将继续同步 · Sync will resume after disconnect")
         }
         try MobileConfigurationService.validate(archive.profile)
+        let firstConfiguration = hasNeverSavedConfiguration
         profile = archive.profile.restoringDeviceState(from: profile)
         guard persist(replacingConflictedState: false, normalizeForm: false) else {
             throw CloudSyncIssue(engine.lastError ?? "无法保存配置 · Save failed")
         }
         applyCloudPreferences(archive.settings)
+        if firstConfiguration && cloudSetupConnection == .awaitingConfiguration {
+            cloudSetupConnection = .pending
+        }
+    }
+
+    /// 首次从 iCloud 拿到配置后连接一次。已连接、正在连接、配置或账号不完整时不发起；
+    /// 失败交给已有的掉线重连规则。
+    @discardableResult
+    func connectAfterFirstCloudConfiguration() async -> Bool {
+        guard cloudSetupConnectionReady, !Task.isCancelled else { return false }
+        await refreshTunnelProfileStatusAndWait()
+        guard cloudSetupConnectionReady, !Task.isCancelled else { return false }
+        cloudSetupConnection = .finished
+        guard tunnelManager?.systemOnDemandActive != true,
+              AutomaticConnectionPolicy.shouldConnectOnLaunch(
+                  enabled: true,
+                  initialStatusSynchronized: true,
+                  installationReady: !persistenceRequiresRecovery,
+                  runtimeStatus: engine.status,
+                  canConnect: canConnect
+              ) else {
+            appLog("connect after first iCloud configuration skipped: status=\(engine.status) "
+                   + "configured=\(isConnectionConfigured) activeTunnel=\(hasActiveTunnel)")
+            return false
+        }
+        appLog("connect after first iCloud configuration started")
+        connect(origin: .launch)
+        return true
     }
 }
