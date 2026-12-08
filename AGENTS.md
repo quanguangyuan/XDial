@@ -14,6 +14,14 @@ macOS 菜单栏网络分流工具；iOS / tvOS 共用 Go 核心。
 - 企业专属的预置 Profile、随包规则和私有签名覆盖配置保存在企业私有仓库，打包时注入，不进本仓库。
   证书私钥、API 密钥、公证凭据和描述文件不进本仓库。提交前跑 `make public-content-gate`。
 
+## Windows 开发前必查
+
+Windows 版的代码规范、架构边界、技术路线和验收标准以维护者仓库 [xindong/XDial](https://github.com/xindong/XDial) 当前的 `main` 为准。个人 fork 仅是工作副本；远端名为 `origin` 不代表它就是维护者仓库。
+
+1. 每次开始设计、实现、测试或跨机器交接前，执行 `git fetch --no-tags https://github.com/xindong/XDial.git main`。成功后用 `git rev-parse FETCH_HEAD` 记录维护者提交号，用 `git rev-parse HEAD` 记录实际工作版本。
+2. 按维护者提交号核对本文件、`ARCHITECTURE.md`、`docs/plans/windows-client.md` 和任务相关的 `docs/agent/` 文档及源码；可用 `git show <维护者提交号>:<路径>` 读取，无需切换工作树。
+3. 若无法核对主线，或工作副本与维护者规范、路线有冲突，先说明差异再继续，不自行另选路线。交接和验收都注明实际开发、测试的提交号，不用 fork 的测试结果替代维护者主线的验证。
+
 ## 分支
 
 | 分支 | 用途 | 规则 |
