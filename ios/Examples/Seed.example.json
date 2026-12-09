@@ -1,7 +1,7 @@
 {
   "format": "xdial-mobile-seed",
   "schema_version": 1,
-  "revision": 3,
+  "revision": 4,
   "profile_name": "示例公司",
   "region_scenarios": {
     "JP": "home-region",
@@ -172,6 +172,14 @@
           }
         ],
         "default_line_id": "direct"
+      },
+      {
+        "id": "full-vpn",
+        "name": "全流量 VPN",
+        "icon": "regional",
+        "match_ssids": [],
+        "bindings": [],
+        "default_line_id": "office-vpn"
       }
     ],
     "active_scenario_id": "home-region"
