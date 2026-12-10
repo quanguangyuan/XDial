@@ -73,3 +73,14 @@ func TestScenarioSelectionTransaction(t *testing.T) {
 		})
 	}
 }
+func TestInvalidSelectionPreservesConnectedView(t *testing.T) {
+	store := newStore(t)
+	service := &fakeService{status: Status{Instance: "fixture", Revision: 7, Connection: json.RawMessage(`{"desired":true,"phase":"connected"}`), Ingress: "ready", IngressScope: "wfp"}}
+	ctrl := New(store, service)
+	ctx := context.Background()
+	seen := ctrl.Snapshot(ctx)
+	got, err := ctrl.SelectFromView(ctx, "missing", seen)
+	if err == nil || !got.ServiceUp || !got.Desired || got.Phase != "connected" || got.Revision != 7 {
+		t.Fatalf("failed choice lost service snapshot: phase=%s revision=%d err=%v", got.Phase, got.Revision, err)
+	}
+}

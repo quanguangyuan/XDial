@@ -212,7 +212,7 @@ func drawV7(dc, id uintptr, b paintRect, focus bool) {
 		txt(18, 8, 200, 32, 22, 700, 0x17262d, "XDial")
 		status, hint := v.StatusText(), "点按拨盘"+v.ActionText()
 		if !v.ServiceUp {
-			status = "未连接"
+			status = "状态未知"
 			hint = "服务未运行 · 暂不可连接"
 		} else if v.Ingress == "unavailable" || v.IngressScope == "wfp-absent" {
 			hint = "系统入口不可用"

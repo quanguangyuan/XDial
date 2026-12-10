@@ -244,11 +244,11 @@ func (c *Controller) SelectFromView(ctx context.Context, id string, observed Vie
 	}
 	next, runtime, err := c.store.PreviewScenario(id)
 	if err != nil {
-		return c.fail(err)
+		return current, operationError(err)
 	}
 	if !current.ServiceUp || !current.Desired {
 		if err = c.store.Save(next); err != nil {
-			return c.fail(err)
+			return current, operationError(err)
 		}
 		return c.Snapshot(ctx), nil
 	}
@@ -260,7 +260,7 @@ func (c *Controller) SelectFromView(ctx context.Context, id string, observed Vie
 		return viewFrom(status, current.Scenarios, code), &OpError{Code: code}
 	}
 	if err = c.store.Save(next); err != nil {
-		return c.fail(err)
+		return viewFrom(status, current.Scenarios, ""), operationError(err)
 	}
 	return c.Snapshot(ctx), nil
 }
@@ -312,28 +312,31 @@ func (c *Controller) fail(err error) (View, error) {
 			view.Phase = "disconnected"
 		}
 	}
-	var op *OpError
-	switch {
-	case errors.As(err, &op):
-		view.Code = op.Code
-		return view, err
-	case errors.Is(err, ErrConflict):
-		view.Code = "configuration_conflict"
-	case errors.Is(err, ErrNoScenario):
-		view.Code = "no_scenario"
-	case errors.Is(err, ErrBusy):
-		view.Code = "configuration_busy"
-	case errors.Is(err, ErrAbsent), errors.Is(err, ErrUnreadable):
-		view.Code = "configuration_unreadable"
-	default:
-		view.Code = "service_unavailable"
+	op := operationError(err)
+	view.Code = op.Code
+	if op.Code == "service_unavailable" {
 		view.Phase = "unavailable"
-		err = &OpError{Code: view.Code, Err: err}
 	}
-	if view.Code != "" {
-		err = &OpError{Code: view.Code, Err: err}
+	return view, op
+}
+
+func operationError(err error) *OpError {
+	var op *OpError
+	if errors.As(err, &op) {
+		return op
 	}
-	return view, err
+	code := "service_unavailable"
+	switch {
+	case errors.Is(err, ErrConflict):
+		code = "configuration_conflict"
+	case errors.Is(err, ErrNoScenario):
+		code = "no_scenario"
+	case errors.Is(err, ErrBusy):
+		code = "configuration_busy"
+	case errors.Is(err, ErrAbsent), errors.Is(err, ErrUnreadable):
+		code = "configuration_unreadable"
+	}
+	return &OpError{Code: code, Err: err}
 }
 
 func viewFrom(status Status, scenes []Scenario, code string) View {
