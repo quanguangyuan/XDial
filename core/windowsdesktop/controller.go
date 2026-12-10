@@ -95,6 +95,8 @@ type Service interface {
 
 // View is the desktop snapshot. It does not invent traffic rates or an egress.
 type View struct {
+	Instance              string
+	Revision              uint64
 	ServiceUp             bool
 	Phase                 string
 	Desired               bool
@@ -115,6 +117,9 @@ func (v View) StatusText() string {
 	case "connecting":
 		return "正在连接"
 	case "connected":
+		if !v.ServiceUp || v.Ingress == "unavailable" || v.Code == "ingress_unavailable" || v.IngressScope == "wfp-absent" || v.IngressScope == "none" {
+			return "未确认连接"
+		}
 		return "已连接"
 	case "waiting_network":
 		return "等待网络"
@@ -226,20 +231,33 @@ func (c *Controller) Disconnect(ctx context.Context) (View, error) {
 // submits the new profile to the service; the old connection stays up until
 // that service transaction commits.
 func (c *Controller) SelectScenario(ctx context.Context, id string) (View, error) {
+	return c.SelectFromView(ctx, id, c.Snapshot(ctx))
+}
+
+func (c *Controller) SelectFromView(ctx context.Context, id string, observed View) (View, error) {
+	current := c.Snapshot(ctx)
+	if current.ServiceUp != observed.ServiceUp || current.Desired != observed.Desired || current.Instance != observed.Instance || current.Revision != observed.Revision {
+		return current, &OpError{Code: "revision_conflict"}
+	}
+	if !current.ServiceUp && current.Code != "service_unavailable" {
+		return current, &OpError{Code: current.Code}
+	}
 	next, runtime, err := c.store.PreviewScenario(id)
 	if err != nil {
 		return c.fail(err)
 	}
-	current := c.Snapshot(ctx)
 	if !current.ServiceUp || !current.Desired {
 		if err = c.store.Save(next); err != nil {
 			return c.fail(err)
 		}
 		return c.Snapshot(ctx), nil
 	}
-	view, err := c.mutate(ctx, "switch", runtime)
+	code, status, err := c.service.Call(ctx, "switch", Status{Instance: current.Instance, Revision: current.Revision}, runtime)
 	if err != nil {
-		return view, err
+		return c.fail(err)
+	}
+	if code != "ok" {
+		return viewFrom(status, current.Scenarios, code), &OpError{Code: code}
 	}
 	if err = c.store.Save(next); err != nil {
 		return c.fail(err)
@@ -334,6 +352,7 @@ func viewFrom(status Status, scenes []Scenario, code string) View {
 		code = "ingress_unavailable"
 	}
 	view := View{
+		Instance: status.Instance, Revision: status.Revision,
 		ServiceUp:             true,
 		Phase:                 phase,
 		Desired:               state.Desired,

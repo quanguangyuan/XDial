@@ -12,6 +12,8 @@ type Outcome struct {
 
 func actionName(action string) string {
 	switch action {
+	case "switch":
+		return "切换场景"
 	case "connect":
 		return "连接"
 	case "disconnect":
