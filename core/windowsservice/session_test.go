@@ -38,6 +38,8 @@ func (l *fakeLease) done() bool {
 type fakeIngress struct {
 	probeErr     error
 	installErr   error
+	noLease      bool
+	abortErr     error
 	prepareErr   error
 	commitErr    error
 	installs     int
@@ -69,7 +71,7 @@ func (f *fakeIngress) Install(ctx context.Context, _ IngressRequest) (IngressLea
 		case <-f.block:
 		}
 	}
-	if f.installErr != nil {
+	if f.installErr != nil || f.noLease {
 		return nil, f.installErr
 	}
 	f.nextID++
@@ -94,7 +96,7 @@ func (f *fakeIngress) CommitSwitch(context.Context, IngressCandidate) (IngressLe
 	f.nextID++
 	return &fakeLease{id: f.nextID}, nil
 }
-func (f *fakeIngress) AbortSwitch(IngressCandidate) error { f.aborts++; return nil }
+func (f *fakeIngress) AbortSwitch(IngressCandidate) error { f.aborts++; return f.abortErr }
 
 type scriptedUnderlay struct {
 	mu     sync.Mutex
@@ -399,6 +401,109 @@ func TestCleanupRequiredBlocksNewConnection(t *testing.T) {
 	again := h.call(t, "connect", h.mutation(t, validProfile(t)))
 	if again.Code != CodeCleanupRequired || h.ingress.installs != installs {
 		t.Fatalf("connect during cleanup %s", again.Code)
+	}
+	h.net.values = []string{"net-b"}
+	h.session.NoteNetwork(nil)
+	if h.ingress.prepares != 0 {
+		t.Fatal("network change tried to replace a lease awaiting cleanup")
+	}
+	h.session.lease.(*fakeLease).fail = false
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeOK || out.Status.CleanupRequired || h.session.lease != nil {
+		t.Fatalf("cleanup retry code=%s pending=%v", out.Code, out.Status.CleanupRequired)
+	}
+	out = h.call(t, "connect", h.mutation(t, validProfile(t)))
+	if out.Code != CodeOK || h.ingress.installs != installs+1 {
+		t.Fatalf("reconnect code=%s installs=%d", out.Code, h.ingress.installs)
+	}
+}
+
+func TestFailedInstallCleanupCanBeRetried(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	port := &recordingPort{protectErr: errors.New("prepare failed"), closeErr: errors.New("busy")}
+	h.session.ingress = NewWFPIngress(port)
+	out := h.call(t, "connect", h.mutation(t, validProfile(t)))
+	if out.Code != CodeCleanupRequired || !out.Status.CleanupRequired || phase(t, out).Desired {
+		t.Fatalf("failed rollback code=%s pending=%v state=%+v", out.Code, out.Status.CleanupRequired, phase(t, out))
+	}
+	port.closeErr = nil
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeOK || out.Status.CleanupRequired || h.session.lease != nil {
+		t.Fatalf("failed to release partial install: %s", out.Code)
+	}
+}
+
+func TestMissingLeaseCannotReportConnected(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	h.ingress.noLease = true
+	out := h.call(t, "connect", h.mutation(t, validProfile(t)))
+	if out.Code != CodeIngressInstallFailed || phase(t, out).Desired || phase(t, out).Phase == "connected" {
+		t.Fatalf("missing lease code=%s state=%+v", out.Code, phase(t, out))
+	}
+}
+
+func TestFailedSwitchAbortBlocksAutomaticSwitchUntilCleanup(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	profile := validProfile(t)
+	first := h.call(t, "connect", h.mutation(t, profile))
+	h.ingress.commitErr = errors.New("commit failed")
+	h.ingress.abortErr = errors.New("busy")
+	out := h.call(t, "switch", h.mutation(t, profile))
+	if out.Code != CodeCleanupRequired || !out.Status.CleanupRequired || out.Status.Revision == first.Status.Revision {
+		t.Fatalf("failed abort code=%s pending=%v revision=%d", out.Code, out.Status.CleanupRequired, out.Status.Revision)
+	}
+	h.net.values = []string{"net-b"}
+	h.session.NoteNetwork(nil)
+	if h.ingress.prepares != 1 || h.ingress.aborts != 1 {
+		t.Fatal("network change retried switch before cleanup")
+	}
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeCleanupRequired || !out.Status.CleanupRequired || h.session.lease != nil {
+		t.Fatal("failed candidate release was lost after the old lease closed")
+	}
+	h.ingress.abortErr = nil
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeOK || out.Status.CleanupRequired || h.ingress.aborts != 3 || h.session.pendingAbort != nil {
+		t.Fatalf("cleanup code=%s aborts=%d", out.Code, h.ingress.aborts)
+	}
+}
+
+func TestFailedWFPSwitchRetainsPendingGeneration(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	port := &recordingPort{}
+	ingress := NewWFPIngress(port)
+	h.session.ingress = ingress
+	profile := validProfile(t)
+	h.call(t, "connect", h.mutation(t, profile))
+	port.protectErr, port.closeErr = errors.New("prepare failed"), errors.New("busy")
+	out := h.call(t, "switch", h.mutation(t, profile))
+	if out.Code != CodeCleanupRequired || len(ingress.pending) != 1 {
+		t.Fatal("failed switch lost pending generation")
+	}
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeCleanupRequired || !out.Status.CleanupRequired || len(ingress.pending) != 1 {
+		t.Fatal("failed retry cleared cleanup prematurely")
+	}
+	port.closeErr = nil
+	out = h.call(t, "disconnect", h.mutation(t, nil))
+	if out.Code != CodeOK || out.Status.CleanupRequired || len(ingress.pending) != 0 || h.session.lease != nil {
+		t.Fatal("cleanup did not release both generations")
+	}
+}
+
+func TestUnrecoverableSwitchDoesNotReportWithdrawnLeaseAsConnected(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	profile := validProfile(t)
+	first := h.call(t, "connect", h.mutation(t, profile))
+	h.ingress.commitErr = ErrIngressCleanup
+	out := h.call(t, "switch", h.mutation(t, profile))
+	if out.Code != CodeSwitchFailed || out.Status.Revision == first.Status.Revision || phase(t, out).Desired || phase(t, out).Phase == "connected" || h.session.lease != nil {
+		t.Fatalf("withdrawn lease code=%s state=%+v", out.Code, phase(t, out))
 	}
 }
 

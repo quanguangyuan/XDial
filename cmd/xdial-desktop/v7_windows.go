@@ -132,7 +132,7 @@ func applyV7(view windowsdesktop.View, out windowsdesktop.Outcome) {
 			enabled = len(view.Scenarios) > 1 && !out.Pending
 		case id == idDial:
 			label = view.ActionText()
-			enabled = !out.Pending && view.ServiceUp && (view.Desired || view.Ingress == "ready")
+			enabled = !out.Pending && (view.CanDisconnect() || view.CanConnect())
 		case id == idPage:
 			visible = expanded && len(view.Scenarios) > 6
 		case id >= idScene && id < idScene+6:
@@ -140,7 +140,7 @@ func applyV7(view windowsdesktop.View, out windowsdesktop.Outcome) {
 			visible = expanded && index < len(view.Scenarios)
 			if visible {
 				label = view.Scenarios[index].Name
-				enabled = !out.Pending && !view.Scenarios[index].Active
+				enabled = !out.Pending && !view.CleanupRequired && !view.Scenarios[index].Active
 			}
 		}
 		if label != "" {
@@ -214,10 +214,12 @@ func drawV7(dc, id uintptr, b paintRect, focus bool) {
 		if !v.ServiceUp {
 			status = "状态未知"
 			hint = "服务未运行 · 暂不可连接"
-		} else if v.Ingress == "unavailable" || v.IngressScope == "wfp-absent" {
+		} else if !v.CleanupRequired && v.NetworkObserverFailed {
+			hint = "无法读取网络状态"
+		} else if !v.CleanupRequired && (v.Ingress == "unavailable" || v.IngressScope == "wfp-absent") {
 			hint = "系统入口不可用"
 		}
-		if lastOutcome.Code != "" {
+		if lastOutcome.Code != "" && !v.CleanupRequired {
 			hint = "操作未完成 · 更多中查看详情"
 		}
 		txt(33, 100, 166, 38, 23, 650, 0xffffff, status)
@@ -225,7 +227,7 @@ func drawV7(dc, id uintptr, b paintRect, focus bool) {
 		txt(17, 216, 200, 26, 14, 650, dark, "上网方式")
 		txt(17, 322+dy, 200, 28, 14, 650, dark, "账号")
 	case idDial:
-		on := v.ServiceUp && v.Desired && v.Phase == "connected" && v.Ingress == "ready" && v.IngressScope == "wfp"
+		on := v.ServiceUp && !v.CleanupRequired && v.Desired && v.Phase == "connected" && v.Ingress == "ready" && v.IngressScope == "wfp"
 		ring, disc, hole, hub, rim, stop := uint32(0x60757c), uint32(0x506670), uint32(0x354b55), uint32(0x60757d), uint32(0x8c9ca0), uint32(0x93a2a7)
 		if on {
 			ring, disc, hole, hub, rim, stop = 0x93afa2, 0x98b7a6, 0xf4f8f5, 0xa4bfaf, 0xcfdfd5, 0xf4f8f5

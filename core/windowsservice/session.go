@@ -90,6 +90,7 @@ type Session struct {
 	revision      uint64
 	controller    *recovery.ConnectionController
 	lease         IngressLease
+	pendingAbort  IngressCandidate
 	profile       json.RawMessage
 	underlay      string
 	cleanup       bool
@@ -233,7 +234,7 @@ func (s *Session) NoteNetwork(err error) {
 		s.failObserver()
 		return
 	}
-	if s.networkFailed {
+	if s.networkFailed || s.cleanup {
 		return
 	}
 	if s.lease != nil {
@@ -338,6 +339,9 @@ func (s *Session) connect(ctx context.Context, profile json.RawMessage, identity
 	s.profile = append(json.RawMessage(nil), profile...)
 	s.revision++
 	lease, err := s.ingress.Install(ctx, IngressRequest{Profile: s.profile, Underlay: identity})
+	if err == nil && lease == nil {
+		err = errors.New("ingress install returned no lease")
+	}
 	if err == nil {
 		check, readErr := s.readUnderlay()
 		err = readErr
@@ -360,6 +364,10 @@ func (s *Session) connect(ctx context.Context, profile json.RawMessage, identity
 			(errors.Is(err, errUnderlayChanged) || recovery.IsTransient(err))
 		now := s.now()
 		s.controller.CompleteAttempt(epoch, false, retryable, now)
+		if s.cleanup {
+			s.cancelRecovery()
+			return CodeCleanupRequired
+		}
 		if retryable {
 			if delay := s.controller.RetryAfter(now); delay >= 0 {
 				s.scheduleRetry(time.Duration(delay) * time.Millisecond)
@@ -393,18 +401,21 @@ func (s *Session) switchProfile(ctx context.Context, profile json.RawMessage, id
 	if err == nil {
 		err = s.ctx.Err()
 	}
-	if err != nil {
-		if s.abortCandidate(candidate) {
-			return CodeCleanupRequired
-		}
-		return CodeSwitchFailed
+	var next IngressLease
+	if err == nil {
+		next, err = s.ingress.CommitSwitch(ctx, candidate)
 	}
-	next, err := s.ingress.CommitSwitch(ctx, candidate)
 	if err != nil || next == nil {
-		if errors.Is(err, ErrIngressCleanup) {
+		lostCurrent := errors.Is(err, ErrIngressCleanup)
+		if lostCurrent {
+			s.cancelRecovery()
 			_ = s.withdraw()
 		}
-		if s.abortCandidate(candidate) || s.cleanup {
+		s.abortCandidate(candidate)
+		if lostCurrent || s.cleanup {
+			s.revision++
+		}
+		if s.cleanup {
 			return CodeCleanupRequired
 		}
 		return CodeSwitchFailed
@@ -462,22 +473,30 @@ func (s *Session) disconnect() error {
 	if cleaner, ok := s.ingress.(pendingCleaner); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if perr := cleaner.ReleasePending(ctx); perr != nil {
-			s.cleanup = true
-			err = errors.Join(err, perr)
+		err = errors.Join(err, cleaner.ReleasePending(ctx))
+	} else if s.pendingAbort != nil {
+		if abortErr := s.ingress.AbortSwitch(s.pendingAbort); abortErr != nil {
+			err = errors.Join(err, abortErr)
+		} else {
+			s.pendingAbort = nil
 		}
 	}
+	s.cleanup = err != nil
 	return err
 }
 
-func (s *Session) abortCandidate(candidate IngressCandidate) bool {
+func (s *Session) abortCandidate(candidate IngressCandidate) {
 	if candidate == nil {
-		return s.cleanup
+		return
 	}
 	if err := s.ingress.AbortSwitch(candidate); err != nil {
+		// WFP owns its pending generations. Other adapters leave the
+		// candidate with the session until disconnect can retry the abort.
+		if _, ok := s.ingress.(pendingCleaner); !ok {
+			s.pendingAbort = candidate
+		}
 		s.cleanup = true
 	}
-	return s.cleanup
 }
 
 type pendingCleaner interface {

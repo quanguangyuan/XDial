@@ -9,6 +9,7 @@
 - 系统入口是 WFP 事务适配器。签名 callout 不在本仓库，所以生产端口固定返回 ingress_unavailable，不创建 WFP 筛选、路由、DNS 设置或 TUN。ingressScope 为 wfp-absent。不能把 status 里的阶段读成系统流量已被接管。见 [系统入口](windows-ingress.md)。
 - Underlay 身份只来自接口名、索引、MTU、标志和地址的稳定摘要，范围是 interfaces-only。这里没有默认网关、DNS 服务器或路由度量，也不能据此做转发决定。DNS 接管属于后续入口事务。
 - 进程重启生成新的 instance，不恢复连接意图，也不把 Profile 写到磁盘。
+- 安装、切换或断开时如有资源撤销失败，服务返回 `cleanup_required`，暂停自动切换并拒绝新连接。再次调用 `disconnect` 会重试释放未撤销的租约和候选资源。全部清理成功后允许重新连接。
 - 安装、升级和卸载不是本入口。maintenance.lock 被其他进程独占时，连接和切换返回 maintenance_required；查询和断开不受影响。安装器尚未实现。
 
 ## 运行（不注册、不改网络）

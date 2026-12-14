@@ -22,14 +22,12 @@ const (
 	wmApp     = 0x8000
 	wmResult  = wmApp + 2
 
-	idConnect    = 1
-	idDisconnect = 2
-	idRefresh    = 3
-	idShow       = 10
-	idExit       = 11
-	idScene      = 20
-	idPage       = 30
-	idDial       = 31
+	idRefresh = 3
+	idShow    = 10
+	idExit    = 11
+	idScene   = 20
+	idPage    = 30
+	idDial    = 31
 
 	// Tray callback mouse messages (lparam without NOTIFYICON_VERSION_4).
 	wmLButtonUp     = 0x0202
@@ -290,14 +288,7 @@ func handleCommand(id uintptr) {
 		return
 	}
 	if id == idDial {
-		if !desktop.drawn.ServiceUp || (!desktop.drawn.Desired && desktop.drawn.Ingress != "ready") {
-			return
-		}
-		if desktop.drawn.Desired {
-			runAction("disconnect")
-		} else {
-			runAction("connect")
-		}
+		runDial(desktop.drawn)
 		return
 	}
 	if id >= idScene && id < idScene+6 {
@@ -321,10 +312,6 @@ func handleCommand(id uintptr) {
 		return
 	}
 	switch id {
-	case idConnect:
-		runAction("connect")
-	case idDisconnect:
-		runAction("disconnect")
 	case idRefresh:
 		startRefresh()
 	case idShow:
@@ -342,7 +329,7 @@ func showWindow() {
 }
 
 func chooseScenario(view windowsdesktop.View, scene windowsdesktop.Scenario, confirm func(string) bool) bool {
-	return !scene.Active && (!view.Desired || confirm(scene.Name))
+	return !view.CleanupRequired && !scene.Active && (!view.Desired || confirm(scene.Name))
 }
 
 func confirmScene(name string) bool {
@@ -367,18 +354,16 @@ func showTrayMenu() {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
+	seen := desktop.drawn
 	for _, item := range []struct {
 		id    uintptr
 		label string
-	}{{idShow, "打开 XDial"}, {0, ""}, {idConnect, "连接"}, {idDisconnect, "断开"}, {idRefresh, "刷新状态"}, {0, ""}, {idExit, "退出"}} {
+	}{{idShow, "打开 XDial"}, {0, ""}, {idDial, seen.ActionText()}, {idRefresh, "刷新状态"}, {0, ""}, {idExit, "退出"}} {
 		if item.id == 0 {
 			procAppendMenu.Call(menu, mfSeparator, 0, 0)
 			continue
 		}
-		if item.id == idConnect && (!desktop.drawn.ServiceUp || desktop.drawn.Desired || desktop.drawn.Ingress != "ready") {
-			continue
-		}
-		if item.id == idDisconnect && !desktop.drawn.Desired {
+		if item.id == idDial && (lastOutcome.Pending || (!seen.CanConnect() && !seen.CanDisconnect())) {
 			continue
 		}
 		label, _ := windows.UTF16PtrFromString(item.label)
@@ -391,21 +376,24 @@ func showTrayMenu() {
 	chosen, _, _ := procTrackMenu.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify,
 		uintptr(at.X), uintptr(at.Y), 0, uintptr(desktop.hwnd), 0)
 	procPostMessage.Call(uintptr(desktop.hwnd), wmNull, 0, 0)
-	if chosen != 0 {
+	if chosen == idDial {
+		runDial(seen)
+	} else if chosen != 0 {
 		handleCommand(chosen)
 	}
 }
 
-// runAction starts an explicit action even while a periodic refresh is in
-// flight; that refresh result is discarded so it cannot hide the outcome.
-func runAction(command string) {
-	if command == "disconnect" {
-		runActionWith(command, desktop.ctrl.Disconnect)
-	} else {
-		runActionWith(command, desktop.ctrl.Connect)
+func runDial(seen windowsdesktop.View) {
+	if seen.CanDisconnect() {
+		runActionWith("disconnect", func(ctx context.Context) (windowsdesktop.View, error) {
+			return desktop.ctrl.DisconnectFromView(ctx, seen)
+		})
+	} else if seen.CanConnect() {
+		runActionWith("connect", desktop.ctrl.Connect)
 	}
 }
 
+// Discard in-flight refresh results so they cannot hide the action outcome.
 func runActionWith(command string, action func(context.Context) (windowsdesktop.View, error)) {
 	uiMu.Lock()
 	if uiActing || desktop.hwnd == 0 || desktop.ctrl == nil {
