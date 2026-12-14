@@ -507,6 +507,32 @@ grep -Fq 'func (c *ClientConfig) SetXDialClientVersion(version string)' \
 	"${patched_sslcon_dir}/base/config.go"
 grep -Fq 'func TestSetCommonHeaderAppendsXDialToken(' \
 	"${patched_sslcon_dir}/utils/xdial_user_agent_test.go"
+grep -Fq 'func nextXDialTransportDeadline(' \
+	"${patched_sslcon_dir}/session/xdial_liveness.go"
+grep -Fq 'func TestXDialEffectiveDPDCapsWithoutRelaxingServerInterval(' \
+	"${patched_sslcon_dir}/session/xdial_liveness_test.go"
+grep -Fq 'func TestXDialLivenessLoopWakesOnDeadlineAndDeclaresTimeout(' \
+	"${patched_sslcon_dir}/session/xdial_liveness_test.go"
+grep -Fq 'func Dial() error' \
+	"${patched_sslcon_dir}/auth/auth.go"
+grep -Fq 'type TunnelNegotiationError struct' \
+	"${patched_sslcon_dir}/vpn/tunnel.go"
+grep -Fq 'func (e *TunnelNegotiationError) IsSessionRejected() bool' \
+	"${patched_sslcon_dir}/vpn/tunnel.go"
+grep -Fq 'func TestXDialSetupTunnelRejectsExpiredCookieWithTypedError(' \
+	"${patched_sslcon_dir}/vpn/xdial_reconnect_test.go"
+grep -Fq 'func TestXDialSetupTunnelHotReconnectReusesSessionToken(' \
+	"${patched_sslcon_dir}/rpc/xdial_reconnect_test.go"
+grep -Fq 'func (cSess *ConnSession) XDialWatchMTU(' \
+	"${patched_sslcon_dir}/session/xdial_mtu.go"
+grep -Fq 'func TestXDialDiagnosticsJSONIncludesMTUSnapshot(' \
+	"${patched_sslcon_dir}/session/xdial_mtu_test.go"
+grep -Fq 'func dtlsProbeTimeoutsForHandshake(' \
+	"${patched_sslcon_dir}/vpn/xdial_mtu.go"
+grep -Fq 'func probeDTLSPathMTU(' \
+	"${patched_sslcon_dir}/vpn/xdial_mtu.go"
+grep -Fq 'func TestProbeDTLSPathMTUConvergesOnRestrictedPath(' \
+	"${patched_sslcon_dir}/vpn/xdial_mtu_test.go"
 
 GOWORK=off GOFLAGS= go mod edit \
 	-modfile="${staging_dir}/xdial.mod" \

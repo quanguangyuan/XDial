@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 
 	"sslcon/proto"
@@ -22,17 +24,58 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-const nicID = 1
+const (
+	nicID               = 1
+	defaultVPNBridgeMTU = 1399
+	maxVPNBridgeMTU     = 65535
+)
+
+type anyConnectMTUSubscriber interface {
+	XDialWatchMTU(callback func(int)) (int, func())
+}
+
+// dynamicMTUEndpoint wraps gVisor's channel.Endpoint so the NIC MTU read by
+// gVisor's IPv4 fragmentation and TCP MSS calculations can be updated live as
+// DTLS encapsulation overhead or path MTU discovery lowers the effective limit.
+type dynamicMTUEndpoint struct {
+	*channel.Endpoint
+	mtu atomic.Uint32
+}
+
+var (
+	_ stack.LinkEndpoint = (*dynamicMTUEndpoint)(nil)
+	_ stack.GSOEndpoint  = (*dynamicMTUEndpoint)(nil)
+)
+
+func newDynamicMTUEndpoint(size int, mtu uint32) *dynamicMTUEndpoint {
+	ep := &dynamicMTUEndpoint{
+		Endpoint: channel.New(size, mtu, ""),
+	}
+	ep.mtu.Store(mtu)
+	return ep
+}
+
+func (e *dynamicMTUEndpoint) MTU() uint32 {
+	return e.mtu.Load()
+}
+
+func (e *dynamicMTUEndpoint) SetMTU(mtu uint32) uint32 {
+	return e.mtu.Swap(mtu)
+}
 
 type VPNBridge struct {
-	s           *stack.Stack
-	ep          *channel.Endpoint
-	addr        netip.Addr
-	releaseIn   func(*proto.Payload)
-	upPackets   atomic.Uint64
-	upBytes     atomic.Uint64
-	downPackets atomic.Uint64
-	downBytes   atomic.Uint64
+	s            *stack.Stack
+	ep           *dynamicMTUEndpoint
+	addr         netip.Addr
+	releaseIn    func(*proto.Payload)
+	mtuWatchMu   sync.Mutex
+	stopMTUWatch func()
+	closed       bool
+	upPackets    atomic.Uint64
+	upBytes      atomic.Uint64
+	downPackets  atomic.Uint64
+	downBytes    atomic.Uint64
+	inboundAudit *inboundTCPAudit
 }
 
 type VPNBridgeStats struct {
@@ -40,6 +83,41 @@ type VPNBridgeStats struct {
 	UpBytes     uint64 `json:"up_bytes"`
 	DownPackets uint64 `json:"down_packets"`
 	DownBytes   uint64 `json:"down_bytes"`
+	MTU         uint32 `json:"mtu,omitempty"`
+	// TCP counts recovery work done by the bridge's own TCP endpoints. Loss
+	// beyond the AnyConnect gateway is only repaired here, so these counters
+	// separate inner-path loss from outer-connection behaviour.
+	TCP VPNBridgeTCPStats `json:"tcp"`
+}
+
+// VPNBridgeTCPStats is a cumulative snapshot of the bridge netstack's TCP
+// counters since the bridge was created.
+type VPNBridgeTCPStats struct {
+	SegmentsReceived uint64 `json:"segments_received"`
+	SegmentsSent     uint64 `json:"segments_sent"`
+	Retransmits      uint64 `json:"retransmits"`
+	FastRetransmits  uint64 `json:"fast_retransmits"`
+	FastRecovery     uint64 `json:"fast_recovery"`
+	SACKRecovery     uint64 `json:"sack_recovery"`
+	TLPRecovery      uint64 `json:"tlp_recovery"`
+	Timeouts         uint64 `json:"timeouts"`
+	SpuriousRecovery uint64 `json:"spurious_recovery"`
+	DroppedPackets   uint64 `json:"dropped_packets"`
+	// InboundAudit is present only when SetInboundTCPAudit enabled it.
+	InboundAudit *InboundTCPAuditStats `json:"inbound_audit,omitempty"`
+}
+
+func normalizeBridgeMTU(mtu int) uint32 {
+	if mtu <= 0 {
+		return defaultVPNBridgeMTU
+	}
+	if mtu < int(header.IPv4MinimumMTU) {
+		return header.IPv4MinimumMTU
+	}
+	if mtu > maxVPNBridgeMTU {
+		return maxVPNBridgeMTU
+	}
+	return uint32(mtu)
 }
 
 func NewVPNBridge(vpnAddr string, mtu int) (*VPNBridge, error) {
@@ -55,8 +133,12 @@ func NewVPNBridge(vpnAddr string, mtu int) (*VPNBridge, error) {
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
+	if err := configureBridgeTCP(s); err != nil {
+		s.Close()
+		return nil, err
+	}
 
-	ep := channel.New(512, uint32(mtu), "")
+	ep := newDynamicMTUEndpoint(512, normalizeBridgeMTU(mtu))
 	if tcpErr := s.CreateNIC(nicID, ep); tcpErr != nil {
 		return nil, fmt.Errorf("create nic: %s", tcpErr)
 	}
@@ -76,17 +158,130 @@ func NewVPNBridge(vpnAddr string, mtu int) (*VPNBridge, error) {
 	})
 
 	return &VPNBridge{
-		s:         s,
-		ep:        ep,
-		addr:      addr,
-		releaseIn: sslconvpn.ReleasePayloadBuffer,
+		s:            s,
+		ep:           ep,
+		addr:         addr,
+		releaseIn:    sslconvpn.ReleasePayloadBuffer,
+		inboundAudit: newInboundTCPAudit(),
 	}, nil
 }
 
-// Start bridges sslcon packet channels ↔ gVisor netstack.
+// configureBridgeTCP sets the TCP behaviour of the netstack that terminates
+// every connection carried over the AnyConnect tunnel. Remote servers talk to
+// this stack, not to the host kernel, so its defaults decide how they recover
+// from loss on the tunnel path.
+//
+//   - SACK: gVisor leaves it disabled. Without it a sender can repair only one
+//     hole per round trip (NewReno), so a lossy burst on a long path stalls a
+//     download for seconds. Kernel stacks, and therefore a full-tunnel client
+//     whose TCP runs in the kernel, always negotiate SACK.
+//   - RACK off: gVisor's RACK mishandles ACK timing and causes spurious
+//     retransmissions that shrink the congestion window
+//     (tailscale/tailscale#9707); classic SACK recovery is used instead.
+//   - reno pinned: avoids a cwnd overflow more likely under cubic
+//     (google/gvisor#11632) and keeps behaviour stable across upgrades.
+//
+// Buffer sizes stay at gVisor's defaults (1 MiB, auto-tuned up to 4 MiB), which
+// fit the Network Extension memory budget on iOS / tvOS.
+func configureBridgeTCP(s *stack.Stack) error {
+	sack := tcpip.TCPSACKEnabled(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
+		return fmt.Errorf("enable TCP SACK: %s", err)
+	}
+	recovery := tcpip.TCPRecovery(0)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); err != nil {
+		return fmt.Errorf("disable TCP RACK: %s", err)
+	}
+	cc := tcpip.CongestionControlOption("reno")
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &cc); err != nil {
+		return fmt.Errorf("set TCP congestion control: %s", err)
+	}
+	moderate := tcpip.TCPModerateReceiveBufferOption(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); err != nil {
+		return fmt.Errorf("enable TCP receive buffer moderation: %s", err)
+	}
+	return nil
+}
+
+// Start bridges sslcon packet channels ↔ gVisor netstack and subscribes to
+// dynamic MTU updates from the AnyConnect session when supported.
 func (b *VPNBridge) Start(cSess *session.ConnSession) {
+	if subscriber, ok := any(cSess).(anyConnectMTUSubscriber); ok {
+		reader, _ := any(cSess).(anyConnectEffectiveMTUReader)
+		b.attachMTUWatcher(subscriber, reader)
+	}
 	go b.vpnToStack(cSess)
 	go b.stackToVPN(cSess)
+}
+
+func (b *VPNBridge) attachMTUWatcher(
+	subscriber anyConnectMTUSubscriber,
+	reader anyConnectEffectiveMTUReader,
+) {
+	var (
+		syncMu       sync.Mutex
+		callbackSeen bool
+	)
+	currentMTU, stop := subscriber.XDialWatchMTU(func(mtu int) {
+		syncMu.Lock()
+		defer syncMu.Unlock()
+		callbackSeen = true
+		if reader != nil {
+			if latest := reader.XDialEffectiveMTU(); latest > 0 {
+				mtu = latest
+			}
+		}
+		b.SetMTU(mtu)
+	})
+	syncMu.Lock()
+	if reader != nil {
+		if latest := reader.XDialEffectiveMTU(); latest > 0 {
+			b.SetMTU(latest)
+		} else if !callbackSeen && currentMTU > 0 {
+			b.SetMTU(currentMTU)
+		}
+	} else if !callbackSeen && currentMTU > 0 {
+		b.SetMTU(currentMTU)
+	}
+	syncMu.Unlock()
+	b.bindMTUWatchStop(stop)
+}
+
+func (b *VPNBridge) bindMTUWatchStop(stop func()) {
+	if stop == nil {
+		return
+	}
+	b.mtuWatchMu.Lock()
+	if b.closed {
+		b.mtuWatchMu.Unlock()
+		stop()
+		return
+	}
+	prev := b.stopMTUWatch
+	b.stopMTUWatch = stop
+	b.mtuWatchMu.Unlock()
+	if prev != nil {
+		prev()
+	}
+}
+
+// MTU returns the active NIC MTU used by the gVisor network stack.
+func (b *VPNBridge) MTU() int {
+	return int(b.ep.MTU())
+}
+
+// SetMTU dynamically updates the gVisor NIC MTU so subsequent TCP MSS
+// negotiation and IPv4 fragmentation respect the effective tunnel ceiling.
+func (b *VPNBridge) SetMTU(mtu int) bool {
+	if mtu < int(header.IPv4MinimumMTU) || mtu > maxVPNBridgeMTU {
+		return false
+	}
+	prev := b.ep.SetMTU(uint32(mtu))
+	if int(prev) == mtu {
+		return false
+	}
+	slog.Info("updated VPN bridge MTU", "prev", prev, "mtu", mtu)
+	return true
 }
 
 // vpnToStack reads decrypted IP packets from sslcon and injects into gVisor.
@@ -106,6 +301,7 @@ func (b *VPNBridge) vpnToStack(cSess *session.ConnSession) {
 			}
 			b.downPackets.Add(1)
 			b.downBytes.Add(uint64(len(pl.Data)))
+			b.inboundAudit.observe(pl.Data)
 			pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
 				Payload: buffer.MakeWithData(pl.Data),
 			})
@@ -158,6 +354,26 @@ func (b *VPNBridge) Stats() VPNBridgeStats {
 		UpBytes:     b.upBytes.Load(),
 		DownPackets: b.downPackets.Load(),
 		DownBytes:   b.downBytes.Load(),
+		MTU:         b.ep.MTU(),
+		TCP:         b.tcpStats(),
+	}
+}
+
+func (b *VPNBridge) tcpStats() VPNBridgeTCPStats {
+	stats := b.s.Stats()
+	tcpStats := stats.TCP
+	return VPNBridgeTCPStats{
+		SegmentsReceived: tcpStats.ValidSegmentsReceived.Value(),
+		SegmentsSent:     tcpStats.SegmentsSent.Value(),
+		Retransmits:      tcpStats.Retransmits.Value(),
+		FastRetransmits:  tcpStats.FastRetransmit.Value(),
+		FastRecovery:     tcpStats.FastRecovery.Value(),
+		SACKRecovery:     tcpStats.SACKRecovery.Value(),
+		TLPRecovery:      tcpStats.TLPRecovery.Value(),
+		Timeouts:         tcpStats.Timeouts.Value(),
+		SpuriousRecovery: tcpStats.SpuriousRecovery.Value(),
+		DroppedPackets:   stats.DroppedPackets.Value(),
+		InboundAudit:     b.inboundAudit.stats(),
 	}
 }
 
@@ -203,6 +419,14 @@ func (b *VPNBridge) DialUDP(laddr, raddr *net.UDPAddr) (net.Conn, error) {
 }
 
 func (b *VPNBridge) Close() {
+	b.mtuWatchMu.Lock()
+	b.closed = true
+	stop := b.stopMTUWatch
+	b.stopMTUWatch = nil
+	b.mtuWatchMu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	b.ep.Close()
 	b.s.Close()
 }

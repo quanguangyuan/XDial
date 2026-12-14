@@ -232,7 +232,8 @@ struct ScenarioSurveyRecord: Codable, Equatable, Sendable {
 
 // MARK: - 扩展上报的场景状态
 
-/// A path callback can reuse a settled decision only while all its inputs still match.
+/// A path callback or back-to-back explicit refresh can reuse a settled decision
+/// only while all of its inputs still match within the caller's freshness budget.
 struct ScenarioSurveyContext: Equatable {
     let network: String
     let revision: String
@@ -240,11 +241,90 @@ struct ScenarioSurveyContext: Equatable {
     let runningID: String
 
     struct Settled {
+        static let pathNotificationMaxAge: TimeInterval = 300
+        static let explicitRefreshMaxAge: TimeInterval = 5
+
         let context: ScenarioSurveyContext
         let at: TimeInterval
 
-        func covers(_ candidate: ScenarioSurveyContext, now: TimeInterval) -> Bool {
-            context == candidate && now - at < 300
+        func covers(
+            _ candidate: ScenarioSurveyContext,
+            now: TimeInterval,
+            maxAge: TimeInterval = Settled.pathNotificationMaxAge
+        ) -> Bool {
+            context == candidate && now - at >= 0 && now - at < maxAge
+        }
+    }
+}
+
+/// Coalesces bursts of explicit `scenario-evaluate` calls so concurrent foreground
+/// or catalog refreshes do not queue back-to-back exit probes on `scenarioQueue`.
+///
+/// At most one evaluation runs at a time, and all callers arriving while it is in
+/// flight share a single trailing follow-up batch with the latest deadline.
+final class ScenarioEvaluationCoalescer: @unchecked Sendable {
+    typealias Runner = @Sendable (
+        ScenarioSwitchDeadline,
+        @escaping @Sendable (TunnelScenarioState) -> Void
+    ) -> Void
+
+    private struct Batch {
+        var deadline: ScenarioSwitchDeadline
+        var completions: [@Sendable (TunnelScenarioState) -> Void]
+        var run: Runner
+    }
+
+    private let lock = NSLock()
+    private var inFlight = false
+    private var pending: Batch?
+
+    func enqueue(
+        deadline: ScenarioSwitchDeadline,
+        completion: (@Sendable (TunnelScenarioState) -> Void)?,
+        run: @escaping Runner
+    ) {
+        let handler: @Sendable (TunnelScenarioState) -> Void = completion ?? { _ in }
+        lock.lock()
+        if inFlight {
+            if var batch = pending {
+                if deadline.uptime > batch.deadline.uptime {
+                    batch.deadline = deadline
+                }
+                batch.completions.append(handler)
+                batch.run = run
+                pending = batch
+            } else {
+                pending = Batch(deadline: deadline, completions: [handler], run: run)
+            }
+            lock.unlock()
+            return
+        }
+        inFlight = true
+        lock.unlock()
+        start(Batch(deadline: deadline, completions: [handler], run: run))
+    }
+
+    func drainPending(with state: TunnelScenarioState) {
+        lock.lock()
+        let dropped = pending
+        pending = nil
+        lock.unlock()
+        dropped?.completions.forEach { $0(state) }
+    }
+
+    private func start(_ batch: Batch) {
+        batch.run(batch.deadline) { [weak self] state in
+            batch.completions.forEach { $0(state) }
+            guard let self else { return }
+            self.lock.lock()
+            if let next = self.pending {
+                self.pending = nil
+                self.lock.unlock()
+                self.start(next)
+            } else {
+                self.inFlight = false
+                self.lock.unlock()
+            }
         }
     }
 }
@@ -397,6 +477,8 @@ struct ScenarioSwitchCatalog: Codable, Equatable, Sendable {
     var policy: ScenarioAutoPolicy
     /// 场景 ID → 启动包（信封 JSON 原文）。
     var entries: [String: Data]
+    /// 仅供系统冷启动：扩展先确认地点和 Wi-Fi 仍匹配，再补齐资源。旧目录没有这一项。
+    let deferredStarts: [String: Data]?
 
     enum CodingKeys: String, CodingKey {
         case format
@@ -404,22 +486,31 @@ struct ScenarioSwitchCatalog: Codable, Equatable, Sendable {
         case revision
         case policy
         case entries
+        case deferredStarts = "deferred_starts"
     }
 
-    init(revision: String = UUID().uuidString, policy: ScenarioAutoPolicy, entries: [String: Data]) {
+    init(revision: String = UUID().uuidString, policy: ScenarioAutoPolicy, entries: [String: Data],
+         deferredStarts: [String: Data] = [:]) {
         format = Self.currentFormat
         schemaVersion = Self.currentSchemaVersion
         self.revision = revision
         self.policy = policy
         self.entries = entries
+        self.deferredStarts = deferredStarts.isEmpty ? nil : deferredStarts
+    }
+
+    func coldStartEntry(for scenarioID: String) -> Data? {
+        entries[scenarioID] ?? deferredStarts?[scenarioID]
     }
 
     var isValid: Bool {
-        format == Self.currentFormat
+        let readyBytes = entries.values.reduce(0) { $0 + $1.count }
+        let deferredBytes = deferredStarts?.values.reduce(0) { $0 + $1.count } ?? 0
+        return format == Self.currentFormat
             && schemaVersion == Self.currentSchemaVersion
             && !revision.isEmpty
-            && entries.count <= Self.maxEntries
-            && entries.values.reduce(0) { $0 + $1.count } <= Self.maxTotalBytes
+            && entries.count + (deferredStarts?.count ?? 0) <= Self.maxEntries
+            && readyBytes + deferredBytes <= Self.maxTotalBytes
     }
 }
 
