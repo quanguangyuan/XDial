@@ -35,7 +35,12 @@ func run() error {
 	dir := flag.String("configuration", "", "directory of an existing user-protected XDial library")
 	route := flag.String("route", "", "one private IPv4 destination CIDR")
 	connect := flag.Bool("connect", false, "activate Wintun until Ctrl+C (requires elevation)")
+	readiness := flag.Bool("readiness", false, "report saved credential availability and elevation offline")
+	once := flag.Bool("verify-once", false, "with -connect, test one /32 for five seconds using saved credentials")
 	flag.Parse()
+	if *readiness && *connect || *once && !*connect {
+		return errors.New("invalid verification mode")
+	}
 	if *dir == "" || flag.NArg() != 0 {
 		return errors.New("invalid arguments, see -help")
 	}
@@ -81,9 +86,25 @@ func run() error {
 	if err != nil {
 		return errors.New("packet plan unavailable")
 	}
+	saved := strings.TrimSpace(line.VPNUsername) != "" && line.VPNPassword != ""
+	if *readiness {
+		fmt.Printf("plan_ok credentials_present=%t elevated=%t\n", saved, windows.GetCurrentProcessToken().IsElevated())
+		return nil
+	}
 	if !*connect {
 		fmt.Println("plan_ok (offline, no authentication or adapter)")
 		return nil
+	}
+	if *once {
+		if target.Bits() != 32 {
+			return errors.New("verification requires one /32")
+		}
+		if !saved {
+			return errors.New("saved credentials unavailable")
+		}
+		if !routeAvailable(target) {
+			return errors.New("verification route unavailable")
+		}
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errors.New("Wintun requires an elevated console")
@@ -140,8 +161,13 @@ func run() error {
 	client := newClient(target, name)
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
-		_ = client.Stop()
+		if client.Stop() != nil {
+			return errors.New("connection failed and cleanup failed")
+		}
 		return errors.New("connection failed during " + client.StartupStage())
+	}
+	if *once {
+		return verifyAndStop(ctx, client, name, target)
 	}
 	fmt.Println("VPN and Wintun started. Press Ctrl+C to disconnect.")
 	var lost bool

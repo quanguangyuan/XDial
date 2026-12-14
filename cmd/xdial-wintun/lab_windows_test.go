@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -48,7 +48,7 @@ func TestWintunLab(t *testing.T) {
 	}
 	base.Cfg.NoDTLS = true
 	target := netip.MustParsePrefix("10.253.255.241/32")
-	if routeIndex(t, target) != 0 {
+	if routeIndex(t, target) != 0 || !routeAvailable(target) {
 		t.Fatal("existing test route")
 	}
 	addrs, err := net.InterfaceAddrs()
@@ -148,7 +148,19 @@ func TestWintunLab(t *testing.T) {
 		}
 		return
 	}
-	if err = client.Stop(); err != nil {
+	if os.Getenv("XDIAL_LAB_CHILD") == "timed-stop" {
+		if routeAvailable(target) {
+			t.Fatal("occupied target accepted")
+		}
+		started := time.Now()
+		if err = verifyAndStop(t.Context(), client, name, target); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) < 5*time.Second || !withdrawn(name, target) {
+			t.Fatal("unverified timed stop")
+		}
+		t.Log("five-second session ended and verified adapter and route removal")
+	} else if err = client.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	select {

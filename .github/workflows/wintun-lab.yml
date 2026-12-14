@@ -54,7 +54,7 @@ jobs:
             @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" } | Sort-Object) -join ','
           }
           $before = Get-DefaultRoutes
-          go test -trimpath -count=1 -v -timeout 240s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
+          go test -trimpath -count=1 -v -timeout 350s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
           $result = $LASTEXITCODE
           if ((Get-DefaultRoutes) -ne $before) { throw 'Default routes changed' }
           Write-Output 'Default IPv4 routes unchanged'
