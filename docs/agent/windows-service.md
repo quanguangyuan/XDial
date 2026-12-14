@@ -37,6 +37,13 @@ Windows 管道的传输码仍是既有的 ok / request_failed。业务码在 pay
 
 ## 验证
 
+使用项目补丁工作区运行下列测试。VPNBridge 依赖 sslcon 的套接字控制补丁。
+
+    bash scripts/prepare-patched-go-mod.sh
+    GOWORK="$PWD/build/patched-go/xdial.work" go test -count=1 ./core/windowsservice/...
+
+Windows 的 Git Bash 中用 `cygpath -w` 把 GOWORK 转为绝对 Windows 路径。TestWindowsDesktopPipeTunnel 通过真实命名管道连接测试服务。测试入口独占一个 sslcon 会话，用临时会话令牌连接本机 TLS 网关，验证 CSTP 心跳、VPNBridge 的 UDP 数据往返、手动断开和网关主动断开。网关关闭后服务释放桥接资源，旧会话的通知不能关闭新连接。TestWindowsDesktopPipeAbsentCallout 单独验证生产 Open 在缺少驱动时拒绝连接。以上测试不访问生产网关，也不验证员工登录或系统流量接管。
+
 共享事务在非 Windows 主机的 go test ./core/windowsservice 中覆盖：无效 Profile 不触达入口、无签名 callout 时不保留连接意图、切换准备期间不撤回旧租约、瞬时失败走共享重试预算、观察器失败后拒绝连接。WFP 事务另用假端口覆盖提交顺序、DNS 失败回滚、事实变化退出旧快照和停止顺序。
 
 windows-latest 编译服务并运行该包及既有管道测试。交叉编译和 CI 编译都不是 Windows 真机上的安装、连接、切换、透明接入或卸载验收。

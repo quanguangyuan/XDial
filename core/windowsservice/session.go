@@ -90,6 +90,8 @@ type Session struct {
 	revision      uint64
 	controller    *recovery.ConnectionController
 	lease         IngressLease
+	stopWatch     chan struct{}
+	leaseEpoch    int64
 	pendingAbort  IngressCandidate
 	profile       json.RawMessage
 	underlay      string
@@ -342,6 +344,13 @@ func (s *Session) connect(ctx context.Context, profile json.RawMessage, identity
 	if err == nil && lease == nil {
 		err = errors.New("ingress install returned no lease")
 	}
+	if live, ok := lease.(liveLease); err == nil && ok {
+		select {
+		case <-live.Done():
+			err = errors.New("ingress closed during install")
+		default:
+		}
+	}
 	if err == nil {
 		check, readErr := s.readUnderlay()
 		err = readErr
@@ -379,7 +388,8 @@ func (s *Session) connect(ctx context.Context, profile json.RawMessage, identity
 		}
 		return CodeIngressInstallFailed
 	}
-	s.lease = lease
+	s.leaseEpoch = epoch
+	s.commitLease(lease)
 	s.underlay = identity
 	s.controller.CompleteAttempt(epoch, true, false, 0)
 	return CodeOK
@@ -420,11 +430,53 @@ func (s *Session) switchProfile(ctx context.Context, profile json.RawMessage, id
 		}
 		return CodeSwitchFailed
 	}
-	s.lease = next
+	s.commitLease(next)
 	s.profile = append(json.RawMessage(nil), profile...)
 	s.underlay = identity
 	s.revision++
 	return CodeOK
+}
+
+func (s *Session) stopLeaseWatch() {
+	if s.stopWatch != nil {
+		close(s.stopWatch)
+		s.stopWatch = nil
+	}
+}
+
+// The watch belongs to the committed lease, not the short-lived pipe call.
+// The gate and the watch identity prevent an old close from tearing down a
+// replacement, even if both channels became ready during a switch.
+func (s *Session) commitLease(lease IngressLease) {
+	s.stopLeaseWatch()
+	s.lease = lease
+	live, ok := lease.(liveLease)
+	if !ok {
+		return
+	}
+	done := live.Done()
+	stop := make(chan struct{})
+	s.stopWatch = stop
+	go func() {
+		select {
+		case <-stop:
+			return
+		case <-done:
+		}
+		select {
+		case <-stop:
+			return
+		case <-s.gate:
+		}
+		defer func() { s.gate <- struct{}{} }()
+		if s.stopWatch != stop || s.ctx.Err() != nil {
+			return
+		}
+		s.revision++
+		// An unexplained peer close must not replay credentials.
+		s.controller.CompleteAttempt(s.leaseEpoch, false, false, s.now())
+		_ = s.disconnect()
+	}()
 }
 
 func (s *Session) scheduleRetry(delay time.Duration) {
@@ -504,6 +556,7 @@ type pendingCleaner interface {
 }
 
 func (s *Session) withdraw() error {
+	s.stopLeaseWatch()
 	if s.lease == nil {
 		return nil
 	}

@@ -620,3 +620,65 @@ func TestEmptyUnderlayWithdrawsCommittedLease(t *testing.T) {
 		t.Fatal("empty underlay kept a committed lease")
 	}
 }
+
+type watchedLease struct {
+	fakeLease
+	ended chan struct{}
+}
+
+func (l *watchedLease) Done() <-chan struct{} { return l.ended }
+
+type watchedIngress struct {
+	*fakeIngress
+	first, next *watchedLease
+}
+
+func (w *watchedIngress) Install(context.Context, IngressRequest) (IngressLease, error) {
+	return w.first, nil
+}
+func (w *watchedIngress) CommitSwitch(context.Context, IngressCandidate) (IngressLease, error) {
+	close(w.first.ended)
+	return w.next, nil
+}
+func TestClosedLeaseCannotCommit(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	first := &watchedLease{ended: make(chan struct{})}
+	close(first.ended)
+	h.session.ingress = &watchedIngress{fakeIngress: h.ingress, first: first}
+	out := h.call(t, "connect", h.mutation(t, validProfile(t)))
+	if out.Code != CodeIngressInstallFailed || !first.done() || phase(t, out).Desired {
+		t.Fatal("closed transport committed or leaked")
+	}
+}
+func TestPeerCloseDuringSwitchCannotStopReplacement(t *testing.T) {
+	h := newHarness(t, nil)
+	h.net.values = []string{"net-a"}
+	first := &watchedLease{ended: make(chan struct{})}
+	next := &watchedLease{ended: make(chan struct{})}
+	h.session.ingress = &watchedIngress{fakeIngress: h.ingress, first: first, next: next}
+	profile := validProfile(t)
+	if out := h.call(t, "connect", h.mutation(t, profile)); out.Code != CodeOK {
+		t.Fatal(out.Code)
+	}
+	swapped := h.call(t, "switch", h.mutation(t, profile))
+	if swapped.Code != CodeOK || next.done() || phase(t, swapped).Phase != "connected" {
+		t.Fatal("replacement did not commit")
+	}
+	close(next.ended)
+	deadline := time.After(2 * time.Second)
+	for {
+		out := h.call(t, "status", nil)
+		if phase(t, out).Phase == "failed" {
+			if out.Status.Revision != swapped.Status.Revision+1 || !next.done() || phase(t, out).Desired {
+				t.Fatal("unexpected close state")
+			}
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("replacement was not observed")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
