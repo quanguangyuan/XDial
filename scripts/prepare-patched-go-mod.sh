@@ -118,11 +118,13 @@ windows_host() {
 paths_equal() {
 	local left="$1"
 	local right="$2"
-	if command -v cygpath >/dev/null 2>&1; then
-		left="$(cygpath -u -- "${left}")"
-		right="$(cygpath -u -- "${right}")"
+	if windows_host; then
+		# Native Go reports Windows paths. MSYS may expose the same directory
+		# through a mount alias, for example /tmp and a drive-letter path.
+		left="$(cygpath -u -- "${left%$'\r'}")" || return 1
+		right="$(cygpath -u -- "${right}")" || return 1
 	fi
-	[[ "${left}" == "${right}" ]]
+	[[ -d "${left}" && -d "${right}" && "${left}" -ef "${right}" ]]
 }
 
 apply_tree_patch() {
@@ -608,9 +610,13 @@ write_input_manifest > "${staging_dir}/${input_manifest_name}"
 # Resolve and validate the complete staged workspace before it can replace the
 # last known-good output. Both staging and final directories have the same
 # depth below the repository, so xdial.work's relative use paths remain valid.
+staged_work="${staging_dir}/xdial.work"
+if windows_host; then
+	staged_work="$(cygpath -w -- "${staged_work}")"
+fi
 resolved_dir="$(
 	cd "${repo_root}"
-	GOWORK="${staging_dir}/xdial.work" GOFLAGS= \
+	GOWORK="${staged_work}" GOFLAGS= \
 		go list -m -f '{{.Dir}}' "${module_path}"
 )"
 if ! paths_equal "${resolved_dir}" "${staging_dir}/tailscale"; then
@@ -619,7 +625,7 @@ if ! paths_equal "${resolved_dir}" "${staging_dir}/tailscale"; then
 fi
 resolved_sing_box_dir="$(
 	cd "${repo_root}"
-	GOWORK="${staging_dir}/xdial.work" GOFLAGS= \
+	GOWORK="${staged_work}" GOFLAGS= \
 		go list -m -f '{{.Dir}}' "${sing_box_module_path}"
 )"
 if ! paths_equal "${resolved_sing_box_dir}" "${staging_dir}/sing-box"; then
@@ -628,7 +634,7 @@ if ! paths_equal "${resolved_sing_box_dir}" "${staging_dir}/sing-box"; then
 fi
 resolved_sing_tun_dir="$(
 	cd "${repo_root}"
-	GOWORK="${staging_dir}/xdial.work" GOFLAGS= \
+	GOWORK="${staged_work}" GOFLAGS= \
 		go list -m -f '{{.Dir}}' "${sing_tun_module_path}"
 )"
 if ! paths_equal "${resolved_sing_tun_dir}" "${staging_dir}/sing-tun"; then
@@ -637,7 +643,7 @@ if ! paths_equal "${resolved_sing_tun_dir}" "${staging_dir}/sing-tun"; then
 fi
 resolved_sslcon_dir="$(
 	cd "${repo_root}"
-	GOWORK="${staging_dir}/xdial.work" GOFLAGS= \
+	GOWORK="${staged_work}" GOFLAGS= \
 		go list -m -f '{{.Dir}}' sslcon
 )"
 if ! paths_equal "${resolved_sslcon_dir}" "${staging_dir}/sslcon"; then

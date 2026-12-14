@@ -107,6 +107,54 @@ func TestDisconnectOmitsProfile(t *testing.T) {
 	}
 }
 
+func TestCleanupActionsTrackServiceState(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeService{status: Status{
+		Instance: "inst", Revision: 8, CleanupRequired: true,
+		Ingress: "unavailable", IngressScope: "wfp-absent",
+	}}
+	controller := New(newStore(t), fake)
+	seen := controller.Snapshot(ctx)
+	if seen.Code != "cleanup_required" || seen.StatusText() != "待清理" || seen.ActionText() != "重试清理" || seen.CanConnect() || !seen.CanDisconnect() {
+		t.Fatalf("cleanup action unavailable: %+v", seen)
+	}
+	if _, err := controller.SelectFromView(ctx, "other", seen); OutcomeCode(seen, err) != "cleanup_required" {
+		t.Fatalf("switch during cleanup: %v", err)
+	}
+	fake.onCall = func(operation, profile string) (string, Status) {
+		if operation != "disconnect" || profile != "" {
+			t.Fatalf("unexpected cleanup request %q", operation)
+		}
+		return "ok", Status{Instance: "inst", Revision: 9, Ingress: "ready", IngressScope: "wfp"}
+	}
+	view, err := controller.DisconnectFromView(ctx, seen)
+	if err != nil || !view.CanConnect() || view.CanDisconnect() || view.ActionText() != "连接" {
+		t.Fatalf("cleanup result %+v err=%v", view, err)
+	}
+}
+
+func TestStaleCleanupDoesNotDisconnectReplacement(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeService{status: Status{Instance: "inst", Revision: 8, Ingress: "ready", IngressScope: "wfp",
+		Connection: json.RawMessage(`{"desired":true,"phase":"connected"}`), CleanupRequired: true}}
+	controller := New(newStore(t), fake)
+	seen := controller.Snapshot(ctx)
+	if seen.StatusText() != "待清理" || seen.ActionText() != "断开并清理" || seen.CanConnect() || !seen.CanDisconnect() {
+		t.Fatalf("unsafe pending state: %+v", seen)
+	}
+	fake.status.Revision++
+	fake.status.CleanupRequired = false
+	fake.ops = nil
+	fake.onCall = func(operation, profile string) (string, Status) {
+		t.Fatal("cleanup reached the replacement session")
+		return "", Status{}
+	}
+	view, err := controller.DisconnectFromView(ctx, seen)
+	if OutcomeCode(view, err) != "revision_conflict" || view.StatusText() != "已连接" || len(fake.ops) != 1 || fake.ops[0] != "disconnect" {
+		t.Fatalf("stale cleanup result %+v ops=%v err=%v", view, fake.ops, err)
+	}
+}
+
 func TestRevisionConflictRetriesOnce(t *testing.T) {
 	store := newStore(t)
 	fake := &fakeService{status: Status{Instance: "inst", Revision: 8, Connection: json.RawMessage(`{"desired":false,"phase":"disconnected"}`), Ingress: "unavailable", IngressScope: "wfp-absent"}}
@@ -146,6 +194,9 @@ func (f *fakeService) Call(_ context.Context, operation string, status Status, p
 	f.ops = append(f.ops, operation)
 	if status.Instance != f.status.Instance {
 		return "", Status{}, errors.New("instance")
+	}
+	if status.Revision != f.status.Revision {
+		return "revision_conflict", f.status, nil
 	}
 	code, next := f.onCall(operation, profile)
 	return code, next, nil

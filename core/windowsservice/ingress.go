@@ -25,6 +25,13 @@ type IngressLease interface {
 	Withdraw(ctx context.Context) error
 }
 
+// A transport-backed lease can end independently of interface notifications.
+// Done closes when its data channel stops, including on peer shutdown.
+type liveLease interface {
+	IngressLease
+	Done() <-chan struct{}
+}
+
 // IngressCandidate is an uncommitted switch. It must not withdraw the lease
 // that is still carrying traffic.
 type IngressCandidate interface{}
