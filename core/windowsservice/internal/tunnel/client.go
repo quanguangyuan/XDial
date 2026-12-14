@@ -17,6 +17,7 @@ func Connect(ctx context.Context, client *engine.VPNClient, cfg engine.VPNConfig
 		return nil, errors.New("a certificate-verifying VPN client is required")
 	}
 	return Start(ctx, func(context.Context) (*session.ConnSession, error) {
+		cfg.StrictLogin = true
 		if _, err := client.Connect(cfg); err != nil {
 			return nil, err
 		}

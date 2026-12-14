@@ -56,7 +56,7 @@ func (g *loopbackIngress) Install(ctx context.Context, req IngressRequest) (Ingr
 	}
 	lease, err := tunnel.Connect(ctx, engine.NewVPNClient(), engine.VPNConfig{
 		Server: identity, DialAddress: addr.IP.String(),
-		Username: "fixture-user", Password: "fixture-password",
+		Username: "fixture-user", Password: "fixture<password>&",
 	})
 	if g.wrongName {
 		var hostnameErr x509.HostnameError
@@ -91,14 +91,21 @@ func testDesktopStore(t *testing.T) *windowsdesktop.Store {
 	return store
 }
 
+func expectedPosts(mode string) int32 {
+	if mode == "peer-close" {
+		return 3
+	}
+	return 2
+}
+
 func desktopGateway(t *testing.T, mode string, posts *atomic.Int32, request, pong, closed chan<- struct{}, echoed <-chan struct{}) *httptest.Server {
 	token := rand.Text()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var body struct {
-				Type     string `xml:"type,attr"`
-				Username string `xml:"auth>username"`
-				Password string `xml:"auth>password"`
+				Type     string  `xml:"type,attr"`
+				Username string  `xml:"auth>username"`
+				Password *string `xml:"auth>password"`
 			}
 			if xml.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body) != nil {
 				t.Error("invalid authentication XML")
@@ -107,14 +114,27 @@ func desktopGateway(t *testing.T, mode string, posts *atomic.Int32, request, pon
 			}
 			switch posts.Add(1) {
 			case 1:
-				if r.URL.Path != "/" || body.Type != "init" || body.Username != "" || body.Password != "" {
+				if r.URL.Path != "/" || body.Type != "init" || body.Username != "" || body.Password != nil {
 					t.Error("unexpected initialization")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				io.WriteString(w, `<config-auth type="auth-request"><auth><form action="/auth"/></auth></config-auth>`)
+				fields := `<input type="text" name="username"/>`
+				if mode != "peer-close" {
+					fields += `<input type="password" name="password"/>`
+				}
+				io.WriteString(w, `<config-auth type="auth-request"><auth><form action="/auth">`+fields+`</form></auth></config-auth>`)
 			case 2:
-				if r.URL.Path != "/auth" || body.Type != "auth-reply" || body.Username != "fixture-user" || body.Password != "fixture-password" {
+				if mode == "peer-close" {
+					if r.URL.Path != "/auth" || body.Username != "fixture-user" || body.Password != nil {
+						t.Error("expected username only")
+						w.WriteHeader(400)
+						return
+					}
+					io.WriteString(w, `<config-auth type="auth-request"><auth><form method="post" action="/auth"><input type="password" name="password"/></form></auth></config-auth>`)
+					return
+				}
+				if r.URL.Path != "/auth" || body.Type != "auth-reply" || body.Username != "fixture-user" || body.Password == nil || *body.Password != "fixture<password>&" {
 					t.Error("invalid fixture response")
 					w.WriteHeader(http.StatusBadRequest)
 					return
@@ -123,19 +143,22 @@ func desktopGateway(t *testing.T, mode string, posts *atomic.Int32, request, pon
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
-				if mode == "peer-close" {
-					http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: token, Secure: true, HttpOnly: true})
-					io.WriteString(w, `<config-auth type="complete"/>`)
+				io.WriteString(w, `<config-auth type="complete"><session-token>`+token+`</session-token></config-auth>`)
+			case 3:
+				if mode != "peer-close" || r.URL.Path != "/auth" || body.Username != "" || body.Password == nil || *body.Password != "fixture<password>&" {
+					t.Error("unexpected password step")
+					w.WriteHeader(400)
 					return
 				}
-				io.WriteString(w, `<config-auth type="complete"><session-token>`+token+`</session-token></config-auth>`)
+				http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: token, Secure: true, HttpOnly: true})
+				io.WriteString(w, `<config-auth type="complete"><auth id="success"/></config-auth>`)
 			default:
 				t.Error("authentication replayed")
 				w.WriteHeader(http.StatusBadRequest)
 			}
 			return
 		}
-		if posts.Load() != 2 || mode == "auth-denied" || r.Method != http.MethodConnect || r.URL.Path != "/CSCOSSLC/tunnel" || r.Header.Get("Cookie") != "webvpn="+token {
+		if posts.Load() != expectedPosts(mode) || mode == "auth-denied" || r.Method != http.MethodConnect || r.URL.Path != "/CSCOSSLC/tunnel" || r.Header.Get("Cookie") != "webvpn="+token {
 			t.Error("unexpected CSTP request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -333,7 +356,7 @@ func exerciseDesktopTunnel(t *testing.T, endpoint func(*testing.T, *Session) win
 				}
 				return
 			}
-			if posts.Load() != 2 {
+			if posts.Load() != expectedPosts(mode) {
 				t.Fatalf("authentication requests=%d, code=%s", posts.Load(), view.Code)
 			}
 			if mode == "auth-denied" {

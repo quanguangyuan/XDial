@@ -47,3 +47,5 @@ Windows 的 Git Bash 中用 `cygpath -w` 把 GOWORK 转为绝对 Windows 路径�
 共享事务在非 Windows 主机的 go test ./core/windowsservice 中覆盖：无效 Profile 不触达入口、无签名 callout 时不保留连接意图、切换准备期间不撤回旧租约、瞬时失败走共享重试预算、观察器失败后拒绝连接。WFP 事务另用假端口覆盖提交顺序、DNS 失败回滚、事实变化退出旧快照和停止顺序。
 
 windows-latest 编译服务并运行该包及既有管道测试。交叉编译和 CI 编译都不是 Windows 真机上的安装、连接、切换、透明接入或卸载验收。
+
+服务会话使用 StrictLogin。首次认证表单可同时请求用户名和密码，也可先仅请求用户名。在后者中，同一条已验证的 TLS 连接须返回只要求密码的表单。每次握手只写入一次密码，遇到重复密码或额外验证字段即停止。peer-close 回环场景覆盖分步认证、HTTP Cookie、CSTP 收发与关闭。测试数据是虚构的，不能作为正式网关已接受凭据的证据。
