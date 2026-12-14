@@ -26,4 +26,8 @@ Use a narrow destination range that excludes remote management, other VPNs, DNS 
 
 ## Verification scope
 
-On macOS the portable tests check private ranges, gateway and interface conflicts, generated packet configuration and rejection of unexpected adapter options. Native Windows checks of the expanded route list run before adapter creation. Cross-compilation and simulated traffic do not verify an actual driver, real account, traffic or teardown on Windows.
+The portable tests check private ranges, gateway and interface conflicts, generated packet configuration and rejection of unexpected adapter options. On Windows, after building the executable, this test uses a new temporary DPAPI library, checks the offline plan and rejection of the default route, and checks that the encrypted library stays unchanged. It runs without elevation.
+
+    CGO_ENABLED=0 XDIAL_WINTUN_OFFLINE_TEST=1 go test -count=1 -v -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestOfflineCLI$'
+
+The separate Wintun lab workflow opts into a driver test on a disposable Windows runner only. It exercises the client factory with a local TLS server and synthetic credentials, checks a UDP echo through the adapter and CSTP, and checks transport closure, adapter removal, route withdrawal and the default IPv4 routes. The temporary certificate is trusted only inside the test child process. This covers neither a production account nor the installed desktop service.
