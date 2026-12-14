@@ -45,6 +45,7 @@ public final class TunnelService extends VpnService {
  private long switchToken;
  private String sessionDNS="",sessionInterfaces="",sessionInterface="";
  private int sessionInterfaceIndex;
+ private boolean sessionDirectIPv4Only;
  private final java.util.concurrent.atomic.AtomicLong switchRequests=new java.util.concurrent.atomic.AtomicLong();
  private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
  private final ExecutorService probes=Executors.newSingleThreadExecutor();
@@ -286,6 +287,17 @@ public final class TunnelService extends VpnService {
     }catch(Exception error){protectionFailures.incrementAndGet();throw error;}
    });
  }
+ // Use the LinkProperties of the same physical Network used by bindSocket.
+ private static boolean directIPv4Only(LinkProperties link){
+  DirectUnderlayFacts facts=new DirectUnderlayFacts();
+  for(LinkAddress address:link.getLinkAddresses())facts.addAddress(address.getAddress());
+  for(RouteInfo route:link.getRoutes()){
+   if(Build.VERSION.SDK_INT>=33 && route.getType()!=RouteInfo.RTN_UNICAST)continue;
+   IpPrefix destination=route.getDestination();
+   facts.addRoute(destination.getAddress(),destination.getPrefixLength(),link.getInterfaceName().equals(route.getInterface()));
+  }
+  return facts.ipv4Only(Build.VERSION.SDK_INT>=30 && link.getNat64Prefix()!=null);
+ }
  private void connect(final long epoch){
   state="正在连接";probeResult="";coreEpoch=epoch;showNotice(profileImport!=null?Notice.IMPORTING:settingUp?Notice.SETUP:Notice.CONNECTING);
   String stage="配置读取";HomeProblem.Kind kind=HomeProblem.Kind.PROFILE;
@@ -371,11 +383,12 @@ public final class TunnelService extends VpnService {
    }
    kind=HomeProblem.Kind.PROFILE;stage="准备离线规则";
    long beforePreparation=protectedSockets.get();
+   boolean ipv4Only=directIPv4Only(links);
    String config;
    if(settingUp){
     config=Libbox.generateAndroidTailscaleSetupConfig(profile,setupLine,systemDNS.toString(),getNoBackupFilesDir().getAbsolutePath());
    }else{
-    StartupResult prepared=core.prepareAndroidConfigResult(profile,systemDNS.toString(),getNoBackupFilesDir().getAbsolutePath());
+    StartupResult prepared=core.prepareAndroidConfigResultWithDirectIPv4Only(profile,systemDNS.toString(),getNoBackupFilesDir().getAbsolutePath(),ipv4Only);
     if(!prepared.getMessage().isEmpty()){attemptFailed(epoch,HomeProblem.Kind.PROFILE,prepared.getRetryable(),"准备配置失败");return;}
     config=prepared.getValue();
    }
@@ -401,6 +414,7 @@ public final class TunnelService extends VpnService {
    if(tunnel==null)tunnel=builder.establish();
    if(tunnel==null)throw new IllegalStateException("VPN permission revoked");
    setUnderlyingNetworks(new Network[]{captured});core.setTunFD(tunnel.getFd());
+   sessionDirectIPv4Only=ipv4Only;
    sessionDNS=systemDNS.toString();sessionInterfaces=snapshots.toString();sessionInterface=nic.getName();sessionInterfaceIndex=nic.getIndex();
    kind=HomeProblem.Kind.SESSION;stage="启动数据面";
    StartupResult started=core.startAndroidSessionResult(profile,config,sessionDNS);
@@ -556,7 +570,7 @@ public final class TunnelService extends VpnService {
    }
    final long epoch=coreEpoch;switching=true;
    state="正在准备场景 · 原连接继续使用";logTunnelOwnership("switch-preparing");
-   core.prepareAndroidSwitch(profile,sessionDNS,getNoBackupFilesDir().getAbsolutePath(),sessionInterfaces,sessionInterface,sessionInterfaceIndex);
+   core.prepareAndroidSwitchWithDirectIPv4Only(profile,sessionDNS,getNoBackupFilesDir().getAbsolutePath(),sessionInterfaces,sessionInterface,sessionInterfaceIndex,sessionDirectIPv4Only);
    awaitSwitch(request,epoch,revision,profile,SystemClock.elapsedRealtime()+30000);
   }catch(Exception failure){
    abortSwitch();

@@ -15,6 +15,10 @@ import (
 // stable ingress and source keep serving. All temporary sockets belong to the
 // source's captured protected Underlay; Stop cancels the entire borrower.
 func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, interfacesJSON, defaultName string, defaultIndex int) error {
+	return l.PrepareAndroidSwitchWithDirectIPv4Only(profileJSON, systemDNSJSON, basePath, interfacesJSON, defaultName, defaultIndex, false)
+}
+
+func (l *Libbox) PrepareAndroidSwitchWithDirectIPv4Only(profileJSON, systemDNSJSON, basePath, interfacesJSON, defaultName string, defaultIndex int, ipv4Only bool) error {
 	l.mu.Lock()
 	if !l.running || l.cleaning || l.packetIngress == nil || l.androidSwitchCancel != nil || l.switchCommitInProgress || l.switchPreparing || l.preparedSwitch != nil || l.retiredSwitch != nil || l.switchRetireInProgress {
 		l.mu.Unlock()
@@ -32,7 +36,7 @@ func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, inte
 	defer func() { cancel(); l.mu.Lock(); l.androidSwitchCancel = nil; l.mu.Unlock(); l.runtimeUsers.Done() }()
 	preparation := New(nil)
 	preparation.platform = platform
-	generated, err := preparation.prepareAndroidConfigContext(parent, profileJSON, systemDNSJSON, basePath)
+	generated, err := preparation.prepareAndroidConfigContext(parent, profileJSON, systemDNSJSON, basePath, ipv4Only)
 	if err != nil {
 		return err
 	}

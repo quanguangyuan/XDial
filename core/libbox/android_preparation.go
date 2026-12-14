@@ -173,10 +173,10 @@ func (l *Libbox) CancelPreparation() {
 // Explicit acquisition never silently falls back to Direct. Protocol-owned
 // sessions still require a separate identity lease; native proxies are isolated.
 func (l *Libbox) PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath string) (string, error) {
-	return l.prepareAndroidConfigContext(context.Background(), profileJSON, systemDNSJSON, basePath)
+	return l.prepareAndroidConfigContext(context.Background(), profileJSON, systemDNSJSON, basePath, false)
 }
 
-func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, profileJSON, systemDNSJSON, basePath string) (string, error) {
+func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, profileJSON, systemDNSJSON, basePath string, ipv4Only bool) (string, error) {
 	l.mu.Lock()
 	if l.running || l.startPreparing || l.cleaning {
 		l.mu.Unlock()
@@ -240,7 +240,7 @@ func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, prof
 	if json.Unmarshal([]byte(systemDNSJSON), &servers) != nil {
 		return "", fmt.Errorf("invalid system DNS snapshot")
 	}
-	data, err := config.GenerateSingBoxAndroid(profile, basePath, servers)
+	data, err := config.GenerateSingBoxAndroidWithDirectIPv4Only(profile, basePath, servers, ipv4Only)
 	if err != nil {
 		return "", err
 	}
@@ -259,4 +259,8 @@ func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, prof
 
 func (l *Libbox) PrepareAndroidConfigResult(profileJSON, systemDNSJSON, basePath string) *StartupResult {
 	return startupResult(l.PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath))
+}
+
+func (l *Libbox) PrepareAndroidConfigResultWithDirectIPv4Only(profileJSON, systemDNSJSON, basePath string, ipv4Only bool) *StartupResult {
+	return startupResult(l.prepareAndroidConfigContext(context.Background(), profileJSON, systemDNSJSON, basePath, ipv4Only))
 }

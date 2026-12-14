@@ -66,6 +66,7 @@ public final class MainActivity extends LocalizedActivity {
  private boolean employeeHome; private Button signIn,problemCard;
  private HomeProblem dismissedProblem;
  private TextView emptyNote;
+ private org.json.JSONArray bundledScenes;
  private String requiredAccount="",requiredName="";
  private boolean incompleteAccount(org.json.JSONObject line){return line.optString("vpn_server").trim().isEmpty()||line.optString("vpn_username").trim().isEmpty()||line.optString("vpn_password").isEmpty();}
  private String scenarioAccount(org.json.JSONObject profile,String selected){
@@ -116,6 +117,10 @@ public final class MainActivity extends LocalizedActivity {
  private final Runnable refresh = new Runnable() { public void run() { syncDuration(); diagnostics.setText((ServiceText.display(MainActivity.this,TunnelService.surveyResult)+"\n"+ServiceText.display(MainActivity.this,TunnelService.probeResult)).trim()); if(lastActive!=TunnelService.active||lastSelectionRevision!=TunnelService.selectionRevision||!lastConnectionState.equals(TunnelService.state)){lastSelectionRevision=TunnelService.selectionRevision;lastActive=TunnelService.active;lastConnectionState=TunnelService.state;connectionStatus.setText(ServiceText.display(MainActivity.this,lastConnectionState));refreshSelection();}renderHero();handler.postDelayed(this, 500); } };
  @Override public void onCreate(Bundle saved) {
   super.onCreate(saved);
+  try{
+   String seed=CompanyPresetInstaller.bundledProfile(this);
+   if(!seed.isEmpty())bundledScenes=new org.json.JSONObject(seed).getJSONArray("scenarios");
+  }catch(Exception unavailable){bundledScenes=null;}
   reviewingVpnRemoval=saved!=null&&saved.getBoolean("reviewingVpnRemoval");
   connectOnLaunch=saved==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())&&getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)&&ConnectionOptions.enabled(this,ConnectionOptions.OPEN);
   scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -219,7 +224,7 @@ public final class MainActivity extends LocalizedActivity {
  }
  private void requestLocation() { requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION,android.Manifest.permission.ACCESS_FINE_LOCATION},2); }
  private boolean locationAvailable(){return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED && (Build.VERSION.SDK_INT>=28?((android.location.LocationManager)getSystemService(LOCATION_SERVICE)).isLocationEnabled():android.provider.Settings.Secure.getInt(getContentResolver(),android.provider.Settings.Secure.LOCATION_MODE,0)!=0);}
- private void startConnection(){dial.actionStarted();startForegroundService(new Intent(this,TunnelService.class));}
+ private void startConnection(){if(!requiredAccount.isEmpty()){accountPage(requiredAccount);return;}dial.actionStarted();startForegroundService(new Intent(this,TunnelService.class));}
  private void connect() {
   try {
    if(MobileSelection.get(this).snapshot().getBoolean("automatic") && !locationAvailable()) {
@@ -264,7 +269,9 @@ public final class MainActivity extends LocalizedActivity {
   if(selected!=null){String id=selected.optString("id"),name=selected.optString("name",t("VPN 账号","VPN account")),detail=incompleteAccount(selected)?t("未登录","Not signed in"):selected.optString("vpn_username").trim();
    HomeCard.add(homeAccounts,"◉",name,detail,false,true,()->accountPage(id));HomeCard.settingsAccount(settingsAccounts,name,detail,()->accountPage(id));
   }
-  if(homeAccounts.getChildCount()==0)card(homeAccounts,t("添加 VPN 账号  ›","Add VPN account  ›"),()->accountPage(""));
+  if(selected==null){
+   HomeCard.add(homeAccounts,"",t("添加 VPN 账号","Add VPN account"),getString(R.string.hh_signed_out),false,true,()->accountPage(""));
+  }
  }
  private org.json.JSONObject accountLine(String profile,String id)throws Exception{org.json.JSONArray lines=new org.json.JSONObject(profile).getJSONArray("lines");for(int index=0;index<lines.length();index++){org.json.JSONObject item=lines.getJSONObject(index);if(id.equals(item.optString("id"))&&"vpn".equals(item.optString("type")))return item;}throw new IllegalStateException();}
  private LinearLayout accountSurface(LinearLayout parent){
@@ -362,9 +369,20 @@ public final class MainActivity extends LocalizedActivity {
    org.json.JSONObject state=MobileSelection.get(this).snapshot();automatic.setEnabled(true);boolean auto=state.getBoolean("automatic");automatic.setChecked(auto);cards.removeAllViews();
    org.json.JSONArray choices=state.getJSONArray("choices");
    org.json.JSONObject profile=new org.json.JSONObject(new ProfileStore(this).load());String preferred=scenarioAccount(profile,state.optString("selected"));requiredAccount="";
-   if(!preferred.isEmpty()){org.json.JSONObject line=HomeCard.byId(profile.optJSONArray("lines"),preferred);if(incompleteAccount(line)){requiredAccount=preferred;requiredName=line.optString("name",t("VPN 账号","VPN account"));}}
-   boolean employee=state.optBoolean("employeeCatalogEnabled");employeeHome=employee;
-   if(employee&&preferred.isEmpty())for(int index=0;index<choices.length()&&preferred.isEmpty();index++)preferred=scenarioAccount(profile,choices.getJSONObject(index).getString("id"));refreshAccounts(profile,preferred);boolean companyPreset=new java.io.File(getNoBackupFilesDir(),"test-preset.json").isFile();importCard.setText(companyPreset?t("管理公司场景  ›","Manage company scenarios  ›"):t("导入场景与配置  ›","Import scenarios and configuration  ›"));importCard.setVisibility(choices.length()==0?View.VISIBLE:View.GONE);emptyNote.setText(t("还没有场景 · 导入配置，或添加 VPN 账号与场景","No scenarios yet. Import a configuration or add a VPN account and scenario."));emptyNote.setVisibility(choices.length()==0?View.VISIBLE:View.GONE);automatic.setVisibility(choices.length()==0?View.GONE:View.VISIBLE);String current=t("未选择","None selected");for(int index=0;index<choices.length();index++){org.json.JSONObject choice=choices.getJSONObject(index);String id=choice.getString("id"),name=choice.getString("name");boolean selected=id.equals(state.getString("selected"));if(selected)current=name;
+   boolean catalog=state.optBoolean("employeeCatalogEnabled");
+   boolean bundled=bundledScenes!=null&&HomeCard.byId(bundledScenes,state.optString("selected")).has("id");
+   boolean employee=catalog||bundled;employeeHome=employee;
+   if(employee&&preferred.isEmpty()){
+    for(int index=0;index<choices.length()&&preferred.isEmpty();index++){
+     String id=choices.getJSONObject(index).getString("id");
+     if(catalog||HomeCard.byId(bundledScenes,id).has("id"))preferred=scenarioAccount(profile,id);
+    }
+   }
+   if(!preferred.isEmpty()){
+    org.json.JSONObject line=HomeCard.byId(profile.optJSONArray("lines"),preferred);
+    if(incompleteAccount(line)){requiredAccount=preferred;requiredName=line.optString("name",t("VPN 账号","VPN account"));}
+   }
+   refreshAccounts(profile,preferred);boolean companyPreset=new java.io.File(getNoBackupFilesDir(),"test-preset.json").isFile();importCard.setText(companyPreset?t("管理公司场景  ›","Manage company scenarios  ›"):t("导入场景与配置  ›","Import scenarios and configuration  ›"));importCard.setVisibility(choices.length()==0?View.VISIBLE:View.GONE);emptyNote.setText(t("还没有场景 · 导入配置，或添加 VPN 账号与场景","No scenarios yet. Import a configuration or add a VPN account and scenario."));emptyNote.setVisibility(choices.length()==0?View.VISIBLE:View.GONE);automatic.setVisibility(choices.length()==0?View.GONE:View.VISIBLE);String current=t("未选择","None selected");for(int index=0;index<choices.length();index++){org.json.JSONObject choice=choices.getJSONObject(index);String id=choice.getString("id"),name=choice.getString("name");boolean selected=id.equals(state.getString("selected"));if(selected)current=name;
     org.json.JSONObject scene=HomeCard.byId(profile.optJSONArray("scenarios"),id);if(!auto||expanded)HomeCard.add(cards,HomeCard.icon(scene,profile),name,(!auto&&selected?t("手动选择 · ","Manual selection · "):"")+HomeCard.summary(this,scene,profile),selected,false,()->{if(selected)return;if(TunnelService.settingUp){Toast.makeText(this,t("请先结束账号设置","Finish account setup first."),Toast.LENGTH_SHORT).show();return;}if(TunnelService.active){new AlertDialog.Builder(this).setTitle(t("切换到「","Switch to “")+name+t("」？","”?" )).setMessage(t("新场景准备好后接手，正在进行的下载或通话可能会短暂中断。","The new routing takes over once ready. Downloads or calls in progress may be interrupted briefly.")).setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("切换","Switch"),(d,w)->startService(new Intent(this,TunnelService.class).setAction("switch-scenario").putExtra("scenario",id))).show();}else try{MobileSelection.get(this).select(id);refreshSelection();}catch(Exception error){Toast.makeText(this,t("无法保存场景，原配置保留","Could not save the scenario. Your configuration is unchanged."),Toast.LENGTH_LONG).show();}});}
    suggestedId=state.optString("suggested");
    boolean showSuggestion=auto&&TunnelService.connectedSince!=0&&!suggestedId.isEmpty()&&TunnelService.homeObservation.equals("suggest:"+suggestedId);

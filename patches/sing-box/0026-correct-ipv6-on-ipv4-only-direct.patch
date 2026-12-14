@@ -1,0 +1,210 @@
+--- a/adapter/inbound.go
++++ b/adapter/inbound.go
+@@ -55,6 +55,7 @@
+ 	Outbound                       string
+ 	XDialBoundInterface            string
+ 	XDialOriginalDestinationDomain string
++	XDialSniffedHost               string
+ 	XDialCorrectedFlowAddress      bool
+ 
+ 	// sniffer
+--- a/common/sniff/http.go
++++ b/common/sniff/http.go
+@@ -24,5 +24,6 @@
+ 	}
+ 	metadata.Protocol = C.ProtocolHTTP
+ 	metadata.Domain = M.ParseSocksaddr(request.Host).AddrString()
++	metadata.XDialSniffedHost = metadata.Domain
+ 	return nil
+ }
+--- a/common/sniff/quic.go
++++ b/common/sniff/quic.go
+@@ -307,6 +307,7 @@
+ 		return E.Cause1(ErrNeedMoreData, err)
+ 	}
+ 	metadata.Domain = fingerprint.ServerName
++	metadata.XDialSniffedHost = metadata.Domain
+ 	for metadata.Client == "" {
+ 		if len(frameTypeList) == 1 {
+ 			metadata.Client = C.ClientFirefox
+--- a/common/sniff/tls.go
++++ b/common/sniff/tls.go
+@@ -23,6 +23,7 @@
+ 	if clientHello != nil {
+ 		metadata.Protocol = C.ProtocolTLS
+ 		metadata.Domain = clientHello.ServerName
++		metadata.XDialSniffedHost = metadata.Domain
+ 		return nil
+ 	}
+ 	if errors.Is(err, io.ErrUnexpectedEOF) {
+--- a/option/direct.go
++++ b/option/direct.go
+@@ -15,6 +15,7 @@
+ }
+ 
+ type _DirectOutboundOptions struct {
++	XDialIPv4OnlyFlowResolver string `json:"xdial_ipv4_only_flow_resolver,omitempty"`
+ 	DialerOptions
+ 	// Deprecated: Use Route Action instead
+ 	OverrideAddress string `json:"override_address,omitempty" schema:"omit"`
+--- a/protocol/direct/outbound.go
++++ b/protocol/direct/outbound.go
+@@ -39,6 +39,7 @@
+ 
+ type Outbound struct {
+ 	outbound.Adapter
++	flowResolver   string
+ 	ctx            context.Context
+ 	logger         logger.ContextLogger
+ 	network        adapter.NetworkManager
+@@ -68,10 +69,11 @@
+ 		return nil, err
+ 	}
+ 	outbound := &Outbound{
+-		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeDirect, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
+-		ctx:     ctx,
+-		logger:  logger,
+-		network: service.FromContext[adapter.NetworkManager](ctx),
++		Adapter:      outbound.NewAdapterWithDialerOptions(C.TypeDirect, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
++		ctx:          ctx,
++		flowResolver: options.XDialIPv4OnlyFlowResolver,
++		logger:       logger,
++		network:      service.FromContext[adapter.NetworkManager](ctx),
+ 		//nolint:staticcheck
+ 		domainStrategy: C.DomainStrategy(options.DomainStrategy),
+ 		fallbackDelay:  time.Duration(options.FallbackDelay),
+@@ -92,6 +94,22 @@
+ 		}, 0)
+ 	}
+ 	return outbound, nil
++}
++
++// XDialLookupFlowIPv4 resolves a verified flow name on this Direct line.
++func (h *Outbound) XDialLookupFlowIPv4(ctx context.Context, domain string) []netip.Addr {
++	if h.flowResolver == "" {
++		return nil
++	}
++	transport, ok := service.FromContext[adapter.DNSTransportManager](h.ctx).Transport(h.flowResolver)
++	if !ok {
++		return nil
++	}
++	addresses, err := service.FromContext[adapter.DNSRouter](h.ctx).Lookup(ctx, domain, adapter.DNSQueryOptions{Transport: transport, Strategy: C.DomainStrategyIPv4Only})
++	if err != nil {
++		return nil
++	}
++	return addresses
+ }
+ 
+ func (h *Outbound) Start(stage adapter.StartStage) error {
+--- a/route/conn.go
++++ b/route/conn.go
+@@ -92,8 +92,39 @@
+ 	}
+ }
+ 
++// The connection manager receives the winning outbound, including selector
++// members and route.final. No routing predicate is evaluated after correction.
++func xdialCorrectDirectIPv6(ctx context.Context, outbound N.Dialer, metadata *adapter.InboundContext) {
++	if !metadata.Destination.Addr.Unmap().Is6() || metadata.XDialSniffedHost == "" || metadata.SniffError != nil {
++		return
++	}
++	resolver, ok := outbound.(interface {
++		XDialLookupFlowIPv4(context.Context, string) []netip.Addr
++	})
++	if !ok {
++		return
++	}
++	domain := xdialFlowDomainForAddressCorrection(metadata)
++	if domain == "" || xdialCanonicalFlowDomain(domain) != xdialCanonicalFlowDomain(metadata.XDialSniffedHost) {
++		return
++	}
++	var addresses []netip.Addr
++	for _, address := range resolver.XDialLookupFlowIPv4(ctx, domain) {
++		if v4 := address.Unmap(); v4.Is4() {
++			addresses = append(addresses, v4)
++		}
++	}
++	if len(addresses) == 0 {
++		return
++	}
++	xdialApplyResolvedFlowDomain(metadata, domain)
++	metadata.DestinationAddresses = addresses
++	metadata.XDialCorrectedFlowAddress = true
++}
++
+ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	ctx = adapter.WithContext(ctx, &metadata)
++	xdialCorrectDirectIPv6(ctx, this, &metadata)
+ 	var (
+ 		remoteConn net.Conn
+ 		err        error
+@@ -155,6 +186,7 @@
+ 
+ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dialer, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	ctx = adapter.WithContext(ctx, &metadata)
++	xdialCorrectDirectIPv6(ctx, this, &metadata)
+ 	var (
+ 		remotePacketConn   net.PacketConn
+ 		remoteConn         net.Conn
+--- a/route/xdial_flow_address_correction_test.go
++++ b/route/xdial_flow_address_correction_test.go
+@@ -11,6 +11,7 @@
+ 	"github.com/sagernet/sing-box/log"
+ 	R "github.com/sagernet/sing-box/route/rule"
+ 	M "github.com/sagernet/sing/common/metadata"
++	N "github.com/sagernet/sing/common/network"
+ 
+ 	"github.com/stretchr/testify/require"
+ )
+@@ -204,3 +205,51 @@
+ 	))
+ 	require.False(t, xdialFlowAddressNeedsCorrection(mapped, nil))
+ }
++
++type xdialTestDirect struct {
++	N.Dialer
++	name      string
++	addresses []netip.Addr
++}
++
++func (d *xdialTestDirect) XDialLookupFlowIPv4(_ context.Context, domain string) []netip.Addr {
++	d.name = domain
++	return d.addresses
++}
++
++func TestXDialDirectIPv6NeedsSniffAndPositiveIPv4Answer(t *testing.T) {
++	for _, tc := range []struct {
++		name, address, sniff string
++		answer, correct      bool
++	}{
++		{"verified", "2606:4700::1", "service.example", true, true},
++		{"opaque", "2606:4700::1", "", true, false},
++		{"different name", "2606:4700::1", "other.example", true, false},
++		{"no IPv4 answer", "2606:4700::1", "service.example", false, false},
++		{"private IPv6", "fd00::1", "service.example", true, false},
++		{"IPv4", "192.0.2.1", "service.example", true, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			metadata := xdialSniffedTLSFlow(tc.address, "service.example")
++			metadata.XDialSniffedHost = tc.sniff
++			original := *metadata
++			direct := &xdialTestDirect{addresses: []netip.Addr{netip.MustParseAddr("2606:4700::2")}}
++			v4 := netip.MustParseAddr("192.0.2.42")
++			if tc.answer {
++				direct.addresses = append(direct.addresses, v4)
++			}
++			xdialCorrectDirectIPv6(context.Background(), direct, metadata)
++			if tc.correct {
++				require.Equal(t, "service.example", direct.name)
++				require.Equal(t, []netip.Addr{v4}, metadata.DestinationAddresses)
++				require.Equal(t, original.Destination, metadata.RouteOriginalDestination)
++				require.Equal(t, original.Destination.Port, metadata.Destination.Port)
++			} else {
++				require.Equal(t, original, *metadata)
++				if tc.answer {
++					require.Empty(t, direct.name)
++				}
++			}
++		})
++	}
++}

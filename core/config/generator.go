@@ -127,7 +127,7 @@ func GenerateSingBox(profile *Profile, socksPort int, vpnServerIP string) ([]byt
 // 操作系统默认路由的接口。空值必须报错，不能回落到 sing-tun 在 macOS 上会跳过
 // 无网关 utun 的 auto_detect_interface。
 func GenerateSingBoxDesktop(profile *Profile, socksPort int, vpnServerIP, basePath string, enterpriseDNS []string, underlayInterface string) ([]byte, error) {
-	return generateSingBox(profile, socksPort, vpnServerIP, PlatformMacOS, basePath, enterpriseDNS, nil, underlayInterface, nil)
+	return generateSingBox(profile, socksPort, vpnServerIP, PlatformMacOS, basePath, enterpriseDNS, nil, false, underlayInterface, nil)
 }
 
 // GenerateSingBoxFor 生成 sing-box JSON 配置,platform 决定平台相关字段的取舍。
@@ -143,16 +143,21 @@ func GenerateSingBoxFor(profile *Profile, socksPort int, vpnServerIP string, pla
 	if len(underlayInterfaces) == 1 {
 		underlayInterface = underlayInterfaces[0]
 	}
-	return generateSingBox(profile, socksPort, vpnServerIP, platform, basePath, nil, nil, underlayInterface, nil)
+	return generateSingBox(profile, socksPort, vpnServerIP, platform, basePath, nil, nil, false, underlayInterface, nil)
 }
 
 // GenerateSingBoxAndroid uses the OS-provided Underlay DNS for the existing
 // mobile fallback transport. DNS dispatch remains entirely inside sing-box.
 func GenerateSingBoxAndroid(profile *Profile, basePath string, systemDNS []string) ([]byte, error) {
+	return GenerateSingBoxAndroidWithDirectIPv4Only(profile, basePath, systemDNS, false)
+}
+
+// GenerateSingBoxAndroidWithDirectIPv4Only limits Direct DNS to IPv4 when requested.
+func GenerateSingBoxAndroidWithDirectIPv4Only(profile *Profile, basePath string, systemDNS []string, ipv4Only bool) ([]byte, error) {
 	if _, err := validateTransparentProxySystemDNS(systemDNS); err != nil {
 		return nil, err
 	}
-	return generateSingBox(profile, 0, "", PlatformNE, basePath, nil, systemDNS, "", nil)
+	return generateSingBox(profile, 0, "", PlatformNE, basePath, nil, systemDNS, ipv4Only, "", nil)
 }
 
 type transparentProxyIngress struct {
@@ -277,6 +282,7 @@ func GenerateSingBoxTransparentProxyWithLineCapabilities(
 		basePath,
 		nil,
 		systemDNS,
+		false,
 		underlayInterface,
 		&transparentProxyIngress{
 			port:          listenPort,
@@ -401,6 +407,7 @@ func generateSingBox(
 	basePath string,
 	enterpriseDNS []string,
 	systemDNS []string,
+	directIPv4Only bool,
 	underlayInterface string,
 	transparentIngress *transparentProxyIngress,
 ) ([]byte, error) {
@@ -788,6 +795,10 @@ func generateSingBox(
 		)
 		if dnsErr != nil {
 			return nil, dnsErr
+		}
+		if directIPv4Only {
+			applyAndroidDirectIPv4Only(dnsConfig)
+			directOutbound["xdial_ipv4_only_flow_resolver"] = mobilePublicDNSTag
 		}
 	} else {
 		dnsConfig = buildDNS(
