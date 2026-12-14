@@ -1,0 +1,54 @@
+name: Wintun isolated Windows lab
+on:
+  push:
+    branches: [cindy/windows-wintun]
+    paths:
+      - cmd/xdial-wintun/**
+      - core/libbox/wintun_windows.go
+      - .github/workflows/wintun-lab.yml
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.event.repository.fork
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prepare workspace
+        shell: bash
+        run: |
+          set -eu
+          bash scripts/prepare-patched-go-mod.sh
+          bash scripts/prepare-patched-go-mod.sh --check
+          echo "GOWORK=$(cygpath -w "$PWD/build/patched-go/xdial.work")" >> "$GITHUB_ENV"
+      - name: Windows tests and executable
+        shell: bash
+        run: |
+          set -eu
+          export CGO_ENABLED=0
+          go test -count=1 -timeout 120s -tags with_gvisor,with_utls ./cmd/xdial-wintun ./core/windowsdesktop ./core/windowsservice/... sslcon/auth
+          go build -trimpath -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          sha256sum build/xdial-wintun.exe
+      - name: Wintun adapter, loopback gateway and cleanup
+        shell: pwsh
+        env:
+          XDIAL_WINTUN_LAB: temporary-host
+          CGO_ENABLED: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-DefaultRoutes {
+            @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" } | Sort-Object) -join ','
+          }
+          $before = Get-DefaultRoutes
+          go test -count=1 -v -timeout 130s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
+          $result = $LASTEXITCODE
+          if ((Get-DefaultRoutes) -ne $before) { throw 'Default routes changed' }
+          Write-Output 'Default IPv4 routes unchanged'
+          exit $result

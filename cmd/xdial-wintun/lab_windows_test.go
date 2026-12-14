@@ -1,0 +1,275 @@
+//go:build windows && with_gvisor
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+	"sslcon/base"
+)
+
+// Only the opt-in, disposable Windows runner changes its own adapter table.
+// Trust the disposable server in one child process, never in the OS store.
+func TestWintunLab(t *testing.T) {
+	if os.Getenv("XDIAL_WINTUN_LAB") != "temporary-host" {
+		t.Skip("requires a disposable Windows host")
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("driver test requires an elevated runner")
+	}
+	if os.Getenv("XDIAL_LAB_CHILD") == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestWintunLab$", "-test.timeout=100s", "-test.v")
+		cmd.Env = append(os.Environ(), "XDIAL_LAB_CHILD=1", "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
+		out, err := cmd.CombinedOutput()
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "lab_windows_test.go:") {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+		if err != nil {
+			t.Fatal("isolated test failed", err)
+		}
+		return
+	}
+	base.Cfg.NoDTLS = true
+	target := netip.MustParsePrefix("10.253.255.241/32")
+	if routeIndex(t, target) != 0 {
+		t.Fatal("existing test route")
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local []netip.Prefix
+	for _, a := range addrs {
+		if p, e := netip.ParsePrefix(a.String()); e == nil {
+			local = append(local, p)
+		}
+	}
+	if err = checkRoute(target, netip.MustParseAddr("127.0.0.1"), local); err != nil {
+		t.Fatal(err)
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nic net.Interface
+	for _, n := range interfaces {
+		if n.Flags&net.FlagUp != 0 && n.Flags&net.FlagLoopback == 0 {
+			nic = n
+			break
+		}
+	}
+	if nic.Index == 0 {
+		t.Fatal("no active underlay")
+	}
+	name := "XDial-" + rand.Text()[:10]
+	cfg, err := packetConfig(target, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	closed := make(chan error, 1)
+	server := labGateway(t, &calls, closed, target.Addr())
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	x509.SetFallbackRoots(roots)
+	client := newClient(target, name)
+	client.SetDefaultInterface(nic.Name, nic.Index)
+	defer func() {
+		if err := client.Stop(); err != nil {
+			t.Error("cleanup failed", err)
+		}
+		for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if _, err := net.InterfaceByName(name); err != nil && routeIndex(t, target) == 0 {
+				t.Log("adapter and /32 withdrawn")
+				return
+			}
+		}
+		t.Error("adapter or route remained after stop")
+	}()
+	if err = client.StartResolved(server.Listener.Addr().String(), "127.0.0.1", "lab-user", "lab-password", cfg); err != nil {
+		t.Fatalf("local startup: %v", err)
+	}
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 4 || routeIndex(t, target) != uint32(iface.Index) {
+		t.Fatal("missing verified handshake or capture route")
+	}
+	t.Log("3 POST, 1 CONNECT, verified TLS, Wintun active and /32 installed")
+	testUDP(t, target.Addr())
+	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
+	if err = client.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log("gateway observed transport closure")
+	case <-time.After(8 * time.Second):
+		t.Fatal("missing peer close")
+	}
+	if calls.Load() != 4 {
+		t.Fatal("unexpected second login")
+	}
+}
+
+func routeIndex(t *testing.T, target netip.Prefix) uint32 {
+	t.Helper()
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.DestinationPrefix.Prefix() == target {
+			return r.InterfaceIndex
+		}
+	}
+	return 0
+}
+func testUDP(t *testing.T, addr netip.Addr) {
+	t.Helper()
+	conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(addr, 12345)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if !conn.LocalAddr().(*net.UDPAddr).IP.Equal(net.ParseIP("198.18.0.1")) {
+		t.Fatal("unexpected source interface")
+	}
+	if err = conn.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Write([]byte("wintun-test")); err != nil {
+		t.Fatal(err)
+	}
+	var buf [64]byte
+	n, err := conn.Read(buf[:])
+	if err != nil || string(buf[:n]) != "wintun-test" {
+		t.Fatal("UDP echo missing", err)
+	}
+}
+func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, dst netip.Addr) *httptest.Server {
+	token := rand.Text()
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step := calls.Add(1)
+		if r.Method == "POST" {
+			var f struct {
+				User *string `xml:"auth>username"`
+				Pass *string `xml:"auth>password"`
+			}
+			if xml.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&f) != nil {
+				t.Error("invalid XML")
+				w.WriteHeader(400)
+				return
+			}
+			switch {
+			case step == 1 && f.User == nil && f.Pass == nil:
+				io.WriteString(w, `<config-auth type="auth-request"><auth><form action="/auth"><input name="username" type="text"/></form></auth></config-auth>`)
+			case step == 2 && f.User != nil && *f.User == "lab-user" && f.Pass == nil:
+				io.WriteString(w, `<config-auth type="auth-request"><auth><form action="/auth"><input name="password" type="password"/></form></auth></config-auth>`)
+			case step == 3 && f.User == nil && f.Pass != nil && *f.Pass == "lab-password":
+				http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: token, Secure: true, HttpOnly: true})
+				io.WriteString(w, `<config-auth type="complete"/>`)
+			default:
+				t.Error("unexpected form step", step)
+				w.WriteHeader(403)
+			}
+			return
+		}
+		if step != 4 || r.Method != "CONNECT" || r.Header.Get("Cookie") != "webvpn="+token {
+			t.Error("invalid tunnel request")
+			w.WriteHeader(403)
+			return
+		}
+		c, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		if err = c.SetDeadline(time.Now().Add(60 * time.Second)); err != nil {
+			t.Error(err)
+			return
+		}
+		fmt.Fprint(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: 192.0.2.2\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: 192.0.2.53\r\nX-CSTP-MTU: 1399\r\n\r\n")
+		if err = rw.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		closed <- echoLab(rw, dst)
+	}))
+}
+func echoLab(rw *bufio.ReadWriter, dst netip.Addr) error {
+	var h [8]byte
+	echoed := false
+	for {
+		if _, err := io.ReadFull(rw, h[:]); err != nil {
+			if err == io.EOF && echoed {
+				return nil
+			}
+			return err
+		}
+		if string(h[:4]) != "STF\x01" {
+			return errors.New("unexpected CSTP frame")
+		}
+		b := make([]byte, binary.BigEndian.Uint16(h[4:6]))
+		if _, err := io.ReadFull(rw, b); err != nil {
+			return err
+		}
+		switch h[6] {
+		case 3:
+			h[6] = 4
+		case 0:
+			if len(b) < 28 || b[0] != 0x45 || b[9] != 17 || !bytes.Equal(b[16:20], dst.AsSlice()) || binary.BigEndian.Uint16(b[22:24]) != 12345 || string(b[28:]) != "wintun-test" {
+				continue
+			}
+			for i := 12; i < 16; i++ {
+				b[i], b[i+4] = b[i+4], b[i]
+			}
+			for i := 20; i < 22; i++ {
+				b[i], b[i+2] = b[i+2], b[i]
+			}
+			echoed = true
+		default:
+			continue
+		}
+		rw.Write(h[:])
+		rw.Write(b)
+		if err := rw.Flush(); err != nil {
+			return err
+		}
+	}
+}

@@ -137,16 +137,7 @@ func run() error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	client := libbox.NewWintunForeground(nil, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-		if err := validateAdapter(o, target, name); err != nil {
-			return nil, err
-		}
-		routes, err := o.BuildAutoRouteRanges(false)
-		if err != nil || len(routes) != 1 || routes[0] != target {
-			return nil, errors.New("unexpected Windows route expansion")
-		}
-		return tun.New(*o)
-	})
+	client := newClient(target, name)
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
 		_ = client.Stop()
@@ -182,4 +173,17 @@ func gatewayHost(server string) (string, error) {
 		return "", errors.New("invalid gateway host")
 	}
 	return host, nil
+}
+
+func newClient(target netip.Prefix, name string) *libbox.Libbox {
+	return libbox.NewWintunForeground(nil, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+		if err := validateAdapter(o, target, name); err != nil {
+			return nil, err
+		}
+		routes, err := o.BuildAutoRouteRanges(false)
+		if err != nil || len(routes) != 1 || routes[0] != target {
+			return nil, errors.New("unexpected Windows route expansion")
+		}
+		return tun.New(*o)
+	})
 }
