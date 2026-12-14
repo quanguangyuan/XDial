@@ -3,33 +3,40 @@ package windowsservice
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/engine"
 	"github.com/kafeifei/xdial/core/windowsdesktop"
 	"github.com/kafeifei/xdial/core/windowsservice/internal/tunnel"
 	"sslcon/auth"
 	"sslcon/base"
 	"sslcon/session"
-	"sslcon/vpn"
 )
 
-// The fixture supplies a synthetic session cookie. The real CSTP client must
-// negotiate over verified loopback TLS and answer a peer liveness request.
-// No login, interface, route, DNS or driver is needed.
+// A loopback gateway issues a different session token for every test. The
+// service must authenticate with synthetic credentials before using CSTP.
 type loopbackIngress struct {
 	UnavailableIngress
-	server *httptest.Server
-	ready  chan *tunnel.Lease
+	server       *httptest.Server
+	ready        chan *tunnel.Lease
+	wrongName    bool
+	nameRejected atomic.Bool
 }
 
 func (*loopbackIngress) Scope() string               { return "test-loopback" }
@@ -38,42 +45,34 @@ func (g *loopbackIngress) Install(ctx context.Context, req IngressRequest) (Ingr
 	if req.Underlay != "fixture" || len(req.Profile) == 0 {
 		return nil, errors.New("missing test profile or underlay")
 	}
-	var active *session.ConnSession
-	lease, err := tunnel.Start(ctx, func(ctx context.Context) (*session.ConnSession, error) {
-		conn, err := g.connect(ctx)
-		active = conn
-		return conn, err
-	}, func() {
-		if active != nil {
-			active.Close()
-		}
+	addr := g.server.Listener.Addr().(*net.TCPAddr)
+	if !addr.IP.IsLoopback() {
+		return nil, errors.New("fixture requires loopback")
+	}
+	identity := addr.String()
+	if g.wrongName {
+		_, port, _ := net.SplitHostPort(identity)
+		identity = net.JoinHostPort("mismatch.invalid", port)
+	}
+	lease, err := tunnel.Connect(ctx, engine.NewVPNClient(), engine.VPNConfig{
+		Server: identity, DialAddress: addr.IP.String(),
+		Username: "fixture-user", Password: "fixture-password",
 	})
+	if g.wrongName {
+		var hostnameErr x509.HostnameError
+		if !errors.As(err, &hostnameErr) {
+			if lease != nil {
+				lease.Withdraw(ctx)
+			}
+			return nil, errors.New("missing hostname check")
+		}
+		g.nameRejected.Store(true)
+	}
 	if err != nil {
 		return nil, err
 	}
 	g.ready <- lease
 	return lease, nil
-}
-
-func (g *loopbackIngress) connect(ctx context.Context) (*session.ConnSession, error) {
-	addr := g.server.Listener.Addr().String()
-	dialer := tls.Dialer{Config: g.server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	auth.Conn = conn.(*tls.Conn)
-	auth.BufR = bufio.NewReader(conn)
-	auth.Prof = &auth.Profile{Scheme: "https://", HostWithPort: addr, Host: "127.0.0.1"}
-	session.Sess = &session.Session{SessionToken: "loopback-only"}
-	if err = auth.BeginHandshake(3 * time.Second); err == nil {
-		err = vpn.SetupTunnel()
-	}
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return session.Sess.CSess, nil
 }
 
 func testDesktopStore(t *testing.T) *windowsdesktop.Store {
@@ -92,9 +91,51 @@ func testDesktopStore(t *testing.T) *windowsdesktop.Store {
 	return store
 }
 
-func desktopGateway(t *testing.T, mode string, request, pong, closed chan<- struct{}, echoed <-chan struct{}) *httptest.Server {
+func desktopGateway(t *testing.T, mode string, posts *atomic.Int32, request, pong, closed chan<- struct{}, echoed <-chan struct{}) *httptest.Server {
+	token := rand.Text()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.URL.Path != "/CSCOSSLC/tunnel" || r.Header.Get("Cookie") != "webvpn=loopback-only" {
+		if r.Method == http.MethodPost {
+			var body struct {
+				Type     string `xml:"type,attr"`
+				Username string `xml:"auth>username"`
+				Password string `xml:"auth>password"`
+			}
+			if xml.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body) != nil {
+				t.Error("invalid authentication XML")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			switch posts.Add(1) {
+			case 1:
+				if r.URL.Path != "/" || body.Type != "init" || body.Username != "" || body.Password != "" {
+					t.Error("unexpected initialization")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				io.WriteString(w, `<config-auth type="auth-request"><auth><form action="/auth"/></auth></config-auth>`)
+			case 2:
+				if r.URL.Path != "/auth" || body.Type != "auth-reply" || body.Username != "fixture-user" || body.Password != "fixture-password" {
+					t.Error("invalid fixture response")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if mode == "auth-denied" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				if mode == "peer-close" {
+					http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: token, Secure: true, HttpOnly: true})
+					io.WriteString(w, `<config-auth type="complete"/>`)
+					return
+				}
+				io.WriteString(w, `<config-auth type="complete"><session-token>`+token+`</session-token></config-auth>`)
+			default:
+				t.Error("authentication replayed")
+				w.WriteHeader(http.StatusBadRequest)
+			}
+			return
+		}
+		if posts.Load() != 2 || mode == "auth-denied" || r.Method != http.MethodConnect || r.URL.Path != "/CSCOSSLC/tunnel" || r.Header.Get("Cookie") != "webvpn="+token {
 			t.Error("unexpected CSTP request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -217,21 +258,42 @@ func checkTunnelDatagram(t *testing.T, lease *tunnel.Lease) {
 	}
 }
 
-// sslcon uses process globals. Keep this test serial and close the session
-// before restoring its settings.
+// SetFallbackRoots is process-wide and irreversible. Only the dedicated
+// test process trusts the loopback fixture. System trust remains untouched.
 func exerciseDesktopTunnel(t *testing.T, endpoint func(*testing.T, *Session) windowsdesktop.Service) {
 	t.Helper()
-	oldProf, oldConn, oldReader, oldSession := auth.Prof, auth.Conn, auth.BufR, session.Sess
-	oldNoTUN, oldNoDTLS := base.Cfg.NoTUN, base.Cfg.NoDTLS
-	if base.GetBaseLogger() == nil {
-		base.InitLog()
+	const child = "XDIAL_LOOPBACK_TEST"
+	modes := []string{"wrong-hostname", "auth-denied", "rejected", "establish-and-withdraw", "peer-close"}
+	if os.Getenv(child) != t.Name() {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=55s")
+		cmd.Env = append(os.Environ(), child+"="+t.Name(), "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
+		output, err := cmd.CombinedOutput()
+		// The client may log local network facts. Only report test results.
+		passed := 0
+		for _, line := range strings.Split(string(output), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "--- PASS: "+t.Name()+"/") {
+				passed++
+				t.Log(line)
+			}
+			if strings.HasPrefix(line, "--- FAIL: "+t.Name()+"/") || strings.Contains(line, "desktop_tunnel_test.go:") {
+				t.Log(line)
+			}
+		}
+		if err != nil || passed != len(modes) {
+			t.Fatalf("isolated loopback test: %v (%d/%d cases passed)", err, passed, len(modes))
+		}
+		return
 	}
-	base.Cfg.NoTUN, base.Cfg.NoDTLS = true, true
-	t.Cleanup(func() {
-		auth.Prof, auth.Conn, auth.BufR, session.Sess = oldProf, oldConn, oldReader, oldSession
-		base.Cfg.NoTUN, base.Cfg.NoDTLS = oldNoTUN, oldNoDTLS
-	})
-	for _, mode := range []string{"rejected", "establish-and-withdraw", "peer-close"} {
+	base.Cfg.NoDTLS = true
+	var trusted bool
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -239,10 +301,18 @@ func exerciseDesktopTunnel(t *testing.T, endpoint func(*testing.T, *Session) win
 			pong := make(chan struct{}, 1)
 			closed := make(chan struct{}, 1)
 			echoed := make(chan struct{})
-			server := desktopGateway(t, mode, request, pong, closed, echoed)
+			var posts atomic.Int32
+			server := desktopGateway(t, mode, &posts, request, pong, closed, echoed)
+			if !trusted {
+				roots := x509.NewCertPool()
+				roots.AddCert(server.Certificate())
+				x509.SetFallbackRoots(roots)
+				trusted = true
+			}
 			t.Cleanup(server.Close)
 			ready := make(chan *tunnel.Lease, 1)
-			s, err := New(Options{Ingress: &loopbackIngress{server: server, ready: ready}, ReadUnderlay: func() (string, error) { return "fixture", nil }})
+			ingress := &loopbackIngress{server: server, ready: ready, wrongName: mode == "wrong-hostname"}
+			s, err := New(Options{Ingress: ingress, ReadUnderlay: func() (string, error) { return "fixture", nil }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,9 +320,28 @@ func exerciseDesktopTunnel(t *testing.T, endpoint func(*testing.T, *Session) win
 				if err := s.Close(); err != nil {
 					t.Error(err)
 				}
+
+				if auth.Prof.Username != "" || auth.Prof.Password != "" || auth.WebVpnCookie != "" || session.Sess.SessionToken != "" {
+					t.Error("retained authentication state")
+				}
 			})
 			ctrl := windowsdesktop.New(testDesktopStore(t), endpoint(t, s))
 			view, err := ctrl.Connect(ctx)
+			if ingress.wrongName {
+				if !ingress.nameRejected.Load() || posts.Load() != 0 || len(request) != 0 || view.Desired || windowsdesktop.OutcomeCode(view, err) != CodeIngressInstallFailed {
+					t.Fatal("wrong hostname did not stop before credentials")
+				}
+				return
+			}
+			if posts.Load() != 2 {
+				t.Fatalf("authentication requests=%d, code=%s", posts.Load(), view.Code)
+			}
+			if mode == "auth-denied" {
+				if windowsdesktop.OutcomeCode(view, err) != CodeIngressInstallFailed || view.Desired || view.Phase == "connected" || len(request) != 0 {
+					t.Fatal("login rejection was not terminal")
+				}
+				return
+			}
 			select {
 			case <-request:
 			default:

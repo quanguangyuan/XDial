@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/kafeifei/xdial/core/engine"
 	"sslcon/session"
 )
 
@@ -25,6 +26,19 @@ func TestReservationCoversSetupAndTeardown(t *testing.T) {
 		_, err := Start(ctx, func(context.Context) (*session.ConnSession, error) { blocked(); return nil, refused }, func() { blocked(); releases++ })
 		if !errors.Is(err, refused) || releases != i {
 			t.Fatalf("setup %d err=%v releases=%d", i, err, releases)
+		}
+	}
+}
+
+func TestConnectRequiresCertificateVerification(t *testing.T) {
+	for _, tc := range []struct {
+		client   *engine.VPNClient
+		insecure bool
+	}{
+		{nil, false}, {engine.NewVPNClient(), true},
+	} {
+		if lease, err := Connect(t.Context(), tc.client, engine.VPNConfig{AllowInsecure: tc.insecure}); lease != nil || err == nil || errors.Is(err, ErrBusy) {
+			t.Fatal("invalid transport setup accepted")
 		}
 	}
 }
