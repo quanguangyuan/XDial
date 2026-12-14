@@ -1,0 +1,276 @@
+diff --git a/auth/auth.go b/auth/auth.go
+index 26cac72..b4ca97d 100644
+--- a/auth/auth.go
++++ b/auth/auth.go
+@@ -35,6 +35,8 @@ const DefaultHandshakeBudget = 25 * time.Second
+ 
+ // Profile 模板变量字段必须导出，虽然全局，但每次连接都被重置
+ type Profile struct {
++	StrictLogin bool `json:"-"`
++	plan        loginPlan
+ 	// SocketControl is captured for each TLS/CSTP and DTLS session, never serialized.
+ 	SocketControl func(string, string, syscall.RawConn) error `json:"-"`
+ 	Host          string                                      `json:"host"`
+@@ -107,6 +109,7 @@ func Dial() error {
+ 
+ // InitAuth 确定用户组和服务端认证地址 AuthPath
+ func InitAuth() error {
++	Prof.plan = loginPlan{}
+ 	WebVpnCookie = ""
+ 	session.Sess.SessionToken = ""
+ 	if err := Dial(); err != nil {
+@@ -138,6 +141,12 @@ func InitAuth() error {
+ 		return fmt.Errorf("available user groups are: %s", strings.Join(dtd.Auth.Form.Groups, " "))
+ 	}
+ 
++	if Prof.StrictLogin {
++		if err := Prof.startLogin(dtd); err != nil {
++			AbortHandshake()
++			return err
++		}
++	}
+ 	return nil
+ }
+ 
+@@ -183,6 +192,14 @@ func AbortHandshake() {
+ 
+ // PasswordAuth 认证成功后，服务端新建 ConnSession，并生成 SessionToken 或者通过 Header 返回 WebVpnCookie
+ func PasswordAuth() error {
++	if Prof.StrictLogin {
++		err := Prof.submitLogin()
++		if err != nil {
++			WebVpnCookie = ""
++			AbortHandshake()
++		}
++		return err
++	}
+ 	dtd := new(proto.DTD)
+ 	// 发送用户名或者用户名+密码
+ 	err := tplPost(tplAuthReply, Prof.AuthPath, dtd)
+@@ -223,20 +240,24 @@ func PasswordAuth() error {
+ 
+ // 渲染模板并发送请求
+ func tplPost(typ int, path string, dtd *proto.DTD) error {
++	return postForm(typ, path, dtd, combined)
++}
++func postForm(typ int, path string, dtd *proto.DTD, fields int) error {
+ 	tplBuffer := new(bytes.Buffer)
+ 	if typ == tplInit {
+ 		t, _ := template.New("init").Parse(templateInit)
+ 		_ = t.Execute(tplBuffer, Prof)
+ 	} else {
+-		t, _ := template.New("auth_reply").Parse(templateAuthReply)
+-		_ = t.Execute(tplBuffer, Prof)
+-	}
+-	if base.Cfg.LogLevel == "Debug" {
+-		post := tplBuffer.String()
+-		if typ == tplAuthReply {
+-			post = utils.RemoveBetween(post, "<auth>", "</auth>")
++		t, err := template.New("auth_reply").Parse(templateAuthReply)
++		if err != nil {
++			return err
++		}
++		if err = t.Execute(tplBuffer, struct {
++			*Profile
++			SendUser, SendPassword bool
++		}{Prof, fields&userOnly != 0, fields&passwordOnly != 0}); err != nil {
++			return errors.New("could not render authentication form")
+ 		}
+-		base.Debug(post)
+ 	}
+ 	url := fmt.Sprintf("%s%s%s", Prof.Scheme, Prof.HostWithPort, path)
+ 	if Prof.SecretKey != "" {
+@@ -307,26 +328,26 @@ func handshakeError(stage string, err error) error {
+ 
+ var templateInit = `<?xml version="1.0" encoding="UTF-8"?>
+ <config-auth client="vpn" type="init" aggregate-auth-version="2">
+-    <version who="vpn">{{.AppVersion}}</version>
+-    <device-id computer-name="{{.ComputerName}}" device-type="{{.DeviceType}}" platform-version="{{.PlatformVersion}}" unique-id="{{.UniqueId}}"></device-id>
++    <version who="vpn">{{.AppVersion | html}}</version>
++    <device-id computer-name="{{.ComputerName | html}}" device-type="{{.DeviceType | html}}" platform-version="{{.PlatformVersion | html}}" unique-id="{{.UniqueId | html}}"></device-id>
+ </config-auth>`
+ 
+ // https://datatracker.ietf.org/doc/html/draft-mavrogiannopoulos-openconnect-03#section-2.1.2.2
+ var templateAuthReply = `<?xml version="1.0" encoding="UTF-8"?>
+ <config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
+-    <version who="vpn">{{.AppVersion}}</version>
+-    <device-id computer-name="{{.ComputerName}}" device-type="{{.DeviceType}}" platform-version="{{.PlatformVersion}}" unique-id="{{.UniqueId}}"></device-id>
++    <version who="vpn">{{.AppVersion | html}}</version>
++    <device-id computer-name="{{.ComputerName | html}}" device-type="{{.DeviceType | html}}" platform-version="{{.PlatformVersion | html}}" unique-id="{{.UniqueId | html}}"></device-id>
+     <opaque is-for="sg">
+-        <tunnel-group>{{.TunnelGroup}}</tunnel-group>
+-        <group-alias>{{.GroupAlias}}</group-alias>
+-        <config-hash>{{.ConfigHash}}</config-hash>
++        <tunnel-group>{{.TunnelGroup | html}}</tunnel-group>
++        <group-alias>{{.GroupAlias | html}}</group-alias>
++        <config-hash>{{.ConfigHash | html}}</config-hash>
+     </opaque>
+     <mac-address-list>
+-        <mac-address public-interface="true">{{.MacAddress}}</mac-address>
++        <mac-address public-interface="true">{{.MacAddress | html}}</mac-address>
+     </mac-address-list>
+     <auth>
+-        <username>{{.Username}}</username>
+-        <password>{{.Password}}</password>
++        {{if .SendUser}}<username>{{.Username | html}}</username>{{end}}
++        {{if .SendPassword}}<password>{{.Password | html}}</password>{{end}}
+     </auth>
+-    <group-select>{{.Group}}</group-select>
++    <group-select>{{.Group | html}}</group-select>
+ </config-auth>`
+diff --git a/auth/forms.go b/auth/forms.go
+new file mode 100644
+index 0000000..be9cd08
+--- /dev/null
++++ b/auth/forms.go
+@@ -0,0 +1,99 @@
++package auth
++
++import (
++	"crypto/tls"
++	"errors"
++	"net/url"
++	"strings"
++
++	"sslcon/proto"
++	"sslcon/session"
++)
++
++type loginPlan struct {
++	conn   *tls.Conn
++	first  int
++	action string
++}
++
++const (
++	userOnly = 1 << iota
++	passwordOnly
++	combined = userOnly | passwordOnly
++)
++
++func readForm(d *proto.DTD) (int, string, error) {
++	f := d.Auth.Form
++	invalid := errors.New("unsupported authentication form")
++	if d.Type != "auth-request" || d.Auth.Error.Value != "" || (f.Method != "" && !strings.EqualFold(f.Method, "post")) {
++		return 0, "", invalid
++	}
++	action := f.Action
++	if action == "" {
++		action = "/"
++	}
++	u, err := url.ParseRequestURI(action)
++	if err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(action, "/") || strings.HasPrefix(action, "//") {
++		return 0, "", invalid
++	}
++	fields := 0
++	for _, in := range f.Inputs {
++		switch {
++		case in.Name == "username" && in.Type == "text" && fields&userOnly == 0:
++			fields |= userOnly
++		case in.Name == "password" && in.Type == "password" && fields&passwordOnly == 0:
++			fields |= passwordOnly
++		default:
++			return 0, "", invalid
++		}
++	}
++	if fields == 0 {
++		return 0, "", invalid
++	}
++	return fields, action, nil
++}
++func (p *Profile) startLogin(d *proto.DTD) error {
++	fields, action, err := readForm(d)
++	if err != nil || fields == passwordOnly {
++		return errors.New("unsupported initial login form")
++	}
++	p.plan = loginPlan{Conn, fields, action}
++	return nil
++}
++
++// A failed write has unknown delivery status. Consume the plan before writing.
++func (p *Profile) submitLogin() error {
++	plan := p.plan
++	p.plan = loginPlan{}
++	WebVpnCookie = ""
++	session.Sess.SessionToken = ""
++	if plan.conn == nil || plan.conn != Conn || len(Conn.ConnectionState().VerifiedChains) == 0 || p.Username == "" || p.Password == "" {
++		return errors.New("verified login session required")
++	}
++	d := new(proto.DTD)
++	if err := postForm(tplAuthReply, plan.action, d, plan.first); err != nil {
++		return err
++	}
++	if plan.first == userOnly {
++		fields, action, err := readForm(d)
++		if err != nil || fields != passwordOnly || Conn != plan.conn || len(d.Auth.Form.Groups) != 0 {
++			return errors.New("expected a single password challenge")
++		}
++		d = new(proto.DTD)
++		if err := postForm(tplAuthReply, action, d, passwordOnly); err != nil {
++			return err
++		}
++	}
++	if d.Type != "complete" || d.Auth.Error.Value != "" {
++		return errors.New("authentication rejected or additional challenge required")
++	}
++	token := d.SessionToken
++	if strings.TrimSpace(token) == "" {
++		token = WebVpnCookie
++	}
++	if strings.TrimSpace(token) == "" {
++		return errors.New("authentication completed without a session token")
++	}
++	session.Sess.SessionToken = token
++	return nil
++}
+diff --git a/auth/forms_test.go b/auth/forms_test.go
+new file mode 100644
+index 0000000..35dc111
+--- /dev/null
++++ b/auth/forms_test.go
+@@ -0,0 +1,29 @@
++package auth
++
++import (
++	"encoding/xml"
++	"sslcon/proto"
++	"testing"
++)
++
++func TestStrictLoginForms(t *testing.T) {
++	const user = `<input type="text" name="username"/>`
++	const pass = `<input type="password" name="password"/>`
++	for _, tc := range []struct {
++		fields string
++		want   int
++	}{{user, userOnly}, {pass, passwordOnly}, {user + pass, combined}, {pass + pass, 0}, {`<input type="password" name="secondary_password"/>`, 0}, {user + `<input name="otp"/>`, 0}, {"", 0}} {
++		var d proto.DTD
++		if err := xml.Unmarshal([]byte(`<config-auth type="auth-request"><auth><form method="post" action="/auth">`+tc.fields+`</form></auth></config-auth>`), &d); err != nil {
++			t.Fatal(err)
++		}
++		got, _, err := readForm(&d)
++		if got != tc.want || (err != nil) != (tc.want == 0) {
++			t.Fatal("unexpected form classification", tc.fields)
++		}
++		d.Auth.Form.Action = "//other.invalid/auth"
++		if _, _, err = readForm(&d); err == nil {
++			t.Fatal("accepted foreign action")
++		}
++	}
++}
+diff --git a/proto/dtd.go b/proto/dtd.go
+index f2dffc4..c49ec27 100644
+--- a/proto/dtd.go
++++ b/proto/dtd.go
+@@ -30,6 +30,11 @@ type auth struct {
+ }
+ 
+ type form struct {
++	Method string `xml:"method,attr"`
++	Inputs []struct {
++		Name string `xml:"name,attr"`
++		Type string `xml:"type,attr"`
++	} `xml:"input"`
+ 	Action string   `xml:"action,attr"`
+ 	Groups []string `xml:"select>option"`
+ }

@@ -97,6 +97,7 @@ func ClientVersion() string {
 }
 
 type VPNConfig struct {
+	StrictLogin   bool // Require a verified session, explicit forms and one password write.
 	Server        string
 	DialAddress   string // optional numeric socket target; Server remains TLS SNI / HTTP identity
 	Username      string
@@ -225,6 +226,7 @@ func (c *VPNClient) prepareConnectLocked(cfg VPNConfig) error {
 	}
 	sslconInitLogOnce.Do(base.InitLog)
 
+	auth.Prof.StrictLogin = cfg.StrictLogin
 	auth.Prof.Host = cfg.Server
 	auth.Prof.DialAddress = cfg.DialAddress
 	auth.Prof.Username = cfg.Username
