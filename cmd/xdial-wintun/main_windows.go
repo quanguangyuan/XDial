@@ -1,0 +1,185 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/libbox"
+	"github.com/kafeifei/xdial/core/windowsdesktop"
+	"github.com/sagernet/sing-box/option"
+	tun "github.com/sagernet/sing-tun"
+	"golang.org/x/sys/windows"
+	"golang.org/x/term"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	dir := flag.String("configuration", "", "directory of an existing user-protected XDial library")
+	route := flag.String("route", "", "one private IPv4 destination CIDR")
+	connect := flag.Bool("connect", false, "activate Wintun until Ctrl+C (requires elevation)")
+	flag.Parse()
+	if *dir == "" || flag.NArg() != 0 {
+		return errors.New("invalid arguments, see -help")
+	}
+	target, err := netip.ParsePrefix(*route)
+	if err != nil {
+		return errors.New("invalid destination prefix")
+	}
+	store, err := windowsdesktop.Load(*dir, windowsdesktop.DPAPIKeys{Dir: *dir})
+	if err != nil {
+		return errors.New("cannot open protected XDial library")
+	}
+	raw, err := store.Runtime()
+	if err != nil {
+		return errors.New("cannot load active profile")
+	}
+	profile, err := config.ParseProfile([]byte(raw))
+	if err != nil {
+		return errors.New("invalid active profile")
+	}
+	line := profile.ActiveVPNLine()
+	if line == nil || line.AllowInsecure || !line.Enabled {
+		return errors.New("active scenario needs a certificate-verifying VPN line")
+	}
+	host, err := gatewayHost(line.VPNServer)
+	if err != nil {
+		return err
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return errors.New("cannot enumerate local networks")
+	}
+	var local []netip.Prefix
+	for _, a := range addrs {
+		if p, e := netip.ParsePrefix(a.String()); e == nil && p.Addr().Is4() {
+			local = append(local, p)
+		}
+	}
+	if err = checkRoute(target, netip.IPv4Unspecified(), local); err != nil {
+		return err
+	}
+	name := "XDial-" + rand.Text()[:10]
+	cfg, err := packetConfig(target, name)
+	if err != nil {
+		return errors.New("packet plan unavailable")
+	}
+	if !*connect {
+		fmt.Println("plan_ok (offline, no authentication or adapter)")
+		return nil
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("Wintun requires an elevated console")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	lookup, stop := context.WithTimeout(ctx, 8*time.Second)
+	ips, err := net.DefaultResolver.LookupNetIP(lookup, "ip4", host)
+	stop()
+	if err != nil || len(ips) == 0 {
+		return errors.New("gateway resolution failed")
+	}
+	gateway := ips[0].Unmap()
+	if !gateway.IsGlobalUnicast() {
+		return errors.New("invalid gateway address")
+	}
+	if err = checkRoute(target, gateway, local); err != nil {
+		return err
+	}
+	var idx uint32
+	if windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: gateway.As4()}, &idx) != nil {
+		return errors.New("gateway route unavailable")
+	}
+	nic, err := net.InterfaceByIndex(int(idx))
+	if err != nil || nic.Flags&net.FlagUp == 0 {
+		return errors.New("underlay unavailable")
+	}
+	if line.VPNUsername == "" || line.VPNPassword == "" {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("interactive console required")
+		}
+		fmt.Printf("Sign in to %s (input hidden)\n", host)
+		for _, field := range []struct {
+			label string
+			value *string
+		}{{"Username", &line.VPNUsername}, {"Password", &line.VPNPassword}} {
+			if *field.value != "" {
+				continue
+			}
+			fmt.Print(field.label + ": ")
+			buf, e := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Println()
+			if e != nil || len(buf) == 0 {
+				clear(buf)
+				return errors.New("input cancelled")
+			}
+			*field.value = string(buf)
+			clear(buf)
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	client := libbox.NewWintunForeground(nil, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+		if err := validateAdapter(o, target, name); err != nil {
+			return nil, err
+		}
+		routes, err := o.BuildAutoRouteRanges(false)
+		if err != nil || len(routes) != 1 || routes[0] != target {
+			return nil, errors.New("unexpected Windows route expansion")
+		}
+		return tun.New(*o)
+	})
+	client.SetDefaultInterface(nic.Name, nic.Index)
+	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
+		_ = client.Stop()
+		return errors.New("connection failed during " + client.StartupStage())
+	}
+	fmt.Println("VPN and Wintun started. Press Ctrl+C to disconnect.")
+	var lost bool
+	select {
+	case <-ctx.Done():
+	case <-client.ForegroundSessionClosed():
+		lost = true
+	}
+	if client.Stop() != nil {
+		return errors.New("cleanup failed")
+	}
+	if lost {
+		return errors.New("VPN session closed by transport")
+	}
+	fmt.Println("disconnected")
+	return nil
+}
+
+func gatewayHost(server string) (string, error) {
+	host := server
+	if strings.Contains(server, ":") {
+		var err error
+		host, _, err = net.SplitHostPort(server)
+		if err != nil {
+			return "", errors.New("invalid gateway endpoint")
+		}
+	}
+	if host == "" || strings.ContainsAny(host, "/\\@\r\n\t ?#") {
+		return "", errors.New("invalid gateway host")
+	}
+	return host, nil
+}

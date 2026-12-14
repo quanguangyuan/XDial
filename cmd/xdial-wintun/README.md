@@ -1,0 +1,29 @@
+# Wintun foreground experiment
+
+This separate Windows executable tests packet ingress with sing-tun's Wintun adapter, gVisor, the in-process sing-box router and the existing AnyConnect bridge. The desktop service and WFP implementation are unchanged. Wintun cannot supply per-process identity. This experiment creates a temporary VPN-only scenario for one private IPv4 prefix using the active VPN line. It does not apply the rest of the saved scenario, application rules or system DNS policies.
+
+## Build
+
+From Git Bash at the repository root with the pinned Go toolchain, run
+
+    bash scripts/prepare-patched-go-mod.sh
+    bash scripts/prepare-patched-go-mod.sh --check
+    export GOWORK="$(cygpath -w "$PWD/build/patched-go/xdial.work")"
+    go test -count=1 -tags with_gvisor,with_utls ./cmd/xdial-wintun
+    CGO_ENABLED=0 go build -trimpath -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+
+## Use on a disposable Windows test host
+
+Run the offline check as the owner of a trusted XDial configuration library. Replace both placeholders with a local library path and a private IPv4 network in canonical CIDR notation.
+
+    xdial-wintun.exe -configuration <directory> -route <prefix>
+
+The check loads the user-protected library and examines interface addresses. It creates no adapter and sends no authentication request. It cannot attest that the gateway is reachable. Keep the executable and library under trusted ownership. No password belongs on the command line.
+
+Only for a live test, add `-connect` in an elevated console of the same account. The dependency can install the Wintun driver. The command resolves the server before opening the adapter, checks the selected gateway and directly attached networks against the requested range, and refuses insecure certificate settings. An existing protected credential is used when available. Missing fields are requested through masked console input. No credential is saved by the experiment. The gateway must provide an IPv4 endpoint and usable tunnel DNS. Unsupported forms and extra challenges stop the handshake.
+
+Use a narrow destination range that excludes remote management, other VPNs, DNS servers and existing static routes. The local overlap check does not enumerate all such routes. The adapter has a temporary internal link subnet. sing-tun installs the requested capture route, leaves the default route in place and disables DNS takeover. It can flush the Windows DNS cache. IPv6 and other destinations stay outside this experiment. There is no kill switch. Verify the destination with an authorized internal service, then press Ctrl+C. The process also requests cleanup on transport close and does not reconnect. Check that the adapter and capture route have disappeared. Driver removal and cleanup after forced termination are outside this test.
+
+## Verification scope
+
+On macOS the portable tests check private ranges, gateway and interface conflicts, generated packet configuration and rejection of unexpected adapter options. Native Windows checks of the expanded route list run before adapter creation. Cross-compilation and simulated traffic do not verify an actual driver, real account, traffic or teardown on Windows.
