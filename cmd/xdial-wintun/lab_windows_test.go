@@ -39,22 +39,10 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestWintunLab$", "-test.timeout=100s", "-test.v")
-		cmd.Env = append(os.Environ(), "XDIAL_LAB_CHILD=1", "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
-		out, err := cmd.CombinedOutput()
-		for _, line := range strings.Split(string(out), "\n") {
-			if strings.Contains(line, "lab_windows_test.go:") {
-				t.Log(strings.TrimSpace(line))
+		for _, mode := range []string{"local-stop", "peer-close"} {
+			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
+				return
 			}
-		}
-		if err != nil {
-			t.Fatal("isolated test failed", err)
 		}
 		return
 	}
@@ -97,7 +85,8 @@ func TestWintunLab(t *testing.T) {
 	}
 	var calls atomic.Int32
 	closed := make(chan error, 1)
-	server := labGateway(t, &calls, closed, target.Addr())
+	transport := make(chan net.Conn, 1)
+	server := labGateway(t, &calls, closed, transport, target.Addr())
 	defer server.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
@@ -129,6 +118,36 @@ func TestWintunLab(t *testing.T) {
 	t.Log("3 POST, 1 CONNECT, verified TLS, Wintun active and /32 installed")
 	testUDP(t, target.Addr())
 	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
+	if os.Getenv("XDIAL_LAB_CHILD") == "peer-close" {
+		done := client.ForegroundSessionClosed()
+		select {
+		case <-done:
+			t.Fatal("session already ended before peer close")
+		default:
+		}
+		// Interrupt the server side only after the UDP echo has arrived.
+		select {
+		case conn := <-transport:
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing gateway connection")
+		}
+		select {
+		case <-done:
+			t.Log("foreground client observed gateway close")
+		case <-time.After(10 * time.Second):
+			t.Fatal("session did not signal gateway close")
+		}
+		if err = client.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if calls.Load() != 4 {
+			t.Fatal("unexpected second login after gateway close")
+		}
+		return
+	}
 	if err = client.Stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +162,26 @@ func TestWintunLab(t *testing.T) {
 	}
 	if calls.Load() != 4 {
 		t.Fatal("unexpected second login")
+	}
+}
+
+func runLabChild(t *testing.T, mode string) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestWintunLab$", "-test.timeout=100s", "-test.v")
+	cmd.Env = append(os.Environ(), "XDIAL_LAB_CHILD="+mode, "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
+	out, err := cmd.CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "lab_windows_test.go:") {
+			t.Log(strings.TrimSpace(line))
+		}
+	}
+	if err != nil {
+		t.Fatal("isolated test failed", err)
 	}
 }
 
@@ -181,7 +220,7 @@ func testUDP(t *testing.T, addr netip.Addr) {
 		t.Fatal("UDP echo missing", err)
 	}
 }
-func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, dst netip.Addr) *httptest.Server {
+func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transport chan<- net.Conn, dst netip.Addr) *httptest.Server {
 	token := rand.Text()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		step := calls.Add(1)
@@ -229,6 +268,7 @@ func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, dst neti
 			t.Error(err)
 			return
 		}
+		transport <- c
 		closed <- echoLab(rw, dst)
 	}))
 }

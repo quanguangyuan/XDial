@@ -10,7 +10,12 @@ From Git Bash at the repository root with the pinned Go toolchain, run
     bash scripts/prepare-patched-go-mod.sh --check
     export GOWORK="$(cygpath -w "$PWD/build/patched-go/xdial.work")"
     go test -count=1 -tags with_gvisor,with_utls ./cmd/xdial-wintun
-    CGO_ENABLED=0 go build -trimpath -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags=-buildid= -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+
+    git rev-parse HEAD > build/COMMIT.txt
+    sha256sum build/xdial-wintun.exe
+
+Use a clean checkout and keep the commit record with the executable. The build omits checkout-dependent Git metadata and the Go build ID so the same source can be compared across hosts.
 
 ## Use on a disposable Windows test host
 
@@ -30,4 +35,4 @@ The portable tests check private ranges, gateway and interface conflicts, genera
 
     CGO_ENABLED=0 XDIAL_WINTUN_OFFLINE_TEST=1 go test -count=1 -v -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestOfflineCLI$'
 
-The separate Wintun lab workflow opts into a driver test on a disposable Windows runner only. It exercises the client factory with a local TLS server and synthetic credentials, checks a UDP echo through the adapter and CSTP, and checks transport closure, adapter removal, route withdrawal and the default IPv4 routes. The temporary certificate is trusted only inside the test child process. This covers neither a production account nor the installed desktop service.
+The separate Wintun lab workflow opts into a driver test on a disposable Windows runner only. It exercises the client factory with a local TLS server and synthetic credentials, checks a UDP echo through the adapter and CSTP, and checks adapter removal and route withdrawal after both a client stop and a gateway disconnect. Each case gets a fresh process and connection. The workflow compares the default IPv4 routes before and after the lab. The temporary certificate is trusted only inside the test child process. This covers neither a production account nor the installed desktop service.

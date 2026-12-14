@@ -34,7 +34,10 @@ jobs:
           set -eu
           export CGO_ENABLED=0
           go test -trimpath -count=1 -timeout 120s -tags with_gvisor,with_utls ./cmd/xdial-wintun ./core/windowsdesktop ./core/windowsservice/... sslcon/auth
-          go build -trimpath -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          go version
+          git rev-parse HEAD
+          go build -buildvcs=false -trimpath -ldflags=-buildid= -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          go version -m build/xdial-wintun.exe | grep -E '^[[:space:]]+(mod|build)[[:space:]]'
           sha256sum build/xdial-wintun.exe
       - name: Offline CLI with a temporary DPAPI profile
         shell: bash
@@ -51,7 +54,7 @@ jobs:
             @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" } | Sort-Object) -join ','
           }
           $before = Get-DefaultRoutes
-          go test -trimpath -count=1 -v -timeout 130s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
+          go test -trimpath -count=1 -v -timeout 240s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
           $result = $LASTEXITCODE
           if ((Get-DefaultRoutes) -ne $before) { throw 'Default routes changed' }
           Write-Output 'Default IPv4 routes unchanged'
