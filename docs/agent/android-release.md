@@ -113,6 +113,28 @@ done
 
 若候选 code 有覆盖，同时传 `XDIAL_ANDROID_TEST_CODE=N`；CI 自动读取同一 run 规则。
 
+## 可选的内部 APK 更新渠道
+
+在受控的 macOS / Linux 构建机上，按上面的签名要求设置环境变量。将
+`XDIAL_ANDROID_UPDATE_BASE` 指向末尾带斜线的受限 HTTPS 目录，使用单独的空目录初始化渠道。
+客户端会读取此地址，不能在其中包含口令、令牌、查询参数或片段。下载服务需允许目标设备直接读取，
+不支持登录页或重定向。每个签名身份和发布渠道独立使用一个目录。
+
+```sh
+python3 scripts/build-android.py --mode signed --version-code "$BUILD_NUMBER" \
+  --update-dir "$PRIVATE_WEB_ROOT" --notes-file "$RELEASE_NOTES"
+```
+
+`--update-dir` 是仓库外已存在的 HTTPS 静态目录或挂载点。发布端先验证两个 ABI 的签名 APK，
+写入以 SHA-256 命名的文件，最后在同一文件系统上原子替换 `latest.json`。目录需支持 POSIX 文件锁和原子重命名。
+同一版本可原样重试，变更包或说明需要递增版本号。仅对目标设备提供清单和 APK 的只读访问，清单应禁用缓存。
+省略目录只构建候选。配置渠道的签名构建仅生成侧载 APK，默认构建和 Play AAB 均不需要安装权限。
+
+已安装用户需先用同包名、同签名、更高版本号的渠道包覆盖一次。应用启动时最多每 6 小时检查一次，
+Android 另按约 12 小时周期在有网络时调度检查。后台提醒受系统通知授权与电量策略限制。
+设置页的「检查更新」可随时重查。用户确认后下载本机 ABI 的包，校验长度、哈希、包名、版本和签名，
+再由系统确认安装。查询使用系统网络，向渠道获取静态清单和选定的 APK，不附带账号、场景或配置。
+
 ## 与 iOS 同步的事件路径
 
 `.github/workflows/ci.yml` 现有 `push(main, xdial-beta)` 和 `pull_request` 增加 Android

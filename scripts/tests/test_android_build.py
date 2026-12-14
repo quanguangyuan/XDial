@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -46,6 +47,57 @@ class VersionContract(unittest.TestCase):
             next(first.glob("*.apk")).write_bytes(b"tampered fixture")
             with self.assertRaises(ValueError):
                 build.package_artifact(source, details, dict(source_revision="a" * 40))
+
+
+@unittest.skipUnless(os.name == "posix", "The private publication host uses POSIX file locking")
+class UpdatePublication(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.channel = self.root / "channel"
+        self.channel.mkdir()
+
+    def artifacts(self, code):
+        result = []
+        for abi in build.ABIS:
+            apk = self.root / f"{code}-{abi}.apk"
+            apk.write_bytes(apk.name.encode())
+            details = dict(application_id="app.test", version_name="0.1.0", version_code=code,
+                           certificate_sha256="a" * 64, signing="signed", abis=[abi], sha256=build.digest(apk))
+            result.append((apk, details))
+        return result
+
+    def test_roll_forward_and_retry(self):
+        for code in (9, 10, 10):
+            build.publish_updates(self.channel, self.artifacts(code), "更新")
+        feed = json.loads((self.channel / "latest.json").read_bytes())
+        self.assertEqual(feed["version_code"], 10)
+        self.assertEqual(feed["notes"], "更新")
+        for abi in build.ABIS:
+            package = feed["packages"][abi]
+            apk = self.channel / (package["sha256"] + ".apk")
+            self.assertEqual(build.digest(apk), package["sha256"])
+            self.assertEqual(apk.stat().st_size, package["size"])
+
+    def test_bad_release_preserves_current_feed(self):
+        build.publish_updates(self.channel, self.artifacts(10), "")
+        latest = self.channel / "latest.json"
+        before = latest.read_bytes()
+        mixed = self.artifacts(11)
+        mixed[0][1]["certificate_sha256"] = "b" * 64
+        unsigned = self.artifacts(11)
+        unsigned[0][1]["signing"] = "unsigned"
+        tampered = self.artifacts(12)
+        tampered[0][0].write_bytes(b"changed")
+        for invalid in (mixed, unsigned, tampered, self.artifacts(11)[:1], self.artifacts(9), self.artifacts(10)):
+            with self.assertRaises(ValueError):
+                build.publish_updates(self.channel, invalid, "changed")
+            self.assertEqual(latest.read_bytes(), before)
+        with patch.object(Path, "replace", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                build.publish_updates(self.channel, self.artifacts(11), "")
+        self.assertEqual(latest.read_bytes(), before)
 
 
 @unittest.skipUnless(os.environ.get("XDIAL_ANDROID_TEST_APK"), "Set XDIAL_ANDROID_TEST_APK to test the real unsigned APK")

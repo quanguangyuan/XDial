@@ -179,11 +179,72 @@ def package_artifact(apk, details, provenance):
     return destination
 
 
+def publish_updates(directory, artifacts, notes):
+    """Expose immutable APKs before atomically switching the local HTTPS feed."""
+    import fcntl
+
+    directory = directory.resolve()
+    if ROOT == directory or ROOT in directory.parents or not directory.is_dir():
+        raise ValueError("Choose an existing restricted directory outside the repository")
+    if len(notes.encode("utf-16-le")) > 8000:
+        raise ValueError("Update notes exceed the Android display limit")
+    packages = {}
+    identity = None
+    with tempfile.TemporaryDirectory(dir=directory) as temporary:
+        staging = Path(temporary)
+        for path, details in artifacts:
+            if details["signing"] != "signed" or len(details["abis"]) != 1:
+                raise ValueError("Only signed per-ABI builds can be distributed")
+            current = {key: details[key] for key in ("application_id", "version_code", "version_name", "certificate_sha256")}
+            if identity is not None and identity != current:
+                raise ValueError("Mismatched update identities")
+            identity = current
+            abi = details["abis"][0]
+            if abi in packages or not 0 < path.stat().st_size <= 256 * 1024 * 1024:
+                raise ValueError("Invalid update APK")
+            sha = digest(path)
+            if sha != details["sha256"]:
+                raise ValueError("Update artifact changed since inspection")
+            copy = staging / (sha + ".apk")
+            shutil.copyfile(path, copy)
+            if digest(copy) != sha:
+                raise ValueError("Update APK copy failed verification")
+            packages[abi] = {"sha256": sha, "size": copy.stat().st_size}
+        if sorted(packages) != ABIS:
+            raise ValueError("Update requires both Android architectures")
+        feed = dict(identity, schema_version=1, notes=notes, packages=packages)
+        manifest = staging / "latest.json"
+        payload = json.dumps(feed, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        if len(payload) > 32768:
+            raise ValueError("Oversize update manifest")
+        manifest.write_bytes(payload)
+        latest = directory / manifest.name
+        with (directory / ".publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if latest.exists():
+                previous = json.loads(latest.read_bytes())
+                if any(previous[k] != feed[k] for k in ("application_id", "certificate_sha256")):
+                    raise ValueError("Refusing to switch update identity")
+                if previous != feed and previous["version_code"] >= feed["version_code"]:
+                    raise ValueError("Refusing to replace or roll back an update")
+            for apk in staging.glob("*.apk"):
+                apk.replace(directory / apk.name)
+            manifest.replace(latest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["debug", "unsigned", "signed", "ci"], default="debug")
     parser.add_argument("--version-code")
+    parser.add_argument("--update-dir", type=Path, help="Restricted HTTPS document root for signed APKs")
+    parser.add_argument("--notes-file", type=Path)
     args = parser.parse_args()
+    update_base = os.environ.get("XDIAL_ANDROID_UPDATE_BASE") if args.mode == "signed" else None
+    if args.update_dir and not update_base:
+        parser.error("--update-dir requires --mode signed and XDIAL_ANDROID_UPDATE_BASE")
+    if args.notes_file and not args.update_dir:
+        parser.error("--notes-file requires --update-dir")
+    notes = args.notes_file.read_text(encoding="utf-8").strip() if args.notes_file else ""
     contract = read_contract()
     code = version_code(contract, args.version_code, os.environ)
     revision = output(["git", "rev-parse", "HEAD"])
@@ -192,7 +253,7 @@ def main():
     if args.mode == "signed":
         if dirty or (args.version_code is None and os.environ.get("GITHUB_ACTIONS") != "true"):
             raise ValueError("Signed test builds require a clean source revision and an explicit version code")
-        if env.get("GITHUB_EVENT_NAME") == "pull_request":
+        if env.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
             raise ValueError("Pull request builds may not use the test signing identity")
         signing_inputs(env)
     # Signing variables do not enter the build process/Gradle daemon.
@@ -207,11 +268,17 @@ def main():
     if "debug" in modes:
         run_build([*gradle, "assembleDebug"], build_env, BUILD / "package-debug.log")
     if any(mode != "debug" for mode in modes):
-        run_build([*gradle, "-PxdialSplitApks=true", "assembleRelease", "bundleRelease"],
+        targets = ["assembleRelease"]
+        if update_base:
+            targets.append("-PxdialUpdateBase=" + update_base)
+        else:
+            targets.append("bundleRelease")
+        run_build([*gradle, "-PxdialSplitApks=true", *targets],
                   build_env, BUILD / "package-release.log")
     provenance = {"source_revision": revision, "source_dirty": dirty, "aar_sha256": digest(BUILD / "Libbox.aar"),
                   "toolchain": {"go": go, "java": java, "gradle": "9.4.1", "agp": "9.2.1", "ndk": NDK,
                                 "build_tools": BUILD_TOOLS, "compile_sdk": 36}}
+    artifacts = []
     for mode in modes:
         outputs = ROOT / "android/app/build/outputs/apk"
         variants = ([(outputs / "debug/app-debug.apk", ABIS)] if mode == "debug" else
@@ -224,7 +291,11 @@ def main():
                     expected = sign_apk(source, apk, tools, env)
                 details = inspect_apk(apk, mode, code, contract["versionName"], tools, env, expected, abis)
                 destination = package_artifact(apk, details, provenance)
+                if args.update_dir:
+                    artifacts.append((next(destination.glob("*.apk")), dict(details, sha256=digest(apk))))
                 print(destination.relative_to(ROOT))
+    if args.update_dir:
+        publish_updates(args.update_dir, artifacts, notes)
     return 0
 
 

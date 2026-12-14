@@ -1,4 +1,13 @@
 plugins { id 'com.android.application' }
+// Only a dedicated sideload build opts into the installer permission.
+def updateBase = providers.gradleProperty('xdialUpdateBase').getOrElse('')
+if (updateBase) {
+ def endpoint = new URI(updateBase)
+ if (endpoint.scheme != 'https' || !endpoint.host || endpoint.userInfo != null ||
+     endpoint.rawQuery != null || endpoint.rawFragment != null || !updateBase.endsWith('/')) {
+  throw new GradleException('Expected an HTTPS update directory without credentials, query or fragment')
+ }
+}
 def versionContract = new Properties()
 rootProject.file('version.properties').withInputStream { versionContract.load(it) }
 def requestedCode = providers.environmentVariable('XDIAL_ANDROID_VERSION_CODE').getOrElse(versionContract.versionCode)
@@ -39,6 +48,10 @@ def embedPrivateSeed = tasks.register('embedPrivateSeed', EmbedPrivateSeed) {
 }
 
 android {
+ if (updateBase) {
+  sourceSets.release.manifest.srcFile 'src/sideload/AndroidManifest.xml'
+  buildTypes.release.manifestPlaceholders.xdialUpdateBase = updateBase
+ }
  namespace 'com.xd.xdial.android'
  compileSdk 36
  buildToolsVersion '36.0.0'
