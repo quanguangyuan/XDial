@@ -151,6 +151,7 @@ public final class MainActivity extends LocalizedActivity {
   String language=AppLanguage.choice(this);form.detail(help,t("语言","Language"),"system".equals(language)?t("跟随系统","System"):"en".equals(language)?"English":"简体中文",R.drawable.settings_globe,this::chooseLanguage);
   try{android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);form.detail(help,t("版本","Version"),info.versionName+" ("+info.versionCode+")",R.drawable.settings_info,null);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
   updates=AppUpdates.attach(this,form,help);
+  if(updates!=null && saved!=null)updates.restore(saved);
   form.foot(t("连接后可验证 DNS 和 HTTPS。系统 VPN 授权与通知由 Android 管理。","Connect to check DNS and HTTPS. Android manages VPN permission and notifications."));
   LinearLayout maintenance=form.group("");
   removeVpn=form.icon(maintenance,t("移除系统 VPN 配置","Remove System VPN Profile"),R.drawable.account_remove,false,this::confirmVpnRemoval);
@@ -186,7 +187,16 @@ public final class MainActivity extends LocalizedActivity {
   }});
  }
  @Override public void onBackPressed(){if(settings.getVisibility()==View.VISIBLE){showSettings(false);}else super.onBackPressed();}
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("reviewingVpnRemoval",reviewingVpnRemoval);boolean opened=settings.getVisibility()==View.VISIBLE;out.putBoolean("settings",opened);out.putInt("homeOffset",opened?homeOffset:scroll.getScrollY());out.putInt("settingsOffset",opened?scroll.getScrollY():settingsOffset);out.putBoolean("expanded",expanded);}
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);
+  if(updates!=null)updates.save(out);
+  out.putBoolean("reviewingVpnRemoval",reviewingVpnRemoval);
+  boolean opened=settings.getVisibility()==View.VISIBLE;
+  out.putBoolean("settings",opened);
+  out.putInt("homeOffset",opened?homeOffset:scroll.getScrollY());
+  out.putInt("settingsOffset",opened?scroll.getScrollY():settingsOffset);
+  out.putBoolean("expanded",expanded);
+ }
  private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
  private String join(org.json.JSONArray values,String separator)throws Exception{
   StringBuilder result=new StringBuilder();for(int i=0;i<values.length();i++){if(i>0)result.append(separator);result.append(values.getString(i));}return result.toString();

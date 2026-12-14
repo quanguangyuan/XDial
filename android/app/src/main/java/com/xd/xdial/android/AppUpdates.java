@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -20,6 +21,20 @@ final class AppUpdates {
     private Thread task;
     private boolean checkedOnLaunch;
     private File awaitingPermission;
+    private static final String PENDING_APK = "pendingUpdateApk";
+
+    // Android may kill the caller when the install permission changes in Settings.
+    void save(Bundle state) {
+        if (awaitingPermission != null) state.putString(PENDING_APK, awaitingPermission.getName());
+    }
+
+    void restore(Bundle state) {
+        String name = state.getString(PENDING_APK);
+        if (name != null && name.matches("[0-9a-f]{64}[.]apk")) {
+            awaitingPermission = new File(UpdateProvider.directory(activity), name);
+            checkedOnLaunch = true;
+        }
+    }
 
     static AppUpdates attach(Activity activity, SettingsForm form, LinearLayout help) {
         UpdateFeed feed = UpdateFeed.configured(activity);
@@ -148,6 +163,10 @@ final class AppUpdates {
     }
 
     private void install(File file) {
+        if (!file.isFile()) {
+            message(t("更新文件已清理，请重新下载", "The update was removed. Download it again."));
+            return;
+        }
         try {
             if (!activity.getPackageManager().canRequestPackageInstalls()) {
                 awaitingPermission = file;
