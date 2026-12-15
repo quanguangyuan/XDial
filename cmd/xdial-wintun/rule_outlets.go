@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kafeifei/xdial/core/config"
 )
@@ -66,40 +67,73 @@ func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOp
 	return opts
 }
 
-func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoice, ids []string) (catalogEdit, string, bool) {
+func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoice, ids []string) (catalogEdit, []string, bool) {
 	e := catalogEdit{op: "ruleOutlets", ruleID: rule.id, lineID: target.id, sceneBindings: map[string][]bindingTarget{}}
 	if len(ids) == 0 || target.ordinal < 1 || target.ordinal > len(c.lines) || c.lines[target.ordinal-1].id != target.id || !c.lines[target.ordinal-1].canStartScene() {
-		return catalogEdit{}, "", false
+		return catalogEdit{}, nil, false
 	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "%s · %d 条映射改用 F3 #%d · %s\n保留条件、顺序和默认出口。", rule.label, len(ids), target.ordinal, target.label)
+	numbers := map[string][]int{}
 	seen := map[int]bool{}
 	for _, id := range ids {
 		n, err := strconv.Atoi(id)
 		if err != nil || n < 1 || n > len(uses) || seen[n] {
-			return catalogEdit{}, "", false
+			return catalogEdit{}, nil, false
 		}
 		seen[n] = true
 		u := uses[n-1]
 		m := c.mappings[u.owner]
 		if m.remote || u.index < 0 || u.index >= len(m.bindings) {
-			return catalogEdit{}, "", false
+			return catalogEdit{}, nil, false
 		}
 		b := m.bindings[u.index]
 		if b.rule != rule.id || b.line == target.id {
-			return catalogEdit{}, "", false
+			return catalogEdit{}, nil, false
 		}
 		e.sceneBindings[u.owner] = append(e.sceneBindings[u.owner], bindingTarget{u.index, b.rule, b.line})
-		fmt.Fprintf(&body, "\n#%d · %s", n, u.label)
+		numbers[u.owner] = append(numbers[u.owner], n)
 	}
+	// Keep each page tied to one scene. Compute the VPN effect from all
+	// selected bindings for that scene, including those on other pages.
+	var pages []string
 	for i, sc := range c.scenes {
-		if targets := e.sceneBindings[sc.id]; len(targets) > 0 {
-			preview, ok := c.vpnPreview(catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: targets})
-			if !ok {
-				return catalogEdit{}, "", false
+		targets := e.sceneBindings[sc.id]
+		if len(targets) == 0 {
+			continue
+		}
+		preview, ok := c.vpnPreview(catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: targets})
+		if !ok {
+			return catalogEdit{}, nil, false
+		}
+		preview, _, _ = strings.Cut(preview, "\n\n")
+		refs := numbers[sc.id]
+		for start := 0; start < len(refs); start += 6 {
+			end := min(start+6, len(refs))
+			var page strings.Builder
+			fmt.Fprintf(&page, "规则 · %s\n新出口 F3 #%d · %s\n场景 %d · %s · 第 %d–%d 条，共 %d 条", reviewLabel(rule.label), target.ordinal, reviewLabel(target.label), i+1, reviewLabel(sc.name), start+1, end, len(refs))
+			for _, n := range refs[start:end] {
+				u := uses[n-1]
+				b := c.mappings[sc.id].bindings[u.index]
+				fmt.Fprintf(&page, "\n引用 #%d · 映射 %d · 原出口 %s", n, u.index+1, reviewLabel(c.line(b.line).label()))
+				if b.conditions > 0 {
+					fmt.Fprintf(&page, " · %d 个条件", b.conditions)
+				}
 			}
-			fmt.Fprintf(&body, "\n\n场景 %d · %s\n%s", i+1, sc.name, preview)
+			for _, line := range strings.Split(preview, "\n") {
+				fmt.Fprintf(&page, "\n%s", reviewLabel(line))
+			}
+			pages = append(pages, page.String())
 		}
 	}
-	return e, body.String(), true
+	return e, pages, len(pages) > 0
+}
+
+func reviewLabel(s string) string {
+	for n, i := 0, 0; i < len(s); n++ {
+		if n == 42 {
+			return s[:i] + "…"
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return s
 }
