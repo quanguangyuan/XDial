@@ -1,0 +1,79 @@
+//go:build windows
+
+package main
+
+import (
+	"crypto/rand"
+	"golang.org/x/sys/windows"
+	"net/netip"
+	"reflect"
+	"runtime"
+	"testing"
+	"unsafe"
+)
+
+func TestTrayHandoff(t *testing.T) {
+	if runtime.GOARCH == "amd64" && (unsafe.Sizeof(executeInfo{}) != 112 || unsafe.Sizeof(notifyIcon{}) != 976) {
+		t.Fatal("Win32 layout mismatch", unsafe.Sizeof(executeInfo{}), unsafe.Sizeof(notifyIcon{}))
+	}
+	var s traySession
+	defer s.close()
+	id := "1-" + rand.Text()
+	o := trayOptions{"C:\\Test profile\\", netip.MustParsePrefix("10.1.2.3/32"), 7}
+	args, e := windows.DecomposeCommandLine(o.args(id))
+	if e != nil || !reflect.DeepEqual(args, []string{"-tray-worker", id, "-configuration", o.dir, "-route", "10.1.2.3/32", "-uplink", "7"}) {
+		t.Fatal("argument quoting")
+	}
+	if s.attach("invalid") == nil {
+		t.Fatal("invalid session accepted")
+	}
+	if e = s.create(id); e != nil {
+		t.Fatal(e)
+	}
+	var dup traySession
+	defer dup.close()
+	if dup.create(id) == nil {
+		t.Fatal("existing events accepted")
+	}
+	signal, e := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, eventKey(id, "ready"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer windows.CloseHandle(signal)
+	if e = windows.SetEvent(signal); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := windows.WaitForSingleObject(s.ready, 0); e != nil || r != windows.WAIT_OBJECT_0 {
+		t.Fatal("missing ready signal")
+	}
+	if r, e := windows.WaitForSingleObject(s.stop, 0); e != nil || r != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatal("spurious stop")
+	}
+}
+func TestTrayBounds(t *testing.T) {
+	area := paintRect{-1920, 0, 0, 1040}
+	for _, icon := range []paintRect{{-45, 1040, -10, 1080}, {-1890, -40, -1860, 0}, {-1960, 100, -1920, 140}, {0, 1010, 40, 1040}} {
+		p := positionPanel(icon, area, panelWidth, panelHeight, 7)
+		if p.left < area.left || p.top < area.top || p.right > area.right || p.bottom > area.bottom {
+			t.Fatal("panel off monitor")
+		}
+	}
+}
+
+func TestTrayPreviewIsOffline(t *testing.T) {
+	defer func() { tray.trayView = trayView{} }()
+	if !previewOnly() {
+		t.Fatal("preview not isolated")
+	}
+	toggleConnection()
+	if title, _ := trayLabels(); title != "连接态预览" || tray.session != (traySession{}) {
+		t.Fatal("preview opened a session")
+	}
+	toggleConnection()
+	if title, _ := trayLabels(); title != "离线预览" {
+		t.Fatal("preview failed to reset")
+	}
+	if tray.session.launch(0, trayOptions{}) != errCancelled {
+		t.Fatal("invalid handoff accepted")
+	}
+}

@@ -49,3 +49,23 @@ The portable tests check private ranges, gateway and interface conflicts, genera
 The separate Wintun lab workflow opts into a driver test on a disposable Windows runner only. It exercises the client factory with a local TLS server and synthetic credentials, checks a UDP echo through the adapter and CSTP, and checks adapter removal and route withdrawal after a client stop, a gateway disconnect and a timed stop. Each case gets a fresh process and connection. The workflow compares the default IPv4 routes before and after the lab. The temporary certificate is trusted only inside the test child process. This covers neither a production account nor the installed desktop service.
 
 Each Windows lab case samples IPv4 default routes before startup, while connected and after cleanup. It compares route identity, route metric, interface metric mode and the set of routes with the lowest combined route and interface cost. The test reports automatic interface cost changes separately when the lowest-cost set stays the same. It rejects manual changes, a change in the lowest-cost set (including ties), and missing evidence. These snapshots cannot establish which route an individual socket used or the cause of an automatic cost change.
+
+## Experimental notification area panel
+
+The GUI is an optional entry point for the foreground experiment. The installed Windows desktop, service, WFP control plane and profile schema remain unchanged. The experiment covers one private IPv4 host. It does not apply app identity rules, manage system DNS or capture the default route.
+
+Build the separate windowed executable using the prepared workspace above.
+
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-buildid= -H windowsgui -X main.trayBuild=1' -tags with_gvisor,with_utls -o build/xdial-wintun-tray.exe ./cmd/xdial-wintun
+
+Double-click the GUI executable or use `-tray-preview` as a standard user for a labeled offline preview. Clicking the dial changes its appearance only. The preview never opens a profile, requests elevation, or starts a connection.
+
+For a live test use a trusted local executable, trusted profile directory and the same test host restrictions as above. Start the tray without elevation. Replace the example values with the verified absolute local directory, authorized unused private host route and current uplink index.
+
+    xdial-wintun-tray.exe -tray -configuration "C:\Test\Profiles" -route 10.253.255.241/32 -uplink 7
+
+Left-click the tray icon to show or hide the panel. Select the dial or press Enter or Space to connect or stop. Escape hides the panel and keeps an active session running. The three-dot button and tray context menu offer the same actions and Exit. An explicit Connect starts one copy of the current executable through normal Windows UAC. Use the same account for elevation. After the source and TLS checks, enter both fields manually in Windows Credential UI. Saved profile fields are ignored. The prompt disables persistence. The panel receives no account data. If cancelling during the system prompt, dismiss that prompt as well. No automatic login or retry occurs.
+
+The worker signals readiness only after the session starts and it verifies the exact adapter route. It monitors the transport, the route, a Stop event and the original tray process. Closing the tray from Exit requests disconnection and waits for cleanup. A failed cleanup check blocks further connections in that tray instance. Check the adapter and route manually following any crash or unverified cleanup. A session may outlive the panel briefly during startup or stop. Forced termination of the elevated process can prevent cleanup.
+
+The opt-in Windows lab also exercises the worker supervisor with a simulated tray stop signal and a simulated parent exit. These use real Wintun with a loopback gateway. They do not exercise UAC, interactive credentials or the Explorer UI.

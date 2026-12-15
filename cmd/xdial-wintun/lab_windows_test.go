@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -164,6 +164,32 @@ func TestWintunLab(t *testing.T) {
 			t.Fatal("unverified timed stop")
 		}
 		t.Log("five-second session ended and verified adapter and route removal")
+	} else if mode := os.Getenv("XDIAL_LAB_CHILD"); mode == "tray-stop" || mode == "tray-exit" {
+		// Simulate the lifetime handle with a manual-reset event. No UAC or UI.
+		var session traySession
+		defer session.close()
+		if err = session.create("lab-" + rand.Text()); err != nil {
+			t.Fatal(err)
+		}
+		session.proc, err = windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := session.stop
+		if mode == "tray-exit" {
+			end = session.proc
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- session.supervise(ctx, client, name, target) }()
+		ready, waitErr := windows.WaitForSingleObject(session.ready, 5000)
+		signalErr := windows.SetEvent(end)
+		superviseErr := <-result
+		if waitErr != nil || ready != windows.WAIT_OBJECT_0 || signalErr != nil || superviseErr != nil || ctx.Err() != nil || !withdrawn(name, target) {
+			t.Fatal("tray session verification failed", waitErr, signalErr, superviseErr)
+		}
+		t.Log("tray readiness, stop and withdrawal verified", mode)
 	} else if err = client.Stop(); err != nil {
 		t.Fatal(err)
 	}

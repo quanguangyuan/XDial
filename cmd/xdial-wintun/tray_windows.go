@@ -1,0 +1,327 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"golang.org/x/sys/windows"
+	"runtime"
+	"time"
+	"unsafe"
+)
+
+var user32 = windows.NewLazySystemDLL("user32.dll")
+var shell32 = windows.NewLazySystemDLL("shell32.dll")
+
+const trayMessage = 0x8001
+
+var tray struct {
+	trayView
+	session                             traySession
+	options                             trayOptions
+	hwnd, idleIcon, onlineIcon, restart uintptr
+	dpi                                 int32
+	menu, quitting                      bool
+	dismissed, timeShown                time.Time
+}
+
+func previewOnly() bool { return !tray.options.target.IsValid() }
+func trayLabels() (string, string) {
+	if previewOnly() {
+		if tray.phase == trayOnline {
+			return "连接态预览", "未发起网络连接"
+		}
+		return "离线预览", "点按拨盘切换外观"
+	}
+	return tray.labels(time.Now())
+}
+func notifyTray(op uintptr) bool {
+	n := notifyIcon{Wnd: windows.Handle(tray.hwnd), ID: 1, Flags: 7, Callback: trayMessage, Icon: windows.Handle(tray.idleIcon)}
+	n.Size = uint32(unsafe.Sizeof(n))
+	if tray.phase == trayOnline {
+		n.Icon = windows.Handle(tray.onlineIcon)
+	}
+	status, _ := trayLabels()
+	tip, _ := windows.UTF16FromString("XDial · " + status)
+	copy(n.Tip[:], tip)
+	ok, _, _ := shell32.NewProc("Shell_NotifyIconW").Call(op, uintptr(unsafe.Pointer(&n)))
+	return ok != 0
+}
+func refreshTray() {
+	if tray.hwnd != 0 {
+		notifyTray(1)
+		user32.NewProc("InvalidateRect").Call(tray.hwnd, 0, 0)
+	}
+}
+func visible() bool { v, _, _ := user32.NewProc("IsWindowVisible").Call(tray.hwnd); return v != 0 }
+func showTray() {
+	layoutPanel()
+	user32.NewProc("ShowWindow").Call(tray.hwnd, 5)
+	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
+	user32.NewProc("InvalidateRect").Call(tray.hwnd, 0, 0)
+}
+func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
+func stopTray() {
+	if tray.session.stop != 0 && windows.SetEvent(tray.session.stop) == nil {
+		tray.stopping()
+		refreshTray()
+	}
+}
+func exitTray() {
+	if tray.session.proc != 0 || tray.phase == trayStarting {
+		tray.quitting = true
+		stopTray()
+		return
+	}
+	user32.NewProc("DestroyWindow").Call(tray.hwnd)
+}
+func toggleConnection() {
+	if previewOnly() {
+		if tray.phase == trayOnline {
+			tray.phase = trayIdle
+		} else {
+			tray.phase = trayOnline
+		}
+		refreshTray()
+		return
+	}
+	if tray.phase == trayOnline || tray.phase == trayStarting {
+		stopTray()
+		return
+	}
+	if tray.quitting || !tray.start() {
+		return
+	}
+	refreshTray()
+	if e := tray.session.launch(tray.hwnd, tray.options); e != nil {
+		tray.session.close()
+		tray.finish(uint32(trayExit(e)))
+		if !errors.Is(e, errCancelled) {
+			tray.detail = "未能启动连接进程"
+		}
+		refreshTray()
+		if tray.quitting {
+			exitTray()
+		}
+		return
+	}
+	if tray.quitting {
+		stopTray()
+	}
+}
+func pollTray() {
+	s := &tray.session
+	if s.proc == 0 {
+		return
+	}
+	r, e := windows.WaitForSingleObject(s.proc, 0)
+	if e != nil {
+		stopTray()
+		return
+	}
+	if r == windows.WAIT_OBJECT_0 {
+		var code uint32
+		if windows.GetExitCodeProcess(s.proc, &code) != nil || code > exitPreflight {
+			code = exitCleanup
+		}
+		s.close()
+		tray.finish(code)
+		refreshTray()
+		if tray.quitting && tray.phase != trayUnverified {
+			exitTray()
+			return
+		}
+		tray.quitting = false
+		showTray()
+		return
+	}
+	if tray.phase == trayStarting {
+		if r, e := windows.WaitForSingleObject(s.ready, 0); e == nil && r == windows.WAIT_OBJECT_0 {
+			tray.ready(time.Now())
+			refreshTray()
+			showTray()
+		}
+	}
+	if tray.phase == trayOnline && visible() && time.Since(tray.timeShown) >= time.Second {
+		tray.timeShown = time.Now()
+		user32.NewProc("InvalidateRect").Call(tray.hwnd, 0, 0)
+	}
+}
+func trayMenu() {
+	if tray.menu {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false }()
+	menu, _, _ := user32.NewProc("CreatePopupMenu").Call()
+	if menu == 0 {
+		return
+	}
+	defer user32.NewProc("DestroyMenu").Call(menu)
+	add := func(n uintptr, label string) {
+		user32.NewProc("AppendMenuW").Call(menu, 0, n, uintptr(unsafe.Pointer(wide(label))))
+	}
+	add(1, "打开 XDial")
+	if previewOnly() {
+		add(6, "切换预览")
+	} else if tray.canStart() {
+		add(2, "连接")
+	} else if tray.phase == trayOnline {
+		add(3, "断开")
+	} else if tray.phase == trayStarting {
+		add(3, "取消连接")
+	}
+	add(4, "刷新状态")
+	add(5, "退出 XDial")
+	var pt point
+	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
+	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
+	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
+	switch choice {
+	case 6:
+		if previewOnly() {
+			toggleConnection()
+		}
+	case 1:
+		showTray()
+	case 2:
+		if tray.canStart() {
+			toggleConnection()
+		}
+	case 3:
+		stopTray()
+	case 4:
+		pollTray()
+		refreshTray()
+	case 5:
+		exitTray()
+	}
+}
+func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
+	switch message {
+	case 0xf:
+		title, hint := trayLabels()
+		target, link := tray.options.target.String(), fmt.Sprintf("接口 %d · 手动登录，不保存", tray.options.uplink)
+		if previewOnly() {
+			target, link = "未指定", "仅预览，不读取配置"
+		}
+		drawPanel(hwnd, tray.trayView, title, hint, target, link)
+		return 0
+	case 0x14:
+		return 1
+	case 0x113:
+		pollTray()
+		return 0
+	case 0x10:
+		hideTray()
+		return 0
+	case 2:
+		notifyTray(2)
+		user32.NewProc("PostQuitMessage").Call(0)
+		return 0
+	case 6:
+		if w&0xffff == 0 && !tray.menu {
+			tray.dismissed = time.Now()
+			hideTray()
+		}
+		return 0
+	case 0x100:
+		if l&(1<<30) != 0 {
+			return 0
+		}
+		switch w {
+		case 27:
+			hideTray()
+		case 13, 32:
+			toggleConnection()
+		case 0x5d:
+			trayMenu()
+		}
+		return 0
+	case 0x202:
+		x, y := int(int16(l))*96/int(max(tray.dpi, 96)), int(int16(l>>16))*96/int(max(tray.dpi, 96))
+		if (x-264)*(x-264)+(y-129)*(y-129) <= 62*62 {
+			toggleConnection()
+		} else if x >= 309 && x < 345 && y >= 7 && y <= 43 {
+			trayMenu()
+		}
+		return 0
+	case 0x205:
+		trayMenu()
+		return 0
+	case trayMessage:
+		switch l {
+		case 0x202:
+			if visible() {
+				hideTray()
+			} else if time.Since(tray.dismissed) > 300*time.Millisecond {
+				showTray()
+			}
+		case 0x205, 0x7b:
+			trayMenu()
+		}
+		return 0
+	}
+	if tray.restart != 0 && uintptr(message) == tray.restart {
+		notifyTray(0)
+		return 0
+	}
+	v, _, _ := user32.NewProc("DefWindowProcW").Call(hwnd, uintptr(message), w, l)
+	return v
+}
+func runTray(o trayOptions) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	lock, e := windows.CreateMutex(nil, false, wide("Local\\XDialWintunTray-v1"))
+	if lock != 0 {
+		defer windows.CloseHandle(lock)
+	}
+	if e != nil {
+		return errors.New("tray instance unavailable")
+	}
+	if p := user32.NewProc("SetThreadDpiAwarenessContext"); p.Find() == nil {
+		p.Call(^uintptr(3))
+	}
+	tray.options = o
+	tray.dpi = 96
+	tray.restart, _, _ = user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
+	tray.idleIcon = dialIcon(false)
+	tray.onlineIcon = dialIcon(true)
+	defer user32.NewProc("DestroyIcon").Call(tray.idleIcon)
+	defer user32.NewProc("DestroyIcon").Call(tray.onlineIcon)
+	if tray.idleIcon == 0 || tray.onlineIcon == 0 {
+		return errors.New("tray icon unavailable")
+	}
+	class := wide("XDialWintunTray")
+	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
+	wc := wndClassEx{WndProc: windows.NewCallback(trayProc), Cursor: windows.Handle(cursor), ClassName: class}
+	wc.Size = uint32(unsafe.Sizeof(wc))
+	if atom, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
+		return err
+	}
+	h, _, err := user32.NewProc("CreateWindowExW").Call(0x80, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(wide("XDial · Wintun"))), 0x80000000, 0, 0, panelWidth, panelHeight, 0, 0, 0, 0)
+	if h == 0 {
+		return err
+	}
+	tray.hwnd = h
+	defer tray.session.close()
+	if !notifyTray(0) {
+		return errors.New("notification area unavailable")
+	}
+	if id, _, _ := user32.NewProc("SetTimer").Call(h, 1, 300, 0); id == 0 {
+		notifyTray(2)
+		return errors.New("tray monitor unavailable")
+	}
+	showTray()
+	var m msg
+	for {
+		r, _, e := user32.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(r) == -1 {
+			return e
+		}
+		if r == 0 {
+			return nil
+		}
+		user32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)))
+		user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
+	}
+}

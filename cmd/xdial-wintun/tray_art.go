@@ -1,0 +1,127 @@
+package main
+
+import "math"
+
+// Flat dial geometry follows the desktop popover. Coordinates are in DIPs.
+type surface struct {
+	w, h          int
+	ox, oy, scale float64
+	pix           []uint32
+	dc            uintptr
+}
+
+func blend(a, b uint32, t float64) uint32 {
+	if t >= 1 {
+		return b
+	}
+	if t <= 0 {
+		return a
+	}
+	var n uint32
+	for _, k := range []uint{0, 8, 16} {
+		n |= uint32(float64((a>>k)&255)*(1-t)+float64((b>>k)&255)*t+.5) << k
+	}
+	return n
+}
+func (s *surface) shape(x, y, w, h float64, dist func(float64, float64) float64, fill func(float64, float64) uint32) {
+	loX := max(0, int(math.Floor((x-s.ox)*s.scale))-1)
+	loY := max(0, int(math.Floor((y-s.oy)*s.scale))-1)
+	endX := min(s.w, int(math.Ceil((x+w-s.ox)*s.scale))+1)
+	endY := min(s.h, int(math.Ceil((y+h-s.oy)*s.scale))+1)
+	for j := loY; j < endY; j++ {
+		py := s.oy + (float64(j)+.5)/s.scale
+		for i := loX; i < endX; i++ {
+			px := s.ox + (float64(i)+.5)/s.scale
+			t := .5 - dist(px, py)*s.scale
+			if t > 0 {
+				idx := j*s.w + i
+				s.pix[idx] = blend(s.pix[idx], fill(px, py), t)
+			}
+		}
+	}
+}
+func solid(c uint32) func(float64, float64) uint32 { return func(float64, float64) uint32 { return c } }
+func (s *surface) round(x, y, w, h, r float64, c func(float64, float64) uint32) {
+	s.shape(x, y, w, h, func(a, b float64) float64 {
+		dx := math.Abs(a-x-w/2) - w/2 + r
+		dy := math.Abs(b-y-h/2) - h/2 + r
+		return math.Hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - r
+	}, c)
+}
+func (s *surface) circle(x, y, r float64, c uint32) {
+	s.shape(x-r, y-r, 2*r, 2*r, func(a, b float64) float64 { return math.Hypot(a-x, b-y) - r }, solid(c))
+}
+func (s *surface) line(x, y, ex, ey, sw float64, c uint32) {
+	dx, dy := ex-x, ey-y
+	rad := sw / 2
+	s.shape(min(x, ex)-rad, min(y, ey)-rad, math.Abs(dx)+sw, math.Abs(dy)+sw, func(a, b float64) float64 {
+		t := max(0, min(1, ((a-x)*dx+(b-y)*dy)/(dx*dx+dy*dy)))
+		return math.Hypot(a-x-dx*t, b-y-dy*t) - rad
+	}, solid(c))
+}
+func (s *surface) arc(x, y, r, start, end, sw float64, c uint32) {
+	for deg := start; deg < end; deg += 10 {
+		a, b := deg*math.Pi/180, min(end, deg+10)*math.Pi/180
+		s.line(x+r*math.Cos(a), y+r*math.Sin(a), x+r*math.Cos(b), y+r*math.Sin(b), sw, c)
+	}
+}
+func (s *surface) dial(on bool) {
+	ring, disc, hole, hub, rim, stop := uint32(0x60757c), uint32(0x506670), uint32(0x354b55), uint32(0x60757d), uint32(0x8c9ca0), uint32(0x93a2a7)
+	if on {
+		ring, disc, hole, hub, rim, stop = 0x93afa2, 0x98b7a6, 0xf4f8f5, 0xa4bfaf, 0xcfdfd5, 0xf4f8f5
+	}
+	s.arc(264, 129, 61, 0, 360, 2, ring)
+	s.circle(264, 129, 54, disc)
+	for _, p := range [][2]float64{{283, 96.09}, {254.81, 92.13}, {231.77, 108.86}, {226.83, 136.90}, {242.75, 160.50}, {270.60, 166.42}} {
+		s.circle(p[0], p[1], 8.6, hole)
+	}
+	s.circle(264, 129, 18.5, rim)
+	s.circle(264, 129, 17.5, hub)
+	s.arc(264, 129, 7, -45, 225, 1.9, 0xf7faf9)
+	s.line(264, 121, 264, 128, 1.9, 0xf7faf9)
+	s.line(286.4, 154.1, 294.2, 163.2, 10, stop)
+}
+
+const panelWidth = 360
+const panelHeight = 324
+
+type panelText struct {
+	x, y, w, h, size, weight int
+	color                    uint32
+	label                    string
+}
+
+func (s *surface) panel(phase trayPhase, title, hint, target, link string) []panelText {
+	for i := range s.pix {
+		s.pix[i] = 0xf0f3f4
+	}
+	s.round(0, 0, 360, panelHeight, 17, solid(0xcbd3d6))
+	s.round(1, 1, 358, panelHeight-2, 16, solid(0xf0f3f4))
+	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return blend(0x285e62, 0x172d38, ((x-16)*328+(y-50)*110)/119684) })
+	s.dial(phase == trayOnline)
+	if phase == trayStarting || phase == trayStopping {
+		s.arc(264, 129, 61, -90, 30, 2.5, 0xf5d599)
+	}
+	s.circle(327, 25, 14, 0xdce2e3)
+	s.circle(327, 25, 13, 0xffffff)
+	for _, x := range []float64{322, 327, 332} {
+		s.circle(x, 25, 1.5, 0x506e79)
+	}
+	s.round(16, 221, 328, 87, 16, solid(0xdce2e3))
+	s.round(17, 222, 326, 85, 15, solid(0xfdfefe))
+	s.line(32, 264, 328, 264, 1, 0xe0e7e9)
+	color := uint32(0xbed3d8)
+	if phase == trayOnline {
+		color = 0x91dfbe
+	} else if phase == trayFailed || phase == trayUnverified {
+		color = 0xffb498
+	}
+	s.circle(37, 86, 4, color)
+	return []panelText{
+		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, "Wintun 实验版"},
+		{48, 75, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
+		{32, 101, 167, 38, 24, 650, 0xffffff, title}, {33, 139, 166, 26, 13, 400, 0xe2ecec, hint},
+		{32, 222, 75, 42, 14, 550, 0x536872, "目标地址"}, {119, 222, 209, 42, 14, 600, 0x192a30, target},
+		{32, 265, 75, 42, 14, 550, 0x536872, "连接方式"}, {119, 265, 209, 42, 13, 500, 0x192a30, link},
+	}
+}

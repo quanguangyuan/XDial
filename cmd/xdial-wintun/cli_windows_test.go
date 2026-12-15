@@ -58,6 +58,9 @@ func TestOfflineCLI(t *testing.T) {
 	}{
 		{"10.253.255.241/32", "plan_ok (offline, no authentication or adapter)", true, nil},
 		{"0.0.0.0/0", "unsafe route or gateway", false, nil},
+		{"10.253.255.241/32", "tray requires a local absolute configuration directory, private /32 and uplink only", false, []string{"-tray", "-connect", "-uplink", "8"}},
+		{"10.253.255.240/30", "tray requires one private IPv4 /32", false, []string{"-tray", "-uplink", "8"}},
+		{"10.253.255.241/32", "connection cancelled", false, []string{"-tray-worker", "invalid", "-uplink", "8"}},
 		{"10.253.255.241/32", fmt.Sprintf("plan_ok credentials_present=false elevated=%t", windows.GetCurrentProcessToken().IsElevated()), true, []string{"-readiness"}},
 		{"10.253.255.241/32", "saved credentials unavailable", false, []string{"-connect", "-verify-once"}},
 		{"10.253.255.240/30", "verification requires one /32", false, []string{"-connect", "-verify-once"}},

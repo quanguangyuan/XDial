@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,10 +25,13 @@ import (
 	"golang.org/x/term"
 )
 
+// Set only on the separately packaged GUI build.
+var trayBuild string
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(trayExit(err))
 	}
 }
 
@@ -40,8 +44,26 @@ func run() error {
 	prompt := flag.Bool("prompt", false, "enter both fields in the local console for one verification")
 	uplink := flag.Uint("uplink", 0, "IPv4 interface index for verification or TLS probe")
 	probe := flag.Bool("probe-uplink", false, "verify selected IPv4 source and gateway TLS without login")
+	preview := flag.Bool("tray-preview", false, "offline dial preview without configuration or network access")
+	panel := flag.Bool("tray", false, "open the unprivileged experimental tray for one /32 and uplink")
+	worker := flag.String("tray-worker", "", "internal single-session tray handoff")
 	flag.Parse()
-	if (*prompt && !*once) || (*probe && (*connect || *readiness)) || (*uplink > 0 && !*once && !*probe) || ((*prompt || *probe) && *uplink == 0) || *uplink > 0xffffff {
+	child := *worker != ""
+	if *preview || trayBuild == "1" && len(os.Args) == 1 {
+		if flag.NArg() != 0 || flag.NFlag() > 1 || windows.GetCurrentProcessToken().IsElevated() {
+			return errors.New("preview requires a standard user and no additional flags")
+		}
+		return runTray(trayOptions{})
+	}
+	if trayBuild == "1" && !*panel && !child {
+		return errors.New("use -tray or -tray-preview")
+	}
+
+	if *panel || child {
+		if *panel && child || *connect || *readiness || *once || *probe || *prompt || *uplink == 0 || *uplink > 0xffffff || !filepath.IsAbs(*dir) || strings.HasPrefix(*dir, `\`) {
+			return errors.New("tray requires a local absolute configuration directory, private /32 and uplink only")
+		}
+	} else if (*prompt && !*once) || (*probe && (*connect || *readiness)) || (*uplink > 0 && !*once && !*probe) || ((*prompt || *probe) && *uplink == 0) || *uplink > 0xffffff {
 		return errors.New("invalid uplink or prompt mode")
 	}
 	if *readiness && *connect || *once && !*connect {
@@ -53,6 +75,26 @@ func run() error {
 	target, err := netip.ParsePrefix(*route)
 	if err != nil {
 		return errors.New("invalid destination prefix")
+	}
+	var session traySession
+	if *panel || child {
+		if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
+			return errors.New("tray requires one private IPv4 /32")
+		}
+		if *panel {
+			if windows.GetCurrentProcessToken().IsElevated() {
+				return errors.New("start the tray without elevation")
+			}
+			return runTray(trayOptions{*dir, target, *uplink})
+		}
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			return errCancelled
+		}
+		defer session.close()
+		if err = session.attach(*worker); err != nil {
+			return err
+		}
+		*connect = true
 	}
 	store, err := windowsdesktop.Load(*dir, windowsdesktop.DPAPIKeys{Dir: *dir})
 	if err != nil {
@@ -101,7 +143,7 @@ func run() error {
 		fmt.Println("plan_ok (offline, no authentication or adapter)")
 		return nil
 	}
-	if *once || *probe {
+	if *once || *probe || child {
 		if target.Bits() != 32 {
 			return errors.New("verification requires one /32")
 		}
@@ -111,10 +153,16 @@ func run() error {
 			}
 			line.VPNUsername, line.VPNPassword = "", ""
 		}
-		if !*probe && !*prompt && !saved {
+		if child {
+			line.VPNUsername, line.VPNPassword = "", ""
+		}
+		if !child && !*probe && !*prompt && !saved {
 			return errors.New("saved credentials unavailable")
 		}
 		if !routeAvailable(target) {
+			if child {
+				return errRoute
+			}
 			return errors.New("verification route unavailable")
 		}
 	}
@@ -148,6 +196,9 @@ func run() error {
 	if *uplink != 0 {
 		control, err = probeUplink(ctx, nic, host, line.VPNServer, gateway)
 		if err != nil {
+			if child {
+				return errPreflight
+			}
 			return err
 		}
 		fmt.Println("uplink_source_and_tls_verified")
@@ -155,7 +206,18 @@ func run() error {
 			return nil
 		}
 	}
-	if line.VPNUsername == "" || line.VPNPassword == "" {
+	if child {
+		if session.stopped() {
+			return errCancelled
+		}
+		line.VPNUsername, line.VPNPassword, err = promptLocal(host)
+		if err != nil {
+			return err
+		}
+		if session.stopped() {
+			return errCancelled
+		}
+	} else if line.VPNUsername == "" || line.VPNPassword == "" {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errors.New("interactive console required")
 		}
@@ -181,16 +243,28 @@ func run() error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if *once && !routeAvailable(target) {
+	if (*once || child) && !routeAvailable(target) {
+		if child {
+			return errRoute
+		}
 		return errors.New("verification route unavailable")
 	}
 	client := newClientControlled(target, name, control)
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
+		if child {
+			if e := cleanupTray(client, name, target); e != nil {
+				return e
+			}
+			return errors.New("connection failed")
+		}
 		if client.Stop() != nil {
 			return errors.New("connection failed and cleanup failed")
 		}
 		return errors.New("connection failed during " + client.StartupStage())
+	}
+	if child {
+		return session.supervise(ctx, client, name, target)
 	}
 	if *once {
 		return verifyAndStop(ctx, client, name, target)
