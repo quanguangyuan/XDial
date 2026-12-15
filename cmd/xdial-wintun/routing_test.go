@@ -853,3 +853,41 @@ func TestRouteMemberReplace(t *testing.T) {
 		editTestReject(t, nested, replace(0, "p", id))
 	}
 }
+
+func TestRouteBatchReorder(t *testing.T) {
+	lib := strings.Replace(interleavedFixture(t), `"match_order":["last","one","first"],`, "", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", ruleID: "two", lineID: "free"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, d := bindingTarget{0, "one", "direct"}, bindingTarget{1, "r", "other"}, bindingTarget{2, "two", "free"}
+	e := catalogEdit{op: "reorderBindings", id: "b", bindingTargets: []bindingTarget{b, a, d}}
+	vpn, ok := c.proposedVPN(e)
+	if !ok {
+		t.Fatal("invalid preview")
+	}
+	next := editTestApply(t, lib, e)
+	editTestPreserved(t, next)
+	after, err := projectLibrary(next)
+	orig := c.mappings["b"].bindings
+	if err != nil || after.scene("b").vpnID != vpn || after.active != c.active || !slices.Equal(after.mappings["b"].bindings, []bindingRow{orig[1], orig[0], orig[2]}) || !strings.Contains(next, `"condition_ids":["first","last"]`) {
+		t.Fatal("mapping loss", err)
+	}
+	editTestReject(t, next, e)
+	editTestReject(t, strings.Replace(lib, `"name":"Local"`, `"name":"Local","source":{}`, 1), e)
+	for _, order := range [][]bindingTarget{{a, b, d}, {b, a}, {b, b, d}, {d, b, {0, "one", "free"}}, {d, a, {4, "r", "other"}}} {
+		e.bindingTargets = order
+		editTestReject(t, lib, e)
+		if _, ok := c.proposedVPN(e); ok {
+			t.Fatal(order)
+		}
+	}
+	e.bindingTargets = []bindingTarget{b, a}
+	editTestReject(t, interleavedFixture(t), e)
+	same := []config.RuleBinding{{RuleSetID: "one", LineID: "direct"}, {RuleSetID: "one", LineID: "direct"}}
+	got, ok := reorderedBindings([]string{"first", "last"}, same, []bindingTarget{{1, "one", "direct"}, a})
+	if !ok || !slices.Equal(got, []string{"last", "first"}) {
+		t.Fatal(got)
+	}
+}

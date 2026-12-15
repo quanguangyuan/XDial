@@ -315,6 +315,9 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			confirm = fmt.Sprintf("用 %d 项新建线路组…", len(chosen))
 		}
 		empty := "没有匹配的成员"
+		if options.reorder {
+			empty = "没有匹配的项目"
+		}
 		if ruleScene != "" {
 			confirm = fmt.Sprintf("为 %d 条规则选择出口… · %s", len(chosen), ruleScene)
 			if confirmSelection != nil {
@@ -422,6 +425,12 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	}
 	if locked {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
+	}
+	if i == len(all)+5 {
+		if edit, ok := chooseMappingReorder(c, sc, all, pick, mappingSearch, func(body string) bool { return message("批量调整映射顺序", body, 0x134) }); ok {
+			changeOnce(edit)
+		}
+		return
 	}
 	if i == len(all)+3 {
 		addMappingBatch(c, sc)

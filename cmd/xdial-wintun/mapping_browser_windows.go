@@ -13,7 +13,7 @@ func mappingSearch(query string) string {
 	return query
 }
 
-// Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default.
+// Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default, 5 for batch reorder.
 func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
 	query := ""
 	phase, sample := tray.phase, previewOnly()
@@ -31,6 +31,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			{title: "批量更换出口…", disabled: locked || len(all) < 2},
 			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2},
 			{title: "批量添加映射…", disabled: locked || fixed || len(c.rules) == 0},
+			{title: "批量调整映射顺序…", disabled: locked || fixed || len(all) < 2},
 		}
 		start := len(items)
 		for _, r := range rows {
@@ -54,6 +55,8 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			query = search(query)
 		case 2:
 			query = ""
+		case 7:
+			return len(all) + 5
 		case 3, 4, 5, 6:
 			if tray.canStart() && !tray.quitting {
 				return len(all) + i - 3
@@ -189,4 +192,31 @@ func reviewOutlet(c catalog, e catalogEdit, body string, confirm func(string) bo
 
 func confirmOutlet(c catalog, e catalogEdit, body string) {
 	reviewOutlet(c, e, body, func(text string) bool { return message("保存前预览 · "+c.sceneLabel(c.scene(e.id)), text, 0x134) }, changeOnce)
+}
+
+func chooseMappingReorder(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	m := c.mappings[sc.id]
+	if m.remote || m.interleaved || len(all) < 2 || len(all) != len(m.bindings) {
+		return catalogEdit{}, false
+	}
+	rows := make([]memberChoice, len(all))
+	order := make([]string, len(all))
+	targets := map[string]bindingTarget{}
+	for i, b := range m.bindings {
+		if all[i].ordinal != i+1 || all[i].id != b.rule {
+			return catalogEdit{}, false
+		}
+		key := fmt.Sprint(i + 1)
+		order[i] = key
+		rows[i] = memberChoice{key, all[i].label, i + 1}
+		targets[key] = bindingTarget{i, b.rule, b.line}
+	}
+	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, menu, search, confirm, func(_, next []string, _ memberChoice) (catalogEdit, string, bool) {
+		e := catalogEdit{op: "reorderBindings", id: sc.id}
+		for _, key := range next {
+			e.bindingTargets = append(e.bindingTargets, targets[key])
+		}
+		preview, ok := c.vpnPreview(e)
+		return e, "调整顺序可能改变规则优先级。\n" + preview, ok
+	})
 }

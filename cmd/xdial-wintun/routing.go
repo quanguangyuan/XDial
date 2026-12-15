@@ -377,7 +377,7 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		return "", editInvalid
 	}
 	adding := e.op == "addBinding" || e.op == "addBindings"
-	targeted := e.op == "setBindings" || e.op == "removeBindings" || e.op == "moveBinding"
+	targeted := e.op == "setBindings" || e.op == "removeBindings" || e.op == "moveBinding" || e.op == "reorderBindings"
 	if !adding && !targeted && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
 		return "", errors.New("规则映射已变化")
 	}
@@ -419,6 +419,12 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		if len(wanted) > 0 {
 			return "", errors.New("包含停用或不存在的规则，本次未添加")
 		}
+	case "reorderBindings":
+		next, ok := reorderedBindings(rows, sc.Bindings, e.bindingTargets)
+		if !ok {
+			return "", errChanged
+		}
+		rows = next
 	case "setBindings", "removeBindings", "moveBinding":
 		seen, err := checkedBindingTargets(sc.Bindings, e.bindingTargets)
 		if err != nil {
@@ -510,4 +516,22 @@ func withoutBindings[T any](rows []T, removed map[int]bool) []T {
 		}
 	}
 	return kept
+}
+
+// Preview and save use the same full permutation. Move the original objects
+// to retain condition subsets and fields unknown to the UI.
+func reorderedBindings[T any](rows []T, bindings []config.RuleBinding, order []bindingTarget) ([]T, bool) {
+	if len(rows) != len(bindings) || len(order) != len(rows) {
+		return nil, false
+	}
+	if _, err := checkedBindingTargets(bindings, order); err != nil {
+		return nil, false
+	}
+	next := make([]T, len(rows))
+	changed := false
+	for i, t := range order {
+		next[i] = rows[t.index]
+		changed = changed || i != t.index
+	}
+	return next, changed
 }

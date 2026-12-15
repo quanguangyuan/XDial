@@ -65,6 +65,12 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 		} else if !moveOne(s.Bindings, e.index, e.op == "bindingUp") {
 			return "", false
 		}
+	case "reorderBindings":
+		next, ok := reorderedBindings(s.Bindings, s.Bindings, e.bindingTargets)
+		if !ok {
+			return "", false
+		}
+		s.Bindings = next
 	case "setBindings", "removeBindings", "moveBinding":
 		seen, err := checkedBindingTargets(s.Bindings, e.bindingTargets)
 		if err != nil {

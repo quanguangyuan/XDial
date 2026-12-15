@@ -17,10 +17,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 		if step == 1 {
 			return 1
 		}
-		if step != 2 || len(items) != 8 || !strings.HasPrefix(items[7].title, "3.") {
+		if step != 2 || len(items) != 9 || !strings.HasPrefix(items[8].title, "3.") {
 			t.Fatal(items)
 		}
-		return 7
+		return 8
 	}, func(string) string { return "last" })
 	if i != 2 {
 		t.Fatal(i)
@@ -32,10 +32,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
 		t.Fatal("add in interleaved mode")
 	}
-	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 7 }, nil) != 0 {
+	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 8 }, nil) != 0 {
 		t.Fatal("missing read-only inspection")
 	}
-	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 7 }, nil) != -1 {
+	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 8 }, nil) != -1 {
 		t.Fatal("stale choice")
 	}
 }
@@ -271,14 +271,14 @@ func TestTrayMappingInspect(t *testing.T) {
 	tray.catalog = c
 	tray.phase = trayOnline
 	all := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Alt"})
-	for _, action := range []int{3, 4, 5, 6, 9} {
+	for _, action := range []int{3, 4, 5, 6, 7, 10} {
 		got := chooseMapping(c, all, "test", true, true, func(items []menuItem) int {
-			if items[9].disabled {
+			if items[10].disabled {
 				t.Fatal("inspection blocked")
 			}
 			return action
 		}, nil)
-		if action == 9 && got != 2 || action != 9 && got != -1 {
+		if action == 10 && got != 2 || action != 10 && got != -1 {
 			t.Fatal(action, got)
 		}
 	}
@@ -442,5 +442,74 @@ func TestTrayVPNPreview(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatal(count)
+	}
+}
+
+func TestMappingBrowserReorderWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	sc := sceneRow{id: "s"}
+	all := []memberChoice{{"r", "First", 1}, {"x", "Middle", 2}, {"r", "Last", 3}}
+	for _, mode := range []string{"save", "cancel", "phase", "stale", "quit", "sample", "remote", "interleaved", "locked"} {
+		m := mappingRow{remote: mode == "remote", interleaved: mode == "interleaved", bindings: []bindingRow{{"r", "east", 1}, {"x", "west", 0}, {"r", "east", 2}}}
+		c := catalog{scenes: []sceneRow{sc}}
+		c.mappings = map[string]mappingRow{"s": m}
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		blocked := m.remote || m.interleaved || mode == "locked"
+		action := chooseMapping(c, all, "scene", m.remote, m.interleaved, func(items []menuItem) int { return 7 }, nil)
+		if blocked && action != -1 || !blocked && action != len(all)+5 {
+			t.Fatal(mode, action)
+		}
+		step := 0
+		e, ok := chooseMappingReorder(c, sc, all, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 9
+			case 2:
+				return 7
+			case 3:
+				return 0
+			case 4:
+				if len(items) != 6 || !strings.Contains(items[5].title, "Middle") {
+					t.Fatal(items)
+				}
+				return 5
+			case 5:
+				if !items[2].checked || len(items) != 9 {
+					t.Fatal(items)
+				}
+				return 5
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, nil, func(body string) bool {
+			if !strings.Contains(body, "规则优先级") || !strings.Contains(body, "保存后无可拨 VPN") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "phase":
+				tray.phase = trayOnline
+			case "stale":
+				tray.catalog.revision[0]++
+			case "sample":
+				tray.options.dir = "synthetic"
+			case "quit":
+				tray.quitting = true
+			}
+			return mode != "cancel"
+		})
+		if ok != (mode == "save") || blocked && step != 0 {
+			t.Fatal(mode, step)
+		}
+		if ok && (e.op != "reorderBindings" || len(e.bindingTargets) != 3 || e.bindingTargets[0].index != 0 || e.bindingTargets[1].index != 2 || e.bindingTargets[2].index != 1) {
+			t.Fatal(e)
+		}
 	}
 }

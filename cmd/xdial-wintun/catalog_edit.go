@@ -167,7 +167,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 			return "", err
 		}
 		return editLibrary(staged, catalogEdit{op: "addMembers", id: edit.targetGroupID, memberIDs: edit.memberIDs})
-	case "select", "scene", "removeScene", "defaultOutlet", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding":
+	case "select", "scene", "removeScene", "defaultOutlet", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding", "reorderBindings":
 		if edit.op == "select" {
 			apply = config.ApplyProfileLibrarySelection
 		} else if edit.id != "" && sources.remote(sources.ScenarioSources[edit.id]) {
