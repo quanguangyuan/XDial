@@ -21,6 +21,8 @@ func routingMenu(groups bool) {
 	if groups {
 		choice := chooseGroup(c, hint, pick, groupSearch)
 		switch choice.op {
+		case "groupIntervals":
+			editGroupIntervals(c, pick, groupSearch, actionForm, message, changeOnce)
 		case "automaticGroups":
 			restoreAutomaticGroups(c, pick, groupSearch, message, changeOnce)
 		case "demo":
@@ -298,7 +300,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.automaticGroups {
 		verb = "恢复"
 	}
-	if options.automaticGroups || options.reorder || options.replacement != "" {
+	if options.intervalLabel != "" {
+		verb = "设置"
+	}
+	if options.intervalLabel != "" || options.automaticGroups || options.reorder || options.replacement != "" {
 		filter = filterNumberedRows
 	}
 	for {
@@ -356,6 +361,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		}
 		if options.automaticGroups {
 			confirm = fmt.Sprintf("预览 %d 个组恢复自动选择…", len(chosen))
+			empty = "没有匹配的线路组"
+		}
+		if options.intervalLabel != "" {
+			confirm = fmt.Sprintf("预览 %d 个组的测速间隔改为 %s…", len(chosen), options.intervalLabel)
 			empty = "没有匹配的线路组"
 		}
 		full := options.keepOne && len(chosen) == len(all)

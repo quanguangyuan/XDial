@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	groupIntervals               map[string]intervalState
 	groupSlots                   map[string]groupSlot
 	sceneDefaults                map[string]string
 	sceneBindings                map[string][]bindingTarget
@@ -244,6 +245,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return editManualRule(root, &p, sources, edit)
 	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "moveMembers", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
+	case "groupIntervals":
+		return updateGroupIntervals(root, &p, edit)
 	case "replaceAcrossGroups", "removeAcrossGroups", "fixAcrossGroups", "automaticGroups":
 		return editAcrossGroups(root, &p, sources, edit)
 	case "transferMembers":

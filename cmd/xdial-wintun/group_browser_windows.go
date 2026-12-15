@@ -30,6 +30,7 @@ func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(
 		rows := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{{title: hint, disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}, {title: "新建线路组…", disabled: !editable}}
 		items = append(items, menuItem{title: "多组恢复自动选择…", disabled: !editable || len(all) == 0})
+		items = append(items, menuItem{title: "批量设置测速间隔…", disabled: !editable || len(all) == 0})
 		if preview {
 			items = append(items, menuItem{title: "模拟测速任务（离线）…"})
 		}
@@ -58,6 +59,8 @@ func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(
 		case 4:
 			return groupChoice{op: "automaticGroups"}
 		case 5:
+			return groupChoice{op: "groupIntervals"}
+		case 6:
 			return groupChoice{op: "demo"}
 		}
 	}
