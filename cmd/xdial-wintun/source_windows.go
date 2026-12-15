@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 func sourceMenu() {
 	if tray.menu || tray.previewLocked || previewOnly() || !tray.canStart() {
@@ -31,8 +34,16 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 		if len(rows) == 0 {
 			items = append(items, menuItem{title: "没有匹配的来源", disabled: true})
 		}
+		rename := len(items)
+		if !c.remoteEditor && c.editorID != "" {
+			items = append(items, menuItem{title: "重命名当前本地来源…"})
+		}
 		i := menu(items)
 		if !current() || i < 0 || i >= len(items) || items[i].disabled {
+			return
+		}
+		if i == rename {
+			renameLocalSource(c, current, actionForm, save, showError)
 			return
 		}
 		switch i {
@@ -54,6 +65,30 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 		}
 		if current() {
 			save(catalogEdit{op: "selectSource", index: row.ordinal - 1, id: row.id})
+		}
+		return
+	}
+}
+
+func renameLocalSource(c catalog, current func() bool, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit), report func(error)) {
+	for i, src := range c.sources {
+		if src.ID != c.editorID || src.ID == "" || src.Remote || c.remoteEditor {
+			continue
+		}
+		fields := []formField{{Label: "来源名称", Value: src.Name}}
+		hint := fmt.Sprintf("当前来源第 %d 项 · 线路 %d · 规则集 %d。只改名称，保留场景和引用。", i+1, src.Lines, src.Rules)
+		for current() && form(tray.hwnd, "重命名当前本地来源", hint, fields, "保存") {
+			if !current() {
+				return
+			}
+			if !sourceNameValid(fields[0].Value) {
+				report(errSourceName)
+				continue
+			}
+			if name := strings.TrimSpace(fields[0].Value); name != src.Name {
+				save(catalogEdit{op: "renameSource", index: i, id: src.ID, name: name})
+			}
+			return
 		}
 		return
 	}

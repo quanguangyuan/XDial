@@ -117,6 +117,12 @@ func editNewID(prefix string) string {
 	return prefix + hex.EncodeToString(id[:])
 }
 
+var errSourceName = errors.New("请填写来源名称，不能含控制符或隐藏格式字符")
+
+func sourceNameValid(name string) bool {
+	return utf8.ValidString(name) && strings.TrimSpace(name) != "" && strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
+}
+
 var editInvalid = errors.New("配置库无效，无法编辑")
 
 // editLibrary returns a complete library, which may contain secrets. Never
@@ -144,6 +150,31 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "renameSource":
+		if edit.id == "" || edit.id != sources.EditingProfileID || edit.index < 0 || edit.index >= len(sources.Profiles) {
+			return "", errChanged
+		}
+		rec := sources.Profiles[edit.index]
+		if rec.ID != edit.id || rec.Source != nil {
+			return "", errChanged
+		}
+		if !sourceNameValid(edit.name) {
+			return "", errSourceName
+		}
+		name := strings.TrimSpace(edit.name)
+		if name == safeLabel(rec.Name) {
+			return lib, nil
+		}
+		// Preserve the import baseline, resource IDs and unknown record fields.
+		var rows []json.RawMessage
+		var row editObject
+		if json.Unmarshal(root["profiles"], &rows) != nil || len(rows) != len(sources.Profiles) || json.Unmarshal(rows[edit.index], &row) != nil || row == nil {
+			return "", editInvalid
+		}
+		row["name"] = editJSON(name)
+		rows[edit.index] = editJSON(row)
+		root["profiles"] = editJSON(rows)
+		return checkedResources(root)
 	case "selectSource":
 		if edit.id == "" || edit.id == sources.EditingProfileID || edit.index < 0 || edit.index >= len(sources.Profiles) || sources.Profiles[edit.index].ID != edit.id {
 			return "", errChanged

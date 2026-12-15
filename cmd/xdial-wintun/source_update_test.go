@@ -22,10 +22,18 @@ func TestLocalImportUpdate(t *testing.T) {
 		t.Fatal(e)
 	}
 	incoming := []byte(strings.Replace(doc, "First", "Second", 1))
-	for _, mode := range []string{"save", "cancel", "stale", "local", "remote", "base"} {
+	for _, mode := range []string{"save", "renamed", "cancel", "stale", "local", "remote", "base"} {
 		t.Run(mode, func(t *testing.T) {
 			text := imported
+			name := "Lab"
 			switch mode {
+			case "renamed":
+				src, err := projectLibrary(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				name = "New label"
+				text = editTestApply(t, text, catalogEdit{op: "renameSource", id: src.editorID, index: len(src.sources) - 1, name: name})
 			case "local":
 				text = strings.Replace(text, `"name":"First"`, `"name":"Edited"`, 1)
 			case "base":
@@ -48,7 +56,7 @@ func TestLocalImportUpdate(t *testing.T) {
 			current := true
 			after, err := c.reviewSource(s, "ignored", incoming, true, func() bool { return current }, func(body string) bool {
 				reviews++
-				if !strings.Contains(body, "更新当前本地来源 · Lab") || !strings.Contains(body, "修改 1") || strings.Contains(body, ".invalid") {
+				if !strings.Contains(body, "更新当前本地来源 · "+name) || !strings.Contains(body, "修改 1") || strings.Contains(body, ".invalid") {
 					t.Fatal(body)
 				}
 				if mode == "stale" {
@@ -64,8 +72,8 @@ func TestLocalImportUpdate(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if mode == "save" {
-				if err != nil || reviews != 1 || after.editorID != c.editorID || after.active != c.active || after.automatic != c.automatic || !strings.Contains(got, "Second") || after.checkSnapshot(got) != nil {
+			if mode == "save" || mode == "renamed" {
+				if err != nil || reviews != 1 || after.editor != name || after.editorID != c.editorID || after.active != c.active || after.automatic != c.automatic || !strings.Contains(got, "Second") || after.checkSnapshot(got) != nil {
 					t.Fatal("save", err, reviews)
 				}
 				return
