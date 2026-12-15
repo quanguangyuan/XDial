@@ -55,12 +55,12 @@ func (o trayOptions) args(id string) string {
 }
 func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
-// No stream crosses the UAC boundary. The two events carry one bit each.
+// No stream crosses the UAC boundary. Each event carries one bit.
 // The worker watches the tray process independently of the Stop event.
-type traySession struct{ proc, ready, stop windows.Handle }
+type traySession struct{ proc, ready, stop, verified, starting, cleaned windows.Handle }
 
 func (s *traySession) close() {
-	for _, h := range []windows.Handle{s.proc, s.ready, s.stop} {
+	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned} {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
@@ -68,14 +68,28 @@ func (s *traySession) close() {
 	*s = traySession{}
 }
 func eventKey(id, suffix string) *uint16 { return wide("Local\\XDial-Wintun-" + id + "-" + suffix) }
-func (s *traySession) create(id string) (err error) {
-	s.ready, err = windows.CreateEvent(nil, 1, 0, eventKey(id, "ready"))
-	if err != nil {
-		return err
+func (s *traySession) signals(id string, create bool) error {
+	for _, item := range []struct {
+		name   string
+		handle *windows.Handle
+	}{{"ready", &s.ready}, {"stop", &s.stop}, {"verified", &s.verified}, {"starting", &s.starting}, {"cleaned", &s.cleaned}} {
+		var err error
+		if create {
+			*item.handle, err = windows.CreateEvent(nil, 1, 0, eventKey(id, item.name))
+		} else {
+			access := uint32(windows.EVENT_MODIFY_STATE)
+			if item.name == "stop" {
+				access = windows.SYNCHRONIZE
+			}
+			*item.handle, err = windows.OpenEvent(access, false, eventKey(id, item.name))
+		}
+		if err != nil {
+			return err
+		}
 	}
-	s.stop, err = windows.CreateEvent(nil, 1, 0, eventKey(id, "stop"))
-	return err
+	return nil
 }
+func (s *traySession) create(id string) error { return s.signals(id, true) }
 func (s *traySession) attach(id string) error {
 	pid, nonce, ok := strings.Cut(id, "-")
 	n, e := strconv.ParseUint(pid, 10, 32)
@@ -108,13 +122,7 @@ func (s *traySession) attach(id string) error {
 	return nil
 }
 func (s *traySession) openSignals(id string) error {
-	var e error
-	s.ready, e = windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, eventKey(id, "ready"))
-	if e != nil {
-		return errCancelled
-	}
-	s.stop, e = windows.OpenEvent(windows.SYNCHRONIZE, false, eventKey(id, "stop"))
-	if e != nil || s.stopped() {
+	if s.signals(id, false) != nil || s.stopped() {
 		return errCancelled
 	}
 	return nil
@@ -209,9 +217,15 @@ func cleanupTray(client trayClient, name string, target netip.Prefix) error {
 	}
 	return errCleanup
 }
+func (s *traySession) cleanup(client trayClient, name string, target netip.Prefix) error {
+	if cleanupTray(client, name, target) != nil || windows.SetEvent(s.cleaned) != nil {
+		return errCleanup
+	}
+	return nil
+}
 func (s *traySession) supervise(ctx context.Context, client trayClient, name string, target netip.Prefix) (result error) {
 	defer func() {
-		if e := cleanupTray(client, name, target); e != nil {
+		if e := s.cleanup(client, name, target); e != nil {
 			result = e
 		}
 	}()

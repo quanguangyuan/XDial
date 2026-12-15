@@ -224,6 +224,9 @@ func run() error {
 		if session.stopped() {
 			return errCancelled
 		}
+		if windows.SetEvent(session.verified) != nil {
+			return errCancelled
+		}
 		line.VPNUsername, line.VPNPassword, err = promptLocal(host)
 		if err != nil {
 			return err
@@ -265,9 +268,12 @@ func run() error {
 	}
 	client := newClientControlled(target, name, control)
 	client.SetDefaultInterface(nic.Name, nic.Index)
+	if child && (session.stopped() || windows.SetEvent(session.starting) != nil) {
+		return errCancelled
+	}
 	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
 		if child {
-			if e := cleanupTray(client, name, target); e != nil {
+			if e := session.cleanup(client, name, target); e != nil {
 				return e
 			}
 			return errors.New("connection failed")

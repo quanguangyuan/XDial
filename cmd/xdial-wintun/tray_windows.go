@@ -15,6 +15,7 @@ var shell32 = windows.NewLazySystemDLL("shell32.dll")
 const trayMessage = 0x8001
 
 var tray struct {
+	diagnostic diagnostics
 	trayView
 	catalog                             catalog
 	sample                              string
@@ -37,6 +38,16 @@ func trayLabels() (string, string) {
 	}
 	if !tray.options.target.IsValid() {
 		return "仅管理配置", "点按拨盘设置出口"
+	}
+	if tray.phase == trayStarting {
+		switch {
+		case tray.diagnostic.seen(startingTunnel):
+			return "连接中", "正在建立单目标隧道"
+		case tray.diagnostic.seen(uplinkVerified):
+			return "连接中", "预检通过，请在本机登录"
+		case tray.diagnostic.seen(workerStarted):
+			return "连接中", "正在检查线路与出口"
+		}
 	}
 	return tray.labels(time.Now())
 }
@@ -68,6 +79,7 @@ func showTray() {
 func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
 func stopTray() {
 	if tray.session.stop != 0 && windows.SetEvent(tray.session.stop) == nil {
+		tray.diagnostic.record(stopRequested, time.Now())
 		tray.stopping()
 		refreshTray()
 	}
@@ -122,10 +134,12 @@ func toggleConnection() {
 	if !tray.start() {
 		return
 	}
+	tray.diagnostic = diagnostics{}
+	tray.diagnostic.record(requestLaunch, time.Now())
 	refreshTray()
 	if e := tray.session.launch(tray.hwnd, tray.options); e != nil {
 		tray.session.close()
-		tray.finish(uint32(trayExit(e)))
+		tray.finish(tray.diagnostic.finish(uint32(trayExit(e)), time.Now()))
 		if !errors.Is(e, errCancelled) {
 			tray.detail = "未能启动连接进程"
 		}
@@ -135,6 +149,7 @@ func toggleConnection() {
 		}
 		return
 	}
+	tray.diagnostic.record(workerStarted, time.Now())
 	if tray.quitting {
 		stopTray()
 	}
@@ -149,13 +164,18 @@ func pollTray() {
 		stopTray()
 		return
 	}
+	before := tray.diagnostic.n
+	s.observe(&tray.diagnostic, time.Now())
+	if before != tray.diagnostic.n && tray.phase == trayStarting {
+		refreshTray()
+	}
 	if r == windows.WAIT_OBJECT_0 {
 		var code uint32
 		if windows.GetExitCodeProcess(s.proc, &code) != nil || code > exitPreflight {
 			code = exitCleanup
 		}
 		s.close()
-		tray.finish(code)
+		tray.finish(tray.diagnostic.finish(code, time.Now()))
 		refreshTray()
 		if tray.quitting && tray.phase != trayUnverified {
 			exitTray()
@@ -212,6 +232,7 @@ func trayMenu() {
 	add(14, "分流预览…　F7")
 	add(15, "管理规则…　F8")
 	add(16, "自动场景…　F9")
+	add(17, "连接诊断…　F11")
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
@@ -233,6 +254,8 @@ func trayMenu() {
 		catalogMenu(true)
 	case 9:
 		setupTray()
+	case 17:
+		showDiagnostics()
 	case 16:
 		automaticMenu()
 	case 15:
@@ -307,6 +330,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		case 0x72:
 			catalogMenu(true)
+		case 0x7a:
+			showDiagnostics()
 		case 0x78:
 			automaticMenu()
 		case 0x77:

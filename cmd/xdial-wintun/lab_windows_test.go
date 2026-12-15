@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse", "tray-peer-close"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -204,7 +204,7 @@ func TestWintunLab(t *testing.T) {
 			t.Fatal("unverified timed stop")
 		}
 		t.Log("five-second session ended and verified adapter and route removal")
-	} else if mode := os.Getenv("XDIAL_LAB_CHILD"); mode == "tray-stop" || mode == "tray-exit" {
+	} else if mode := os.Getenv("XDIAL_LAB_CHILD"); mode == "tray-stop" || mode == "tray-exit" || mode == "tray-peer-close" {
 		// Simulate the lifetime handle with a manual-reset event. No UAC or UI.
 		var session traySession
 		defer session.close()
@@ -224,10 +224,38 @@ func TestWintunLab(t *testing.T) {
 		result := make(chan error, 1)
 		go func() { result <- session.supervise(ctx, client, name, target) }()
 		ready, waitErr := windows.WaitForSingleObject(session.ready, 5000)
-		signalErr := windows.SetEvent(end)
+		var d diagnostics
+		d.record(requestLaunch, time.Now())
+		d.record(workerStarted, time.Now())
+		session.observe(&d, time.Now())
+		var signalErr error
+		if mode == "tray-peer-close" {
+			select {
+			case conn := <-transport:
+				signalErr = conn.Close()
+			case <-time.After(2 * time.Second):
+				signalErr = errLost
+			}
+		} else {
+			signalErr = windows.SetEvent(end)
+			d.record(stopRequested, time.Now())
+		}
 		superviseErr := <-result
-		if waitErr != nil || ready != windows.WAIT_OBJECT_0 || signalErr != nil || superviseErr != nil || ctx.Err() != nil || !withdrawn(name, target) {
+		session.observe(&d, time.Now())
+		code := d.finish(uint32(trayExit(superviseErr)), time.Now())
+		want := uint32(0)
+		if mode == "tray-peer-close" {
+			want = exitLost
+		}
+		if waitErr != nil || ready != windows.WAIT_OBJECT_0 || signalErr != nil || code != want || !d.seen(routeReady) || !d.seen(cleanupVerified) || ctx.Err() != nil || !withdrawn(name, target) {
 			t.Fatal("tray session verification failed", waitErr, signalErr, superviseErr)
+		}
+		t.Log("diagnostic readiness and cleanup confirmed", mode, code)
+		if mode == "tray-peer-close" {
+			if calls.Load() != 4 {
+				t.Fatal("unexpected second login")
+			}
+			return
 		}
 		t.Log("tray readiness, stop and withdrawal verified", mode)
 	} else if err = client.Stop(); err != nil {
