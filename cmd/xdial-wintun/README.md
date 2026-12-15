@@ -74,6 +74,10 @@ F8 manages local manual rules while disconnected. Type domain suffixes and IPv4 
 
 Create a rule in F8, bind it to an outlet in F6, then use F7 to inspect the compiled preview. A saved rule alone does not route traffic. The lab builds both CIDR scenarios through the same editor and mapping functions, using only synthetic resources.
 
+F9 configures automatic scenario selection. Set one Wi-Fi name per line, with a maximum of 32 UTF-8 bytes each. Matching trims surrounding whitespace and is case-sensitive. Names cannot be shared between scenarios. The optional region table accepts two-letter codes and * for other known regions. Offline simulation uses the shared policy, prioritizing Wi-Fi, then region, then retaining the current selection. Simulation does not persist the input, change the selection or read the network. The experiment does not look up an actual exit region.
+
+The automatic preference persists in the opened library. Reading the currently connected WLAN requires a separate explicit F9 action for this session and may trigger Windows location permission. The panel checks approximately every ten seconds while visible and idle. It does not scan for networks or read saved WLAN profiles. An ambiguous or inaccessible WLAN pauses observation. A match saves the scenario without starting a connection. Selecting any scenario manually in F2, including the selected one, disables automatic mode. Switching libraries or exiting clears Wi-Fi observation permission in the tray. Sample mode never reads Wi-Fi. Connected sessions never switch automatically.
+
 The scenario summary presents saved bindings. The single-target worker uses the first enabled VPN binding or the default VPN if no binding selects a VPN. It does not execute the full scenario or switch live sessions. Selecting Direct alone does not enable VPN connection.
 
 For a live test use a trusted local executable, trusted profile directory and the same test host restrictions as above. Start the tray without elevation. Replace the example values with the verified absolute local directory, authorized unused private host route and current uplink index.

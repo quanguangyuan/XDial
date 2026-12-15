@@ -207,6 +207,7 @@ func trayMenu() {
 	add(13, "场景规则映射…　F6")
 	add(14, "分流预览…　F7")
 	add(15, "管理规则…　F8")
+	add(16, "自动场景…　F9")
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
@@ -228,6 +229,8 @@ func trayMenu() {
 		catalogMenu(true)
 	case 9:
 		setupTray()
+	case 16:
+		automaticMenu()
 	case 15:
 		manualMenu()
 	case 14:
@@ -272,6 +275,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		return 1
 	case 0x113:
 		pollTray()
+		pollWifi()
 		return 0
 	case 0x10:
 		hideTray()
@@ -299,6 +303,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		case 0x72:
 			catalogMenu(true)
+		case 0x78:
+			automaticMenu()
 		case 0x77:
 			manualMenu()
 		case 0x76:

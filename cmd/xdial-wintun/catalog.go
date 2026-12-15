@@ -25,6 +25,7 @@ type sceneRow struct {
 	bindings                   int
 }
 type catalog struct {
+	automatic, hasWifi bool
 	routingCatalog
 	lines        []lineRow
 	scenes       []sceneRow

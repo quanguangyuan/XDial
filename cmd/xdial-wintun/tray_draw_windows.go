@@ -228,7 +228,11 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	} else {
 		link = fmt.Sprintf("连接设置   ·   接口 %d   ·   单目标模式", tray.options.uplink)
 	}
-	labels := append(s.panel(view.phase, title, hint, addr, link), tray.catalog.cards()...)
+	cards := tray.catalog.cards()
+	if tray.catalog.automatic && view.phase == trayIdle {
+		cards[1].label = automaticStatus()
+	}
+	labels := append(s.panel(view.phase, title, hint, addr, link), cards...)
 	s.flush()
 	for _, v := range labels {
 		s.text(v.x, v.y, v.w, v.h, v.size, v.weight, v.color, v.label)

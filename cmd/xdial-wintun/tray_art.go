@@ -149,6 +149,9 @@ func (c catalog) cards() []panelText {
 	if sc.id == "" {
 		sc.name = "选择场景"
 	}
+	if c.automatic {
+		sc.name = "自动 · " + sc.name
+	}
 	label, detail := vpn.name, "VPN · 手动登录，不保存密码"
 	if !vpn.usable() {
 		label = "管理线路"

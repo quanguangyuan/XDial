@@ -80,6 +80,9 @@ func applyChange(change catalogEdit) error {
 		}
 		tray.catalog = c
 	}
+	if !tray.catalog.automatic {
+		resetWifi()
+	}
 	tray.trayView = trayView{}
 	refreshTray()
 	return nil
@@ -182,7 +185,7 @@ func catalogMenu(lines bool) {
 		return
 	}
 	if i < len(c.scenes) {
-		if id := c.scenes[i].id; id != c.active {
+		if id := c.scenes[i].id; id != c.active || c.automatic {
 			changeOnce(catalogEdit{op: "select", id: id})
 		}
 		return
@@ -344,6 +347,7 @@ func setupTray() {
 		}
 		tray.catalog = c
 		tray.options = trayOptions{dir, target, ids[j]}
+		resetWifi()
 		tray.sample = ""
 		tray.trayView = trayView{}
 		refreshTray()

@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	ssids, regions               string
 	domains, networks            string
 	op, id, name, server, lineID string
 	enabled                      bool
@@ -80,6 +81,9 @@ type editRecord struct {
 }
 
 type editSources struct {
+	RuntimeMetadata struct {
+		Automatic bool `json:"mobile_automatic"`
+	}
 	GroupSources map[string]struct {
 		ProfileID      string
 		FollowsMembers bool
@@ -128,6 +132,10 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "activation":
+		return editActivation(root, &p, sources, edit)
+	case "automatic":
+		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule":
 		return editManualRule(root, &p, sources, edit)
 	case "group", "removeGroup", "addMember", "removeMember", "memberUp", "memberDown", "chooseMember":
@@ -167,6 +175,11 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	if edit.op == "scene" || edit.op == "removeScene" {
 		root["scenarios"] = result["scenarios"]
+	}
+	if edit.op == "removeScene" {
+		if err := removeRegions(root, edit.id); err != nil {
+			return "", err
+		}
 	}
 	if _, mapped := sources.ScenarioSources[edit.id]; edit.op == "removeScene" && mapped {
 		delete(sources.ScenarioSources, edit.id)

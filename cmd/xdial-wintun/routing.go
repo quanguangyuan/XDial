@@ -40,6 +40,7 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 	if err := json.Unmarshal([]byte(lib), &src); err != nil {
 		return errLibrary
 	}
+	c.automatic = src.RuntimeMetadata.Automatic
 	names := map[string]string{}
 	local := map[string]bool{}
 	refs := ruleReferences(p)
@@ -68,6 +69,7 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 	}
 	c.mappings = map[string]mappingRow{}
 	for _, sc := range p.Scenarios {
+		c.hasWifi = c.hasWifi || len(sc.MatchSSIDs) > 0
 		row := mappingRow{remote: src.remote(src.ScenarioSources[sc.ID]), interleaved: len(sc.MatchOrder) > 0}
 		for _, b := range sc.Bindings {
 			row.bindings = append(row.bindings, bindingRow{b.RuleSetID, b.LineID, len(b.ConditionIDs)})
