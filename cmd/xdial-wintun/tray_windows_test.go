@@ -92,7 +92,31 @@ func TestTrayEditPreview(t *testing.T) {
 	if e = applyChange(catalogEdit{op: "select", id: "direct-scene"}); e != nil || tray.catalog.active != "direct-scene" || tray.session != (traySession{}) {
 		t.Fatal("preview switch", e)
 	}
-	if e = applyChange(catalogEdit{op: "vpn", name: "Offline", server: "local.example.invalid", enabled: true}); e != nil || len(tray.catalog.lines) != 3 || !previewOnly() {
+	before := len(tray.catalog.lines)
+	if e = applyChange(catalogEdit{op: "vpn", name: "Offline", server: "local.example.invalid", enabled: true}); e != nil || len(tray.catalog.lines) != before+1 || !previewOnly() {
 		t.Fatal("offline editor", e)
 	}
+	added := tray.catalog.lines[before]
+	if added.name != "Offline" || added.server != "local.example.invalid" || !added.usable() {
+		t.Fatal("unexpected new line")
+	}
+	if e = applyChange(catalogEdit{op: "group", name: "Preview"}); e != nil || len(tray.catalog.groups) != 1 {
+		t.Fatal("preview group", e)
+	}
+	id := tray.catalog.groups[0].id
+	for _, change := range []catalogEdit{
+		{op: "addMember", id: id, lineID: "sample-a"},
+		{op: "addMember", id: id, lineID: "sample-b"},
+		{op: "chooseMember", id: id},
+		{op: "addBinding", id: "office", ruleID: "hosts", lineID: id},
+	} {
+		if e = applyChange(change); e != nil {
+			t.Fatal(change.op, e)
+		}
+	}
+	rows := tray.catalog.mappings["office"].bindings
+	if !tray.catalog.groups[0].automatic || len(rows) != 2 || rows[1].line != id || rows[1].rule != "hosts" || tray.catalog.active != "direct-scene" || !previewOnly() || tray.session != (traySession{}) {
+		t.Fatal("preview mapping or isolation")
+	}
+
 }
