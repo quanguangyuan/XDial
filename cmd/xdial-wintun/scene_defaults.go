@@ -34,8 +34,20 @@ func updateSceneDefaults(root editObject, p *config.Profile, src editSources, e 
 	return checkedResources(root)
 }
 
+// Filter within the eligibility partition. A blocked row can explain a
+// match but must never be added to the editable set by a new search.
+func (c catalog) filterSceneDefaults(rows []memberChoice, query string, chosen map[string]bool, selectedOnly bool) []memberChoice {
+	if selectedOnly {
+		rows = matchingRows(rows, nil, nil, chosen, true)
+	}
+	if strings.TrimSpace(query) == "" {
+		return rows
+	}
+	return c.filterScenes(rows, query)
+}
+
 func (c catalog) sceneDefaultOptions(target memberChoice) memberOptions {
-	opts := memberOptions{sceneDefaults: true, replacement: fmt.Sprintf("F3 #%d · %s", target.ordinal, target.label)}
+	opts := memberOptions{sceneFilter: c.filterSceneDefaults, replacement: fmt.Sprintf("F3 #%d · %s", target.ordinal, target.label)}
 	for i, row := range c.sceneChoices() {
 		sc := c.scenes[i]
 		if sc.id == c.active {

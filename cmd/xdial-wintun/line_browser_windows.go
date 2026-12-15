@@ -132,7 +132,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			return
 		}
 		if a == batchIndex {
-			changeSceneDefaults(c, rows[i-start], menu, sceneSearch, message, changeOnce)
+			changeSceneDefaults(c, rows[i-start], menu, sceneFilterSearch, message, changeOnce)
 			return
 		}
 		switch a {

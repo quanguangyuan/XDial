@@ -75,3 +75,46 @@ func TestLineBrowserSceneDefaults(t *testing.T) {
 	e.sceneDefaults["missing"] = "direct"
 	editTestReject(t, lib, e)
 }
+
+func TestLineBrowserSceneDefaultFilters(t *testing.T) {
+	c, lib, target := sceneDefaultsFixture(t)
+	opts := c.sceneDefaultOptions(target)
+	chosen := map[string]bool{"b": true}
+	for _, q := range []string{"#2 来源=本地 默认=直连 映射=有", "VPN=无 映射=有", ""} {
+		rows := opts.sceneFilter(opts.available, q, chosen, true)
+		if len(rows) != 1 || rows[0].id != "b" || rows[0].ordinal != 2 {
+			t.Fatal(q, rows)
+		}
+	}
+	for _, q := range []string{"映射=无", "#2,0 默认=直连", "VPN=可拨", "默认=未知"} {
+		if rows := opts.sceneFilter(opts.available, q, chosen, true); len(rows) != 0 {
+			t.Fatal(q, rows)
+		}
+	}
+	ids := chosenMembers(opts.available, chosen)
+	e, _, ok := c.sceneDefaultDraft(target, ids)
+	if !ok {
+		t.Fatal(ids)
+	}
+	after, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil || after.scene("a").defaultID != "direct" || after.scene("b").defaultID != "free" || after.active != c.active {
+		t.Fatal("wrong scene updated")
+	}
+	opts = after.sceneDefaultOptions(target)
+	if rows := opts.sceneFilter(opts.blocked, "默认=vpn VPN=可拨", nil, false); len(rows) != 1 || rows[0].ordinal != 2 || !strings.Contains(rows[0].label, "出口相同") {
+		t.Fatal(rows)
+	}
+	remote := strings.Replace(strings.Replace(lib, `"profiles":[`, `"profiles":[`+editRemote+",", 1), `"b":"local"`, `"b":"remote"`, 1)
+	c, err = projectLibrary(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts = c.sceneDefaultOptions(target)
+	query := "#2 来源=订阅 映射=有"
+	if rows := opts.sceneFilter(opts.available, query, nil, false); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	if rows := opts.sceneFilter(opts.blocked, query, nil, false); len(rows) != 1 || rows[0].id != "b" || !strings.Contains(rows[0].label, "只读") {
+		t.Fatal(rows)
+	}
+}

@@ -18,14 +18,6 @@ func sceneFilterSearch(query string) string {
 	return query
 }
 
-func sceneSearch(query string) string {
-	fields := []formField{{Label: "场景名称、来源或默认线路", Value: query}}
-	if actionForm(tray.hwnd, "搜索场景", "输入 F2 编号如 #3 或空格分隔的关键词。搜索不会切换场景。", fields, "搜索") {
-		return strings.TrimSpace(fields[0].Value)
-	}
-	return query
-}
-
 // Keep switching separate from managing a scene. The user must enter edit
 // or delete mode explicitly, even if the filter leaves just one match.
 func chooseScene(c catalog, menu func([]menuItem) int, search func(string) string) sceneChoice {
