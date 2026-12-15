@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/kafeifei/xdial/core/config"
 	"github.com/kafeifei/xdial/core/windowsdesktop"
 )
 
@@ -409,13 +408,17 @@ func setupTray() {
 }
 
 func importLocal() {
-	if previewOnly() || !tray.canStart() || tray.menu {
+	c, dir, phase := tray.catalog, tray.options.dir, tray.phase
+	current := func() bool {
+		return !tray.quitting && !previewOnly() && tray.options.dir == dir && tray.canStart() && tray.phase == phase && c.revision == tray.catalog.revision
+	}
+	if !current() || tray.menu {
 		return
 	}
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	fields := []formField{{Label: "来源名称"}, {Label: "本机 JSON 配置文件的完整路径"}}
-	if !editForm(tray.hwnd, "导入本地配置", "先预览，确认后才写入加密库。请使用可信且不含 VPN 登录信息的本地文件。", fields) {
+	if !actionForm(tray.hwnd, "导入本地配置", "先预览，确认后才写入加密库。请使用可信且不含 VPN 登录信息的本地文件。", fields, "预览") || !current() {
 		return
 	}
 	path := filepath.Clean(strings.TrimSpace(fields[1].Value))
@@ -429,38 +432,22 @@ func importLocal() {
 		return
 	}
 	defer clear(data)
-	s, e := loadStore(tray.options.dir)
+	s, e := loadStore(dir)
 	if e != nil {
 		showError(errLibrary)
 		return
 	}
-	lib, e := s.Text()
-	if e != nil || tray.catalog.checkSnapshot(lib) != nil {
-		showError(errChanged)
-		reloadCatalog()
-		return
-	}
-	preview, n, e := previewLocal(lib, fields[0].Value, data)
+	updated, e := c.reviewLocalImport(s, fields[0].Value, data, current, func(body string) bool { return message("确认导入", body, 0x124) })
 	if e != nil {
-		showError(e)
+		if current() {
+			showError(e)
+			if e == errChanged {
+				reloadCatalog()
+			}
+		}
 		return
 	}
-	if !message("确认导入", fmt.Sprintf("%s\n\n线路 %d 条　规则集 %d 个　场景 %d 个\n警告 %d 项\n\n确认添加此来源？", safeLabel(fields[0].Value), n.Lines, n.Rules, n.Scenarios, n.Warnings), 0x124) {
-		return
-	}
-	next, e := config.CommitProfileLibraryPreview(lib, preview)
-	if e != nil {
-		showError(errLibrary)
-		return
-	}
-	updated, e := projectLibrary(next)
-	if e != nil {
-		showError(e)
-		return
-	}
-	if !tray.canStart() || s.Save(next) != nil {
-		showError(errChanged)
-		reloadCatalog()
+	if updated.revision == c.revision {
 		return
 	}
 	tray.catalog = updated

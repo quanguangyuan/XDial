@@ -165,3 +165,75 @@ func TestLineBrowserSceneReopen(t *testing.T) {
 		t.Fatal("invalid seed")
 	}
 }
+
+func TestLocalImportReview(t *testing.T) {
+	lib, err := sampleLibrary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := []byte(`{"lines":[{"id":"v","name":"Hidden","enabled":true,"type":"vpn","vpn_server":"hidden.example.invalid"}],"scenarios":[{"id":"work","name":"Hidden","default_line_id":"v"}],"active_scenario_id":"work"}`)
+	for _, mode := range []string{"save", "cancel", "phase", "conflict"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			keys := &windowsdesktop.MemoryKeys{}
+			store, err := windowsdesktop.LoadOrCreate(dir, keys)
+			if err != nil || store.Save(lib) != nil {
+				t.Fatal("create")
+			}
+			current := true
+			reviews := 0
+			expected := lib
+			after, err := before.reviewLocalImport(store, "Lab", doc, func() bool { return current }, func(body string) bool {
+				reviews++
+				for _, want := range []string{"新增本地来源 · Lab", fmt.Sprintf("场景 %d → %d", len(before.scenes), len(before.scenes)+1), "规则集", "映射", "当前场景　保持不变", "单目标 VPN　保持不变", "自动选择", "编辑来源将切换"} {
+					if !strings.Contains(body, want) {
+						t.Fatal(body)
+					}
+				}
+				if strings.Contains(strings.ToLower(body), "hidden") || strings.Contains(body, ".invalid") {
+					t.Fatal("private document leaked")
+				}
+				other, e := windowsdesktop.Load(dir, keys)
+				if e != nil {
+					t.Fatal(e)
+				}
+				text, e := other.Text()
+				if e != nil || text != lib {
+					t.Fatal("written before confirmation")
+				}
+				if mode == "phase" {
+					current = false
+				}
+				if mode == "conflict" {
+					expected = routeFixture(t)
+					if other.Save(expected) != nil {
+						t.Fatal("concurrent save")
+					}
+				}
+				return mode != "cancel"
+			})
+			if reviews != 1 || (mode == "conflict" || mode == "phase") != errors.Is(err, errChanged) {
+				t.Fatal(reviews, err)
+			}
+			reopened, e := windowsdesktop.Load(dir, keys)
+			if e != nil {
+				t.Fatal(e)
+			}
+			text, e := reopened.Text()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if mode == "save" {
+				if err != nil || after.editor != "Lab" || after.active != before.active || len(after.scenes) != len(before.scenes)+1 || after.checkSnapshot(text) != nil {
+					t.Fatal("saved candidate mismatch", err)
+				}
+			} else if text != expected || after.revision != before.revision {
+				t.Fatal("unexpected replacement")
+			}
+		})
+	}
+}

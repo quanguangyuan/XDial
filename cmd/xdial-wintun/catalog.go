@@ -254,3 +254,80 @@ func previewLocal(lib, name string, raw []byte) (string, importCounts, error) {
 	}
 	return preview, counts, nil
 }
+
+// Compare the projected library, not the document counts. Importing a source
+// can remap IDs, add templates and select a scene in a previously empty library.
+func importSummary(before, after catalog, name string, counts importCounts) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "新增本地来源 · %s\n文件含线路 %d 条、规则集 %d 个、场景 %d 个。警告 %d 项。\n\n配置库（当前 → 导入后）", safeLabel(name), counts.Lines, counts.Rules, counts.Scenarios, counts.Warnings)
+	bindings := func(c catalog) int {
+		n := 0
+		for _, s := range c.scenes {
+			n += s.bindings
+		}
+		return n
+	}
+	fmt.Fprintf(&text, "\n场景 %d → %d　映射 %d → %d\n线路（含组）%d → %d　其中组 %d → %d\n规则集 %d → %d\n", len(before.scenes), len(after.scenes), bindings(before), bindings(after), len(before.lines), len(after.lines), len(before.groups), len(after.groups), len(before.rules), len(after.rules))
+	selection := func(title, old, next string) {
+		state := "保持不变"
+		switch {
+		case old == "" && next == "":
+			state = "未选择"
+		case next == "":
+			state = "将清除"
+		case old == "":
+			state = "将选中"
+		case old != next:
+			state = "将改变"
+		}
+		fmt.Fprintf(&text, "\n%s　%s", title, state)
+	}
+	selection("当前场景", before.active, after.active)
+	selection("单目标 VPN", before.scene(before.active).vpnID, after.scene(after.active).vpnID)
+	mode := func(on bool) string {
+		if on {
+			return "开"
+		}
+		return "关"
+	}
+	fmt.Fprintf(&text, "\n自动选择　%s → %s\n\n编辑来源将切换到新来源。不会发起连接。确认添加？", mode(before.automatic), mode(after.automatic))
+	return text.String()
+}
+
+// CommitProfileLibraryPreview materializes the candidate in memory only.
+// Save exactly that candidate after confirmation, subject to the store's
+// independent on-disk conflict check.
+func (c catalog) reviewLocalImport(store *windowsdesktop.Store, name string, raw []byte, current func() bool, confirm func(string) bool) (catalog, error) {
+	if !current() {
+		return c, errChanged
+	}
+	lib, err := store.Text()
+	if err != nil || c.checkSnapshot(lib) != nil {
+		return c, errChanged
+	}
+	preview, counts, err := previewLocal(lib, name, raw)
+	if err != nil {
+		return c, err
+	}
+	next, err := config.CommitProfileLibraryPreview(lib, preview)
+	if err != nil {
+		return c, errLibrary
+	}
+	updated, err := projectLibrary(next)
+	if err != nil {
+		return c, err
+	}
+	if !confirm(importSummary(c, updated, name, counts)) {
+		return c, nil
+	}
+	if !current() {
+		return c, errChanged
+	}
+	if err = store.Save(next); err != nil {
+		if errors.Is(err, windowsdesktop.ErrConflict) {
+			return c, errChanged
+		}
+		return c, errors.New("保存失败，原配置未替换")
+	}
+	return updated, nil
+}
