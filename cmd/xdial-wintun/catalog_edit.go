@@ -129,7 +129,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		json.Unmarshal([]byte(runtime), &draft) != nil || json.Unmarshal([]byte(runtime), &p) != nil {
 		return "", editInvalid
 	}
-	if edit.op == "scene" || edit.op == "copyScene" || edit.op == "vpn" || edit.op == "group" || edit.op == "copyGroup" || edit.op == "copyGroupSelection" || edit.op == "manualRule" || edit.op == "copyRule" {
+	if edit.op == "scene" || edit.op == "copyScene" || edit.op == "vpn" || edit.op == "group" || edit.op == "groupFromLines" || edit.op == "copyGroup" || edit.op == "copyGroupSelection" || edit.op == "manualRule" || edit.op == "copyRule" {
 		if !utf8.ValidString(edit.name) || strings.IndexFunc(edit.name, unicode.IsControl) >= 0 {
 			return "", errors.New("名称含无效字符")
 		}
@@ -150,7 +150,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule", "copyRule":
 		return editManualRule(root, &p, sources, edit)
-	case "group", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "replaceMember", "chooseMember":
+	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "select", "scene", "removeScene", "defaultOutlet", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding":
 		if edit.op == "select" {

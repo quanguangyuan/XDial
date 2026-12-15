@@ -141,3 +141,64 @@ func TestRouteGroupCopySelection(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserGroupFromLines(t *testing.T) {
+	lib := routeFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := c.memberChoices(groupRow{})
+	ids := chosenMembers(opts.available, map[string]bool{"q": true, "p": true, "g": true, "off": true, "free": true, "other": true})
+	if !slices.Equal(ids, []string{"p", "q", "g"}) {
+		t.Fatal(ids)
+	}
+	create := func(name, outlet string, ids ...string) catalogEdit {
+		return catalogEdit{op: "groupFromLines", name: name, memberIDs: ids, lineID: outlet}
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []catalogEdit{create("New", "p"), create("New", "q", "p"), create("New", "p", "q", "p"), create("New", "p", "p", "p"), create("New", "free", "free"), create("New", "missing", "missing"), create(" group ", "p", "p"), create(" ", "p", "p")} {
+		if _, err = c.commit(store, bad, trayView{}); err == nil {
+			t.Fatal("invalid group")
+		}
+	}
+	draft := create(" New ", "q", ids...)
+	if _, err = c.commit(store, draft, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if text, err := store.Text(); err != nil || text != lib {
+		t.Fatal("partial group")
+	}
+	if _, err = c.commit(store, draft, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, draft, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale group")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, out)
+	after, err := projectLibrary(out)
+	if err != nil || len(after.groups) != 2 {
+		t.Fatal(err)
+	}
+	g := after.groups[1]
+	line := after.line(g.id)
+	if line.name != "New" || !line.enabled || line.source != "" || !slices.Equal(g.members, ids) || g.selected != "q" || g.automatic || g.customURL || g.referenced || after.active != c.active || after.automatic != c.automatic || after.line("g").refs != c.line("g").refs+1 || strings.Count(out, "group_url") != 1 {
+		t.Fatal("bad group")
+	}
+}

@@ -116,6 +116,21 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 	if raw := root["groups"]; raw != nil && json.Unmarshal(raw, &groups) != nil {
 		return "", editInvalid
 	}
+	if e.op == "groupFromLines" {
+		order := make([]string, 0, len(p.Lines))
+		for _, l := range p.Lines {
+			if l.IsGroup() && strings.EqualFold(safeLabel(l.Name), safeLabel(e.name)) {
+				return "", errGroupCopyName
+			}
+			order = append(order, l.ID)
+		}
+		if e.id != "" || !validGroupSelection(p, order, e.memberIDs) || !slices.Contains(e.memberIDs, e.lineID) {
+			return "", errChanged
+		}
+		groups = append(groups, editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "type": editJSON(config.LineTypeSelector), "enabled": editJSON(true), "group_members": editJSON(e.memberIDs), "group_default": editJSON(e.lineID)})
+		root["groups"] = editJSON(groups)
+		return checkedResources(root)
+	}
 	if e.op == "group" && e.id == "" {
 		groups = append(groups, editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "type": editJSON(config.LineTypeSelector), "enabled": editJSON(true), "group_members": editJSON([]string{})})
 		root["groups"] = editJSON(groups)

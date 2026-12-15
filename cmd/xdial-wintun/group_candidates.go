@@ -23,6 +23,7 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
+	createGroup        bool
 	copyTo             string
 	available, blocked []memberChoice
 	containsDirect     bool

@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
 
 // Resolve a filtered result by its original row in the same catalog snapshot.
 func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
@@ -20,7 +24,8 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			{title: "清除搜索", disabled: query == ""},
 			{title: "新增 VPN 线路…", disabled: locked || c.remoteEditor},
 			{title: "全部线路测速范围（仅预览）…"},
-			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0}, {},
+			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0},
+			{title: "多选线路新建组…", disabled: locked || len(all) == 0},
 		}
 		start := len(items)
 		for _, row := range rows {
@@ -48,6 +53,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		case 4:
 			showLatencyScope("全部线路", c.latencyScope(all))
 			continue
+		case 6:
+			if !locked && tray.phase == phase && sample == previewOnly() {
+				createLineGroup(c, menu, search, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
+			}
+			return
 		case 5:
 			showLatencyScope("当前列表", c.latencyScope(rows))
 			continue
@@ -349,5 +359,69 @@ func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuI
 			save(catalogEdit{op: "addMember", id: g.id, lineID: l.id})
 		}
 		return
+	}
+}
+
+// Keep the selected IDs and their original F3 numbers together through the
+// searchable outlet form. Nothing is written until the final review.
+func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, confirm func(string) bool, save func(catalogEdit) error, report func(error)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	if !current() {
+		return
+	}
+	opts := c.memberChoices(groupRow{})
+	opts.createGroup = true
+	ids := chooseGroupMembers(opts, func(items []menuItem) int {
+		if !current() {
+			return -1
+		}
+		i := menu(items)
+		if !current() {
+			return -1
+		}
+		return i
+	}, search)
+	if len(ids) == 0 || !current() {
+		return
+	}
+	labels := make([]string, 0, len(ids))
+	for _, r := range opts.available {
+		if len(labels) < len(ids) && r.id == ids[len(labels)] {
+			labels = append(labels, fmt.Sprintf("F3 第 %d 条 · %s", r.ordinal, r.label))
+		}
+	}
+	fields := []formField{{Label: "组名称"}, {Label: "搜索固定出口", FilterNext: true}, {Label: "固定出口", Choices: labels}}
+	hint := fmt.Sprintf("按 F3 原顺序加入 %d 项。仅创建本地组，不修改场景或启动测速。", len(ids))
+	for current() && form(tray.hwnd, "多选线路新建组", hint, fields, "核对") {
+		i := fields[2].Selected
+		if !current() || i < 0 || i >= len(ids) {
+			return
+		}
+		if strings.TrimSpace(fields[0].Value) == "" {
+			report(errors.New("请填写线路组名称"))
+			continue
+		}
+		header := fmt.Sprintf("新建线路组“%s” · %d 项\n固定出口 · %s\n确认按以下顺序创建？\n", safeLabel(fields[0].Value), len(ids), labels[i])
+		if !confirm(memberReviewList(header, opts.available, ids)) {
+			continue
+		}
+		if !current() {
+			return
+		}
+		err := save(catalogEdit{op: "groupFromLines", name: fields[0].Value, memberIDs: ids, lineID: ids[i]})
+		if err == nil {
+			return
+		}
+		report(err)
+		if err == errChanged {
+			reloadCatalog()
+			return
+		}
+		if err != errGroupCopyName {
+			return
+		}
 	}
 }

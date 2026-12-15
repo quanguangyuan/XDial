@@ -9,7 +9,7 @@ import (
 	"github.com/kafeifei/xdial/core/config"
 )
 
-var errGroupCopyName = errors.New("请为副本填写不同的线路组名称")
+var errGroupCopyName = errors.New("线路组名称已存在，请换一个名称")
 
 func (c catalog) groupCopyName(id string) string {
 	used := make(map[string]bool, len(c.groups))

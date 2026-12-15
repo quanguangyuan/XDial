@@ -18,7 +18,7 @@ func TestTrayLineBrowser(t *testing.T) {
 		step++
 		switch step {
 		case 1:
-			if !items[3].disabled {
+			if !items[3].disabled || !items[6].disabled {
 				t.Fatal("offered add while locked")
 			}
 			return 1
@@ -494,6 +494,94 @@ func TestTrayFixedGroupChoice(t *testing.T) {
 		}
 		if step != 3 || saves != want {
 			t.Fatal(mode, step, saves)
+		}
+	}
+}
+
+func TestLineBrowserGroupCreationWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"save", "cancel", "stale", "online", "quit", "sample", "duplicate"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.options.dir = ""
+		tray.quitting = false
+		step, forms, reviews, saves, reports := 0, 0, 0, 0, 0
+		createLineGroup(c, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1, 3:
+				return 1
+			case 2, 4:
+				if len(items) != 8 {
+					t.Fatal(items)
+				}
+				return 7
+			case 5:
+				return 0
+			}
+			t.Fatal(mode)
+			return -1
+		}, func(old string) string {
+			if old == "" {
+				return "vmess"
+			}
+			return "trojan"
+		}, func(_ uintptr, _, _ string, f []formField, _ string) bool {
+			forms++
+			if forms > 2 || !f[1].FilterNext || len(f[2].Choices) != 2 || !strings.Contains(f[2].Choices[0], "trojan") || !strings.Contains(f[2].Choices[1], "vmess") {
+				t.Fatal(mode)
+			}
+			if mode == "cancel" && forms == 2 {
+				return false
+			}
+			f[0].Value = "New"
+			f[2].Selected = 1
+			return true
+		}, func(body string) bool {
+			reviews++
+			if !strings.Contains(body, "固定出口 · F3") || !strings.Contains(body, "vmess") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(mode)
+			}
+			switch mode {
+			case "cancel":
+				return false
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		}, func(e catalogEdit) error {
+			saves++
+			if e.op != "groupFromLines" || e.name != "New" || e.lineID != "q" || strings.Join(e.memberIDs, ",") != "p,q" {
+				t.Fatal(mode)
+			}
+			if mode == "duplicate" && saves == 1 {
+				return errGroupCopyName
+			}
+			return nil
+		}, func(error) { reports++ })
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if mode == "duplicate" {
+			want = 2
+			if reports != 1 {
+				t.Fatal(mode)
+			}
+		}
+		if saves != want || reviews == 0 {
+			t.Fatal(mode)
 		}
 	}
 }
