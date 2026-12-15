@@ -803,7 +803,7 @@ func TestLineBrowserReplaceMemberWindows(t *testing.T) {
 	defer func() { tray = old }()
 	c := groupBrowserFixture(t)
 	target := filterMembers(c.lineChoices(), "River", nil, false)[0]
-	if a := lineActions(c.line(target.id), false); len(a) != 9 || a[8].disabled || !strings.Contains(a[8].title, "替换组成员") {
+	if a := lineActions(c.line(target.id), false); len(a) != 10 || a[8].disabled || !strings.Contains(a[8].title, "替换组成员") {
 		t.Fatal(a)
 	}
 	for _, mode := range []string{"save", "back", "cancel", "stale", "quit", "online", "sample"} {
@@ -969,6 +969,89 @@ func TestLineBrowserBatchAppendWindows(t *testing.T) {
 		}
 		if saves != want || mode == "locked" && step != 0 {
 			t.Fatal(mode, step, checks, saves)
+		}
+	}
+}
+
+func TestLineBrowserRemoveGroupWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	for _, mode := range []string{"save", "disabled", "blocked", "cancel", "stale", "sample", "online", "quit", "locked"} {
+		_, c := lineBrowserGroupFixture(t)
+		var target memberChoice
+		for i, r := range c.lineChoices() {
+			if r.id == "q" {
+				target = r
+				if mode == "disabled" {
+					c.lines[i].enabled = false
+				}
+			}
+		}
+		tray.phase = trayIdle
+		tray.catalog = c
+		tray.quitting = false
+		tray.options.dir = ""
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		if actions := lineActions(c.line("q"), false); len(actions) != 10 || actions[9].disabled || !strings.Contains(actions[9].title, "从所在组移除") {
+			t.Fatal(actions)
+		}
+		step, checks, saves := 0, 0, 0
+		editLineGroup(c, target, removeGroupMember, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				if len(items) != 6 || !items[4].disabled || items[5].disabled {
+					t.Fatal(items)
+				}
+				if mode == "blocked" {
+					return 4
+				}
+				return 1
+			}
+			if len(items) != 5 || items[2].disabled || !strings.HasPrefix(items[4].title, "2.") || step > 3 {
+				t.Fatal(mode, items)
+			}
+			if step == 3 && mode == "cancel" {
+				return -1
+			}
+			return 4
+		}, func(string) string { return "第 2 个成员" }, nil, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "F5 第 2 组") || !strings.Contains(body, "其他组成员不变") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "removeMember" || e.id != "g" || e.lineID != "q" {
+				t.Fatal(mode)
+			}
+		})
+		wantChecks, wantSaves := 2, 0
+		switch mode {
+		case "save", "disabled":
+			wantSaves = 1
+		case "blocked", "locked":
+			wantChecks = 0
+		case "cancel":
+			wantChecks = 1
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
 		}
 	}
 }

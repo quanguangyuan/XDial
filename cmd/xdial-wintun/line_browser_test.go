@@ -289,3 +289,65 @@ func TestLineBrowserIndirectReferences(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLineBrowserRemoveGroup(t *testing.T) {
+	lib, c := lineBrowserGroupFixture(t)
+	var target memberChoice
+	for _, line := range c.lineChoices() {
+		if line.id == "q" {
+			target = line
+		}
+	}
+	rows, blocked := c.removalDestinations("q")
+	if len(rows) != 2 || rows[0].id != "parent" || rows[1].id != "g" || blocked["parent"] == "" || blocked["g"] != "" {
+		t.Fatal(rows, blocked)
+	}
+	if _, _, ok := c.lineRemovalDraft(target, rows[0]); ok {
+		t.Fatal("fixed member")
+	}
+	e, body, ok := c.lineRemovalDraft(target, rows[1])
+	if !ok {
+		t.Fatal("missing edit")
+	}
+	for _, part := range []string{"F3 第", "F5 第 2 组", "移除第 2 个成员", "固定出口不变", "关联 2 个场景"} {
+		if !strings.Contains(body, part) {
+			t.Fatal(body)
+		}
+	}
+	if strings.Contains(body, "SENSITIVE") {
+		t.Fatal("private label")
+	}
+	after, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil || strings.Join(after.groups[0].members, ",") != "q,g" || strings.Join(after.groups[1].members, ",") != "p" || after.groups[1].selected != "p" || after.line("q").id != "q" || after.active != c.active || after.scene("a").defaultID != "g" {
+		t.Fatal(err)
+	}
+	for _, bad := range []memberChoice{{id: "g", ordinal: 1}, {id: "g", ordinal: 0}, {id: "parent", ordinal: 2}} {
+		if _, _, ok := c.lineRemovalDraft(target, bad); ok {
+			t.Fatal("wrong group accepted")
+		}
+	}
+	c = groupBrowserFixture(t)
+	for _, line := range c.lineChoices() {
+		if line.id == "q" {
+			target = line
+		}
+	}
+	rows, blocked = c.removalDestinations("q")
+	if len(rows) != 2 || blocked["g"] == "" || blocked["auto"] != "" {
+		t.Fatal(rows, blocked)
+	}
+	e, body, ok = c.lineRemovalDraft(target, rows[0])
+	if !ok || !strings.Contains(body, "空组") {
+		t.Fatal(body)
+	}
+	after, err = projectLibrary(editTestApply(t, groupBrowserLibrary(t), e))
+	if err != nil || len(after.groups[1].members) != 0 || after.groups[1].automatic || !after.groups[2].followed {
+		t.Fatal(err)
+	}
+	c.groups[1].referenced = true
+	for _, r := range rows {
+		if _, _, ok := c.lineRemovalDraft(target, r); ok {
+			t.Fatal("protected member")
+		}
+	}
+}

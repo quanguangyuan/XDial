@@ -113,6 +113,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				showVPNForm(l)
 			}
 			return
+		case 9:
+			if !locked {
+				editLineGroup(c, rows[i-start], removeGroupMember, menu, groupSearch, nil, func(body string) bool { return message("从指定组移除", body, 0x134) }, changeOnce)
+			}
+			return
 		case 8:
 			if !locked {
 				editLineGroup(c, rows[i-start], replaceGroupMember, menu, groupSearch, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) }, changeOnce)
@@ -140,7 +145,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	}
 	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路批量添加规则映射…", disabled: !l.canStartScene()}, menuItem{title: "将已有映射改用此线路…", disabled: !l.canStartScene()})
 	if memberType(l.kind) {
-		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路替换组成员…", disabled: !l.canStartScene()})
+		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路替换组成员…", disabled: !l.canStartScene()}, menuItem{title: "从所在组移除…"})
 	} else if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
@@ -299,6 +304,7 @@ const (
 	appendGroupMember lineGroupAction = iota
 	fixGroupOutlet
 	replaceGroupMember
+	removeGroupMember
 )
 
 func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu func([]menuItem) int, search, searchMember func(string) string, confirm func(string) bool, save func(catalogEdit)) {
@@ -310,13 +316,16 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 		return
 	}
 	l := c.lines[target.ordinal-1]
-	if l.id != target.id || !l.canStartScene() || !memberType(l.kind) {
+	if l.id == "" || l.id != target.id || !memberType(l.kind) || (mode != removeGroupMember && !l.canStartScene()) {
 		return
 	}
 	var all []memberChoice
 	var blocked map[string]string
 	action := "加入线路组"
-	if mode == fixGroupOutlet {
+	if mode == removeGroupMember {
+		action = "从所在组移除"
+		all, blocked = c.removalDestinations(l.id)
+	} else if mode == fixGroupOutlet {
 		action = "设为固定出口"
 		all, blocked = c.fixedDestinations(l.id)
 	} else {
@@ -347,7 +356,7 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 			hint := "没有匹配的线路组"
 			if len(all) == 0 {
 				hint = "请先用 F5 新建线路组"
-				if mode == fixGroupOutlet {
+				if mode == fixGroupOutlet || mode == removeGroupMember {
 					hint = "此线路还不是任何组的直接成员"
 				}
 			}
@@ -377,25 +386,28 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 			}
 			return
 		}
-		if mode == fixGroupOutlet {
-			edit, body, ok := c.fixedOutletDraft(target, r)
-			if !ok {
-				return
-			}
-			if !confirm(body) {
-				continue
-			}
-			if current() {
-				save(edit)
-			}
+		var edit catalogEdit
+		var body string
+		ok := true
+		switch mode {
+		case fixGroupOutlet:
+			edit, body, ok = c.fixedOutletDraft(target, r)
+		case removeGroupMember:
+			edit, body, ok = c.lineRemovalDraft(target, r)
+		case appendGroupMember:
+			edit = catalogEdit{op: "addMember", id: g.id, lineID: l.id}
+			body = c.batchAppendReview(g, r.ordinal, []memberChoice{target}, []string{l.id})
+		default:
 			return
 		}
-		body := c.batchAppendReview(g, r.ordinal, []memberChoice{target}, []string{l.id})
+		if !ok {
+			return
+		}
 		if !confirm(body) {
 			continue
 		}
 		if current() {
-			save(catalogEdit{op: "addMember", id: g.id, lineID: l.id})
+			save(edit)
 		}
 		return
 	}

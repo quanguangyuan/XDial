@@ -66,19 +66,26 @@ func (c catalog) groupChoices() []memberChoice {
 	return rows
 }
 
+// Keep the original F5 number even when the line is in only a few groups.
+func (c catalog) directMemberships(id string) []memberChoice {
+	var rows []memberChoice
+	for i, row := range c.groupChoices() {
+		if slices.Contains(c.groups[i].members, id) {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
 // A group can follow subscription membership and still allow a local choice.
 func (c catalog) fixedDestinations(id string) ([]memberChoice, map[string]string) {
-	var rows []memberChoice
+	rows := c.directMemberships(id)
 	blocked := map[string]string{}
-	for i, row := range c.groupChoices() {
-		g := c.groups[i]
-		if !slices.Contains(g.members, id) {
-			continue
-		}
+	for _, row := range rows {
+		g := c.groups[row.ordinal-1]
 		if !g.automatic && g.selected == id {
 			blocked[g.id] = "已是固定出口"
 		}
-		rows = append(rows, row)
 	}
 	return rows, blocked
 }

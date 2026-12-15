@@ -94,6 +94,8 @@ In F5, open a group and choose 复制成员到其他组. Search for a different 
 
 F5 shows related scenes before replacing a member or removing one or more members. Review whether the fixed outlet changes, only alternatives change, automatic candidates change or the group becomes empty. Single removal disables the current fixed member when alternatives exist and protects the last member of a referenced group. Replacement remains available when there is an eligible substitute.
 
+In F3, choose 从所在组移除 while disconnected to remove a line or subgroup from one direct parent. Search the containing groups and check the original F5 group number, member position, remaining count and related scenes. The line and its other memberships are preserved. A disabled member can still be removed. Subscription membership, a fixed outlet with alternatives and the last member of a referenced group are protected. Declining keeps the group filter.
+
 In F3, choose 用此线路替换组成员 while disconnected. Search for a writable nonempty group by name and check its F5 number, then search its members by name, protocol or source. The current fixed outlet is marked. Review the original slot, incoming F3 line and affected scenes before saving. Declining keeps the member filter. Returning to the group list keeps the group filter. Duplicate members, cycles and direct paths under automatic groups are blocked.
 
 In F5, open a local group member and choose 替换成员. Search eligible lines and groups by name, protocol or source. Numbers match F3. Review the old and new member and the effect on the fixed outlet. Saving replaces one slot and updates its fixed choice together, including in a single-member group. Automatic mode, other slots and the old line itself are preserved. Subscription membership stays read-only.

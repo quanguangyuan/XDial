@@ -198,13 +198,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			e.lineID = v.id
 			canFix := c.line(v.id).canStartScene() && (g.automatic || v.id != g.selected)
 			actions := groupMemberActions(locked, g.followed, canFix, j, len(g.members))
-			if !fixed {
-				switch {
-				case len(g.members) == 1 && g.referenced:
-					actions[3] = menuItem{title: "移除受限 · 使用中的组至少保留一项", disabled: true}
-				case len(g.members) > 1 && !g.automatic && g.selected == v.id:
-					actions[3] = menuItem{title: "移除受限 · 请先选择其他固定出口", disabled: true}
-				}
+			if why := g.removalBlock(v.id); !fixed && why != "" {
+				actions[3] = menuItem{title: "移除受限 · " + why, disabled: true}
 			}
 			if len(choices.available) == 0 && !fixed {
 				actions[6] = menuItem{title: "替换成员 · 暂无可用线路或组", disabled: true}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -47,6 +48,44 @@ func remainingMembers(line *config.Line, ids []string, referenced bool) ([]strin
 		return nil, errors.New("使用中的组不能移除最后一项")
 	}
 	return kept, nil
+}
+
+// The same single-member restrictions apply from F3 and F5. The library
+// validates the entire edit again before committing it.
+func (g groupRow) removalBlock(id string) string {
+	switch {
+	case g.followed:
+		return "订阅成员只读"
+	case len(g.members) == 1 && g.referenced:
+		return "使用中的组至少保留一项"
+	case len(g.members) > 1 && !g.automatic && g.selected == id:
+		return "请先选择其他固定出口"
+	}
+	return ""
+}
+
+func (c catalog) removalDestinations(id string) ([]memberChoice, map[string]string) {
+	rows := c.directMemberships(id)
+	blocked := map[string]string{}
+	for i, r := range rows {
+		g := c.groups[r.ordinal-1]
+		rows[i].label += fmt.Sprintf(" · 第 %d 个成员", slices.Index(g.members, id)+1)
+		blocked[g.id] = g.removalBlock(id)
+	}
+	return rows, blocked
+}
+
+func (c catalog) lineRemovalDraft(target, group memberChoice) (catalogEdit, string, bool) {
+	if target.ordinal < 1 || target.ordinal > len(c.lines) || group.ordinal < 1 || group.ordinal > len(c.groups) {
+		return catalogEdit{}, "", false
+	}
+	l, g := c.lines[target.ordinal-1], c.groups[group.ordinal-1]
+	index := slices.Index(g.members, l.id)
+	if l.id == "" || l.id != target.id || !memberType(l.kind) || g.id != group.id || index < 0 || g.removalBlock(l.id) != "" {
+		return catalogEdit{}, "", false
+	}
+	body := fmt.Sprintf("F3 第 %d 条 · %s\n从 F5 第 %d 组 · %s 移除第 %d 个成员，保留 %d 项。\n原线路或子组仍保留，其他组成员不变。\n\n%s\n确认移除？", target.ordinal, l.label(), group.ordinal, groupTitle(c.line(g.id)), index+1, len(g.members)-1, c.memberChangeImpact(g, []string{l.id}, false))
+	return catalogEdit{op: "removeMember", id: g.id, lineID: l.id}, body, true
 }
 
 func removalChoices(g groupRow, all []memberChoice) memberOptions {
