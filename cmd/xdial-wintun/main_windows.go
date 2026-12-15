@@ -36,8 +36,14 @@ func run() error {
 	route := flag.String("route", "", "one private IPv4 destination CIDR")
 	connect := flag.Bool("connect", false, "activate Wintun until Ctrl+C (requires elevation)")
 	readiness := flag.Bool("readiness", false, "report saved credential availability and elevation offline")
-	once := flag.Bool("verify-once", false, "with -connect, test one /32 for five seconds using saved credentials")
+	once := flag.Bool("verify-once", false, "with -connect, test one /32 for five seconds")
+	prompt := flag.Bool("prompt", false, "enter both fields in the local console for one verification")
+	uplink := flag.Uint("uplink", 0, "IPv4 interface index for verification or TLS probe")
+	probe := flag.Bool("probe-uplink", false, "verify selected IPv4 source and gateway TLS without login")
 	flag.Parse()
+	if (*prompt && !*once) || (*probe && (*connect || *readiness)) || (*uplink > 0 && !*once && !*probe) || ((*prompt || *probe) && *uplink == 0) || *uplink > 0xffffff {
+		return errors.New("invalid uplink or prompt mode")
+	}
 	if *readiness && *connect || *once && !*connect {
 		return errors.New("invalid verification mode")
 	}
@@ -91,22 +97,28 @@ func run() error {
 		fmt.Printf("plan_ok credentials_present=%t elevated=%t\n", saved, windows.GetCurrentProcessToken().IsElevated())
 		return nil
 	}
-	if !*connect {
+	if !*connect && !*probe {
 		fmt.Println("plan_ok (offline, no authentication or adapter)")
 		return nil
 	}
-	if *once {
+	if *once || *probe {
 		if target.Bits() != 32 {
 			return errors.New("verification requires one /32")
 		}
-		if !saved {
+		if *prompt {
+			if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+				return errors.New("interactive console required")
+			}
+			line.VPNUsername, line.VPNPassword = "", ""
+		}
+		if !*probe && !*prompt && !saved {
 			return errors.New("saved credentials unavailable")
 		}
 		if !routeAvailable(target) {
 			return errors.New("verification route unavailable")
 		}
 	}
-	if !windows.GetCurrentProcessToken().IsElevated() {
+	if !*probe && !windows.GetCurrentProcessToken().IsElevated() {
 		return errors.New("Wintun requires an elevated console")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -124,13 +136,24 @@ func run() error {
 	if err = checkRoute(target, gateway, local); err != nil {
 		return err
 	}
-	var idx uint32
-	if windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: gateway.As4()}, &idx) != nil {
+	idx := uint32(*uplink)
+	if idx == 0 && windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: gateway.As4()}, &idx) != nil {
 		return errors.New("gateway route unavailable")
 	}
 	nic, err := net.InterfaceByIndex(int(idx))
 	if err != nil || nic.Flags&net.FlagUp == 0 {
 		return errors.New("underlay unavailable")
+	}
+	var control func(int) error
+	if *uplink != 0 {
+		control, err = probeUplink(ctx, nic, host, line.VPNServer, gateway)
+		if err != nil {
+			return err
+		}
+		fmt.Println("uplink_source_and_tls_verified")
+		if *probe {
+			return nil
+		}
 	}
 	if line.VPNUsername == "" || line.VPNPassword == "" {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
@@ -158,7 +181,10 @@ func run() error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	client := newClient(target, name)
+	if *once && !routeAvailable(target) {
+		return errors.New("verification route unavailable")
+	}
+	client := newClientControlled(target, name, control)
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if err = client.StartResolved(line.VPNServer, gateway.String(), line.VPNUsername, line.VPNPassword, cfg); err != nil {
 		if client.Stop() != nil {
@@ -201,8 +227,8 @@ func gatewayHost(server string) (string, error) {
 	return host, nil
 }
 
-func newClient(target netip.Prefix, name string) *libbox.Libbox {
-	return libbox.NewWintunForeground(nil, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+func newClientControlled(target netip.Prefix, name string, control func(int) error) *libbox.Libbox {
+	return libbox.NewWintunForegroundWithControl(nil, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
 		if err := validateAdapter(o, target, name); err != nil {
 			return nil, err
 		}
@@ -211,5 +237,5 @@ func newClient(target netip.Prefix, name string) *libbox.Libbox {
 			return nil, errors.New("unexpected Windows route expansion")
 		}
 		return tun.New(*o)
-	})
+	}, control)
 }

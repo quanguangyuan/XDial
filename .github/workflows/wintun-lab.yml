@@ -42,7 +42,7 @@ jobs:
       - name: Offline CLI with a temporary DPAPI profile
         shell: bash
         run: |
-          CGO_ENABLED=0 XDIAL_WINTUN_OFFLINE_TEST=1 go test -trimpath -count=1 -v -timeout 60s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestOfflineCLI$'
+          CGO_ENABLED=0 XDIAL_WINTUN_OFFLINE_TEST=1 go test -trimpath -count=1 -v -timeout 60s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^(TestOfflineCLI|TestUplinkSocket)$'
       - name: Wintun adapter, loopback gateway and cleanup
         shell: pwsh
         env:

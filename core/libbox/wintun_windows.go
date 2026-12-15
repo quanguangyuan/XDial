@@ -30,8 +30,13 @@ func (v *foregroundVPN) Disconnect()                   { v.client.Disconnect() }
 // NewWintunForeground uses the same protocol and routing engine as the other
 // packet clients. Only this explicit entry point supplies a Windows TUN opener.
 func NewWintunForeground(cb Callback, open TunOpener) *Libbox {
+	return NewWintunForegroundWithControl(cb, open, nil)
+}
+
+// NewWintunForegroundWithControl applies the selected IPv4 uplink to tunnel sockets.
+func NewWintunForegroundWithControl(cb Callback, open TunOpener, control func(int) error) *Libbox {
 	l := New(cb)
-	l.vpn = &foregroundVPN{client: engine.NewVPNClient()}
+	l.vpn = &foregroundVPN{client: engine.NewVPNClientWithSocketControl(control)}
 	l.SetTunOpener(open)
 	return l
 }

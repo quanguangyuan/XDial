@@ -91,7 +91,8 @@ func TestWintunLab(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
 	x509.SetFallbackRoots(roots)
-	client := newClient(target, name)
+	var controls atomic.Int32
+	client := newClientControlled(target, name, func(_ int) error { controls.Add(1); return nil })
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	defer func() {
 		if err := client.Stop(); err != nil {
@@ -112,7 +113,7 @@ func TestWintunLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls.Load() != 4 || routeIndex(t, target) != uint32(iface.Index) {
+	if controls.Load() != 1 || calls.Load() != 4 || routeIndex(t, target) != uint32(iface.Index) {
 		t.Fatal("missing verified handshake or capture route")
 	}
 	t.Log("3 POST, 1 CONNECT, verified TLS, Wintun active and /32 installed")

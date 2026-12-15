@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,6 +62,10 @@ func TestOfflineCLI(t *testing.T) {
 		{"10.253.255.241/32", "saved credentials unavailable", false, []string{"-connect", "-verify-once"}},
 		{"10.253.255.240/30", "verification requires one /32", false, []string{"-connect", "-verify-once"}},
 		{"10.253.255.241/32", "invalid verification mode", false, []string{"-verify-once"}},
+		{"10.253.255.241/32", "invalid uplink or prompt mode", false, []string{"-prompt"}},
+		{"10.253.255.241/32", "invalid uplink or prompt mode", false, []string{"-probe-uplink", "-uplink", "8", "-connect"}},
+		{"10.253.255.241/32", "invalid uplink or prompt mode", false, []string{"-connect", "-verify-once", "-prompt"}},
+		{"10.253.255.241/32", "interactive console required", false, []string{"-connect", "-verify-once", "-prompt", "-uplink", "8"}},
 		{"10.253.255.241/32", "invalid verification mode", false, []string{"-connect", "-readiness"}},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -91,6 +98,43 @@ func TestOfflineCLI(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(out)) != fmt.Sprintf("plan_ok credentials_present=true elevated=%t", windows.GetCurrentProcessToken().IsElevated()) || !bytes.Equal(before, snapshot()) {
 		t.Fatal("saved credential readiness mismatch or library changed")
 	}
+	cmd = exec.CommandContext(ctx, exe, "-configuration", dir, "-route", "10.253.255.241/32", "-connect", "-verify-once", "-prompt", "-uplink", "8")
+	cmd.Dir = dir
+	out, err = cmd.CombinedOutput()
+	if err == nil || strings.TrimSpace(string(out)) != "interactive console required" || !bytes.Equal(before, snapshot()) {
+		t.Fatal("interactive mode accepted redirected input or modified storage")
+	}
+	t.Log("interactive verification refused redirected input even with saved fields")
 	t.Log("saved synthetic fields detected without disclosure")
 	t.Log("DPAPI library unchanged, offline plan accepted, default route rejected, unattended mode stopped before DNS without credentials")
+}
+
+// No connect, DNS or traffic. Check socket selection for both transports.
+func TestUplinkSocket(t *testing.T) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nic := range ifaces {
+		src, e := uplinkSource(&nic)
+		if e != nil {
+			continue
+		}
+		for _, kind := range []int{syscall.SOCK_STREAM, syscall.SOCK_DGRAM} {
+			h, e := syscall.Socket(syscall.AF_INET, kind, 0)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer syscall.Closesocket(h)
+			if bindUplink(&nic, netip.Addr{})(int(h)) == nil {
+				t.Fatal("changed source accepted")
+			}
+			if e = bindUplink(&nic, src)(int(h)); e != nil {
+				t.Fatal(e)
+			}
+		}
+		t.Log("verified IPv4 uplink readback on TCP and UDP sockets")
+		return
+	}
+	t.Fatal("no unambiguous IPv4 uplink available")
 }
