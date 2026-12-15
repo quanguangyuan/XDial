@@ -42,6 +42,7 @@ func TestWintunLab(t *testing.T) {
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
 		modes := []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
 		for _, mode := range append(modes, fallbackCases...) {
@@ -94,7 +95,11 @@ func TestWintunLab(t *testing.T) {
 	stream := probe == "tcp-opaque" || strings.HasPrefix(probe, "http-") || strings.HasPrefix(probe, "tls-")
 	var parts [][]byte
 	var peer *channel.Endpoint
-	if stream {
+	var flows []domainFlow
+	if order, shared := strings.CutPrefix(mode, "shared-ip-"); shared {
+		flows = sharedDomainFlows(t, order)
+		cfg, err = checkedDomainLab(sharedDomainFixture(target), target, name)
+	} else if stream {
 		_, order, _ := strings.Cut(probe, "-")
 		blocked = order != "first" && order != "split"
 		parts = streamParts(t, probe)
@@ -124,7 +129,7 @@ func TestWintunLab(t *testing.T) {
 	var calls atomic.Int32
 	closed := make(chan error, 1)
 	transport := make(chan net.Conn, 1)
-	server := labGateway(t, &calls, closed, transport, target.Addr(), blocked, payload, peer)
+	server := labGateway(t, &calls, closed, transport, target.Addr(), blocked, payload, peer, flows)
 	defer server.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
@@ -170,7 +175,22 @@ func TestWintunLab(t *testing.T) {
 		}
 		meter.observe(time.Now(), sample)
 	}
-	if stream {
+	if len(flows) > 0 {
+		for _, flow := range flows {
+			if !ownsRoute(name, target) {
+				t.Fatal("lost route before shared-IP probe")
+			}
+			checkUDP(t, target.Addr(), flow.blocked, flow.packet)
+			if !ownsRoute(name, target) || calls.Load() != 4 || controls.Load() != 1 {
+				t.Fatal("shared-IP session changed")
+			}
+			select {
+			case <-client.ForegroundSessionClosed():
+				t.Fatal("shared-IP tunnel closed")
+			default:
+			}
+		}
+	} else if stream {
 		checkStream(t, target, name, blocked, parts, strings.HasSuffix(mode, "-incomplete"))
 		if !blocked {
 			t.Log(mode, "TCP payload echoed through Wintun and CSTP")
@@ -187,7 +207,7 @@ func TestWintunLab(t *testing.T) {
 			t.Fatal("transport ended during rejection")
 		default:
 		}
-	} else if !stream {
+	} else if !stream && len(flows) == 0 {
 		if mode == "domain-first" {
 			t.Log("domain-first: synthetic QUIC initial echoed on numeric destination")
 		}
@@ -400,7 +420,9 @@ func TestWintunLab(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if blocked && stream {
+		if len(flows) > 0 {
+			t.Log(mode, "shared IP: three independent QUIC initials, only allowed packets reached the gateway in one session")
+		} else if blocked && stream {
 			t.Log(mode, "TCP closed, gateway observed no target packet before EOF")
 		} else if blocked {
 			t.Log(mode, "captured UDP blocked, gateway observed no target datagram before EOF")
@@ -493,7 +515,9 @@ func checkUDP(t *testing.T, addr netip.Addr, blocked bool, payload []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	// Keep earlier sockets bound until the case ends so each probe gets
+	// a distinct local port even when all destinations are identical.
+	t.Cleanup(func() { conn.Close() })
 	if !conn.LocalAddr().(*net.UDPAddr).IP.Equal(net.ParseIP("198.18.0.1")) {
 		t.Fatal("unexpected source interface")
 	}
@@ -520,7 +544,7 @@ func checkUDP(t *testing.T, addr netip.Addr, blocked bool, payload []byte) {
 		t.Fatal("UDP echo missing", err)
 	}
 }
-func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transport chan<- net.Conn, dst netip.Addr, blocked bool, payload []byte, peer *channel.Endpoint) *httptest.Server {
+func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transport chan<- net.Conn, dst netip.Addr, blocked bool, payload []byte, peer *channel.Endpoint, flows []domainFlow) *httptest.Server {
 	token := rand.Text()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		step := calls.Add(1)
@@ -569,10 +593,10 @@ func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transpor
 			return
 		}
 		transport <- c
-		closed <- echoLab(rw, dst, blocked, payload, peer)
+		closed <- echoLab(rw, dst, blocked, payload, peer, flows)
 	}))
 }
-func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte, peer *channel.Endpoint) error {
+func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte, peer *channel.Endpoint, flows []domainFlow) error {
 	var mu sync.Mutex
 	send := func(kind byte, data []byte) error {
 		mu.Lock()
@@ -593,8 +617,12 @@ func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte,
 	}
 	var h [8]byte
 	echoed := false
+	allowed := allowedDomainPackets(flows)
 	for {
 		if _, err := io.ReadFull(rw, h[:]); err != nil {
+			if err == io.EOF && len(allowed) > 0 {
+				return errors.New("missing allowed datagram")
+			}
 			if err == io.EOF && (echoed || blocked || peer != nil) {
 				return nil
 			}
@@ -619,6 +647,13 @@ func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte,
 					injectStream(peer, b)
 				}
 				continue
+			}
+			if len(flows) > 0 && len(b) >= 20 && bytes.Equal(b[16:20], dst.AsSlice()) {
+				if len(b) < 28 || b[0] != 0x45 || b[9] != 17 || binary.BigEndian.Uint16(b[22:24]) != 12345 || len(allowed) == 0 || !bytes.Equal(b[28:], allowed[0]) {
+					return errors.New("unexpected shared-IP gateway packet")
+				}
+				payload = allowed[0]
+				allowed = allowed[1:]
 			}
 			if len(b) < 28 || b[0] != 0x45 || b[9] != 17 || !bytes.Equal(b[16:20], dst.AsSlice()) || binary.BigEndian.Uint16(b[22:24]) != 12345 || !bytes.Equal(b[28:], payload) {
 				continue

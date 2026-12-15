@@ -44,8 +44,10 @@ func previewWithName(cfg string, target netip.Prefix, bindings int, host string)
 // Keep the outcome separate from the localized description. Two different
 // rules can still lead to the same outlet.
 type previewOutcome struct {
-	text string
-	vpn  bool
+	binding int // One-based F6 position, zero for the default.
+	domain  bool
+	text    string
+	vpn     bool
 }
 
 func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (previewOutcome, error) {
@@ -64,11 +66,11 @@ func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (p
 		return previewOutcome{}, errScopedRules
 	}
 	excluded := 0
-	result := func(text string, vpn bool) previewOutcome {
+	result := func(text string, vpn bool, binding int, domain bool) previewOutcome {
 		if excluded > 0 {
 			text = fmt.Sprintf("第 %d 条排除该目标，继续匹配\n%s", excluded, text)
 		}
-		return previewOutcome{text: text, vpn: vpn}
+		return previewOutcome{text: text, vpn: vpn, binding: binding, domain: domain}
 	}
 	for i, row := range doc.Route.Rules {
 		if (len(row.CIDRs) == 0) == (len(row.Suffixes) == 0) || len(row.Suffixes) > 0 && row.Invert {
@@ -88,7 +90,7 @@ func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (p
 			continue
 		}
 		if i == bindings && row.Action == "reject" && row.Outbound == "" {
-			return result("未命中映射 → 默认直连改为阻断", false), nil
+			return result("未命中映射 → 默认直连改为阻断", false, 0, false), nil
 		}
 		if i >= bindings {
 			return previewOutcome{}, errScopedRules
@@ -102,9 +104,9 @@ func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (p
 		}
 		switch {
 		case row.Action == "reject" && row.Outbound == "":
-			return result(label+" → 直连改为阻断", false), nil
+			return result(label+" → 直连改为阻断", false, i+1, len(row.Suffixes) > 0), nil
 		case row.Action == "" && row.Outbound == "vpn":
-			return result(label+" → VPN", true), nil
+			return result(label+" → VPN", true, i+1, len(row.Suffixes) > 0), nil
 		default:
 			return previewOutcome{}, errScopedRules
 		}
@@ -112,5 +114,5 @@ func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (p
 	if len(doc.Route.Rules) != bindings {
 		return previewOutcome{}, errScopedRules
 	}
-	return result("未命中映射 → 默认 VPN", true), nil
+	return result("未命中映射 → 默认 VPN", true, 0, false), nil
 }
