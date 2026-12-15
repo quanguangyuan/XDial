@@ -40,6 +40,11 @@ func packetConfig(target netip.Prefix, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return scopedPacketConfig(raw, target, name)
+}
+
+func scopedPacketConfig(raw []byte, target netip.Prefix, name string) (string, error) {
+	var err error
 	var doc map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		return "", err

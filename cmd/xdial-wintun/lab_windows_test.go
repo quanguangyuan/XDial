@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -81,7 +81,13 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("no active underlay")
 	}
 	name := "XDial-" + rand.Text()[:10]
-	cfg, err := packetConfig(target, name)
+	mode := os.Getenv("XDIAL_LAB_CHILD")
+	var cfg string
+	if mode == "rule-hit" || mode == "rule-miss" {
+		cfg, err = labScenarioConfig(target, name, mode == "rule-hit")
+	} else {
+		cfg, err = packetConfig(target, name)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +128,10 @@ func TestWintunLab(t *testing.T) {
 	checkDefaults(t, baseline, "connected")
 	testUDP(t, target.Addr())
 	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
-	if os.Getenv("XDIAL_LAB_CHILD") == "peer-close" {
+	if mode == "rule-hit" || mode == "rule-miss" {
+		t.Log(mode, "verified VPN echo with alternate path rejected")
+	}
+	if mode == "peer-close" {
 		done := client.ForegroundSessionClosed()
 		select {
 		case <-done:

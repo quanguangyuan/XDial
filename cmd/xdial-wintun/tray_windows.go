@@ -205,6 +205,7 @@ func trayMenu() {
 	add(8, "管理线路…")
 	add(12, "线路组…　F5")
 	add(13, "场景规则映射…　F6")
+	add(14, "分流预览…　F7")
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
@@ -226,6 +227,8 @@ func trayMenu() {
 		catalogMenu(true)
 	case 9:
 		setupTray()
+	case 14:
+		showScenarioPlan()
 	case 12, 13:
 		routingMenu(choice == 12)
 	case 11:
@@ -293,6 +296,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		case 0x72:
 			catalogMenu(true)
+		case 0x76:
+			showScenarioPlan()
 		case 0x74, 0x75:
 			routingMenu(w == 0x74)
 		case 0x73:

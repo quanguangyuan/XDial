@@ -207,3 +207,43 @@ func mappingMenu(c catalog, sc sceneRow) {
 		changeOnce(e)
 	}
 }
+
+func showScenarioPlan() {
+	if tray.menu || formDraft != nil {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false }()
+	c := tray.catalog
+	if len(c.scenes) == 0 {
+		message("分流预览", "请先用 F2 新建场景。", 0x40)
+		return
+	}
+	var items []menuItem
+	for i, s := range c.scenes {
+		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
+	}
+	i := pick(items)
+	if i < 0 {
+		return
+	}
+	lib := tray.sample
+	if !previewOnly() {
+		store, err := loadStore(tray.options.dir)
+		if err != nil {
+			showError(errLibrary)
+			return
+		}
+		lib, err = store.Text()
+		if err != nil {
+			showError(errLibrary)
+			return
+		}
+	}
+	body, err := c.scenarioPlan(lib, c.scenes[i].id)
+	if err != nil {
+		showError(err)
+		return
+	}
+	message("分流预览 · 未应用", body, 0x40)
+}
