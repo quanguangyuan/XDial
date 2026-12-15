@@ -124,3 +124,48 @@ func TestSceneBrowserRemoval(t *testing.T) {
 	}
 	editTestReject(t, invalid, e)
 }
+
+func TestSceneBrowserStructuredFilters(t *testing.T) {
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "free"})
+	lib = editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "b", previousLineID: "direct", lineID: "g"})
+	lib = strings.Replace(strings.Replace(lib, `"profiles":[`, `"profiles":[`+editRemote+",", 1), `"b":"local"`, `"b":"remote"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.scenes[0].name = "Same"
+	c.scenes[1].name = "Same"
+	lines := map[string]string{}
+	for i, l := range c.lines {
+		lines[l.id] = fmt.Sprintf("#%d", i+1)
+	}
+	all := c.sceneChoices()
+	for query, want := range map[string]string{
+		"#1,2 来源=本地 默认=直连 VPN=可拨 映射=有 same":               "a",
+		"来源=订阅 默认=组 vpn=无":                                "b",
+		"默认=" + lines["direct"] + " vpn=" + lines["free"]: "a",
+		"默认=" + lines["g"]:                                "b",
+		"默认=selector 来源=订阅":                               "b",
+		"来源=未知":                                           "", "VPN=不可拨": "", "默认=vpn": "", "#2 VPN=可拨": "", "one.invalid": "", "映射=无": "",
+	} {
+		got := c.filterScenes(all, query)
+		if want == "" && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].id != want || c.scenes[got[0].ordinal-1].id != want {
+			t.Fatal(query, got)
+		}
+	}
+	for i := range c.lines {
+		if c.lines[i].id == "free" {
+			c.lines[i].insecure = true
+		}
+	}
+	if got := c.filterScenes(all, "vpn=不可拨"); len(got) != 1 || got[0].id != "a" {
+		t.Fatal(got)
+	}
+	c.scenes[1].subscriptionDefault = true
+	if got := c.filterScenes(all, "默认=订阅"); len(got) != 1 || got[0].ordinal != 2 || c.sceneAllowed("edit", got[0].id) {
+		t.Fatal(got)
+	}
+}

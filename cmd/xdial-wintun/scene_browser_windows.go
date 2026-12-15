@@ -10,6 +10,14 @@ type sceneChoice struct {
 	scene sceneRow
 }
 
+func sceneFilterSearch(query string) string {
+	fields := []formField{{Label: "编号、名称、来源或筛选条件", Value: query}}
+	if actionForm(tray.hwnd, "筛选场景", "空格组合，如 #2,5 来源=本地 默认=直连 VPN=可拨。可拨仅检查本地配置。", fields, "筛选") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
 func sceneSearch(query string) string {
 	fields := []formField{{Label: "场景名称、来源或默认线路", Value: query}}
 	if actionForm(tray.hwnd, "搜索场景", "输入 F2 编号如 #3 或空格分隔的关键词。搜索不会切换场景。", fields, "搜索") {
@@ -25,7 +33,7 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 	op, query := "select", ""
 	current := func() bool { return c.revision == tray.catalog.revision && tray.canStart() && !tray.quitting }
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := c.filterScenes(all, query)
 		title := "选择场景 · 手动选择会关闭自动模式"
 		if op == "edit" {
 			title = "编辑场景 · 保存不切换场景"
@@ -124,7 +132,7 @@ func pickRoutingScene(c catalog, hint, op, resourceID string, menu func([]menuIt
 		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canStart()
 	}
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := c.filterScenes(all, query)
 		title := hint
 		if op == "compare" {
 			title = "域名与 IP 对比 · 选择场景，仅离线计算"

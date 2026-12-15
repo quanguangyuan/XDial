@@ -171,7 +171,7 @@ func catalogMenu(lines bool) {
 		return
 	}
 	c := tray.catalog
-	choice := chooseScene(c, pick, sceneSearch)
+	choice := chooseScene(c, pick, sceneFilterSearch)
 	switch choice.op {
 	case "new":
 		showSceneForm(sceneRow{})

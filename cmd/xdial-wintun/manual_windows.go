@@ -52,7 +52,7 @@ func manualMenu() {
 			return numberedSearch(q, "搜索规则引用", "引用编号、场景或线路")
 		}, actionForm, message, changeOnce)
 	case 4:
-		addRuleMapping(c, r, pick, sceneSearch, actionForm, message, changeOnce)
+		addRuleMapping(c, r, pick, sceneFilterSearch, actionForm, message, changeOnce)
 	case 0:
 		lib, err := currentLibrary()
 		if err != nil {

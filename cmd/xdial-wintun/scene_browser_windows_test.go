@@ -305,3 +305,49 @@ func TestTraySceneRemoval(t *testing.T) {
 		}
 	}
 }
+
+func TestSceneBrowserStructuredWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(editTestApply(t, routeFixture(t), catalogEdit{op: "defaultOutlet", id: "b", previousLineID: "direct", lineID: "free"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	search := func(string) string { return "来源=本地 默认=vpn VPN=可拨" }
+	step := 0
+	choice := chooseScene(c, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			return 4
+		case 3:
+			if len(items) != 6 || !strings.HasPrefix(items[5].title, "2.") {
+				t.Fatal(items)
+			}
+			return 5
+		}
+		return -1
+	}, search)
+	if choice.scene.id != "b" || choice.op != "edit" || tray.catalog.active != "a" {
+		t.Fatal(choice)
+	}
+	step = 0
+	choice = chooseRoutingScene(c, "test", false, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if len(items) != 5 || !strings.HasPrefix(items[4].title, "2.") {
+			t.Fatal(items)
+		}
+		return 4
+	}, search)
+	if choice.scene.id != "b" || choice.op != "mapping" || tray.catalog.active != "a" {
+		t.Fatal(choice)
+	}
+}

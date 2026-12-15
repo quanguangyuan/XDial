@@ -153,11 +153,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				confirm := func(body string) bool { return message("保存前预览 · 场景线路", body, 0x134) }
 				switch a {
 				case 3:
-					setSceneOutlet(c, rows[i-start], menu, sceneSearch, confirm, changeOnce)
+					setSceneOutlet(c, rows[i-start], menu, sceneFilterSearch, confirm, changeOnce)
 				case 4:
-					addLineMappings(c, rows[i-start], menu, sceneSearch, ruleSearch, confirm, changeOnce)
+					addLineMappings(c, rows[i-start], menu, sceneFilterSearch, ruleSearch, confirm, changeOnce)
 				case 5:
-					replaceLineMappings(c, rows[i-start], menu, sceneSearch, mappingSearch, confirm, changeOnce)
+					replaceLineMappings(c, rows[i-start], menu, sceneFilterSearch, mappingSearch, confirm, changeOnce)
 				}
 			}
 			return

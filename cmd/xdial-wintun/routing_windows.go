@@ -34,7 +34,7 @@ func routingMenu(groups bool) {
 		}
 		return
 	}
-	if choice := chooseRoutingScene(c, hint, false, pick, sceneSearch); choice.op == "mapping" {
+	if choice := chooseRoutingScene(c, hint, false, pick, sceneFilterSearch); choice.op == "mapping" {
 		mappingMenu(c, choice.scene)
 	}
 }
@@ -132,7 +132,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
 		case 15:
-			setSceneOutlet(c, target, pick, sceneSearch, confirmOutlet, save)
+			setSceneOutlet(c, target, pick, sceneFilterSearch, confirmOutlet, save)
 			return
 		case 14:
 			showGroupSelection(c, g, pick, memberSearch, func(body string) bool { return message("核对新组成员", body, 0x134) }, actionForm, applyChange, showError)
@@ -537,7 +537,7 @@ func showScenarioPlan() {
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	c := tray.catalog
-	choice := chooseRoutingScene(c, "分流预览 · 只查看，不切换场景", true, pick, sceneSearch)
+	choice := chooseRoutingScene(c, "分流预览 · 只查看，不切换场景", true, pick, sceneFilterSearch)
 	if choice.op == "" {
 		return
 	}
