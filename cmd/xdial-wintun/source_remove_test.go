@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -78,5 +79,34 @@ func TestCatalogSourceRemoval(t *testing.T) {
 				t.Fatal("overwritten")
 			}
 		})
+	}
+}
+
+func TestCatalogSourceBlockers(t *testing.T) {
+	extra := `{"id":"extra","name":"Local","profile":{"lines":[{"id":"unused","name":"Free","enabled":true,"type":"vpn","vpn_server":"private.invalid"}],"rule_sets":[{"id":"download","type":"url","fetch_line_id":"unused"},{"id":"spare","enabled":true,"type":"manual"}]}}`
+	lib := strings.Replace(strings.Replace(editFixture, `"profiles":[`, `"profiles":[`+extra+",", 1), `"editingProfileID":"local"`, `"editingProfileID":"extra"`, 1)
+	lib = strings.ReplaceAll(lib, `"default_line_id":"direct"`, `"default_line_id":"unused"`)
+	lib = strings.Replace(lib, `"rule_set_id":"r"`, `"rule_set_id":"spare"`, 1)
+	lib = strings.Replace(lib, `"id":"r","type":"manual"`, `"id":"r","type":"url","fetch_line_id":"unused","url":"https://test.invalid/SENSITIVE"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, body, err := c.sourceRemoval(lib)
+	b, ok := err.(sourceBlockers)
+	if !ok || len(b) != 2 || next != "" || body != "" {
+		t.Fatal(err)
+	}
+	uses := b[0].lineUses
+	if len(uses) != 3 || uses[0].owner != "a" || uses[1].owner != "b" || uses[2].kind != "" || !strings.Contains(uses[2].label, "规则 3") || strings.Contains(uses[2].label, "SENSITIVE") {
+		t.Fatal(uses)
+	}
+	if b[1].ruleID != "spare" || b[1].title != "F8 #2 · 规则集 · 1 处引用" {
+		t.Fatal(b)
+	}
+	for i, l := range c.lines {
+		if l.id == "unused" && b[0].title != fmt.Sprintf("F3 #%d · 线路 · 3 处引用", i+1) {
+			t.Fatal(b)
+		}
 	}
 }

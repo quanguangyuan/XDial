@@ -77,6 +77,13 @@ func removeCurrentSource() {
 	after, err := c.reviewSourceRemoval(s, current, func(body string) bool { return message("移除当前本地来源", body, 0x134) })
 	if err != nil {
 		if current() {
+			if blocked, ok := err.(sourceBlockers); ok {
+				use := chooseSourceBlocker(c, blocked, current, pick, referenceSearch)
+				if current() && use.kind != "" {
+					openLineUse(c, use)
+				}
+				return
+			}
 			showError(err)
 			if err == errChanged {
 				reloadCatalog()
@@ -88,4 +95,27 @@ func removeCurrentSource() {
 		tray.catalog = after
 		refreshTray()
 	}
+}
+
+func chooseSourceBlocker(c catalog, blocked sourceBlockers, current func() bool, menu func([]menuItem) int, search func(string) string) lineUse {
+	items := []menuItem{{title: blocked.Error() + "，选择一项查看引用", disabled: true}, {title: "返回"}}
+	for _, b := range blocked {
+		items = append(items, menuItem{title: b.title})
+	}
+	for current() {
+		i := menu(items)
+		if !current() || i < 2 || i >= len(items) {
+			break
+		}
+		b := blocked[i-2]
+		uses := b.lineUses
+		if b.ruleID != "" {
+			uses = c.ruleUses(b.ruleID)
+		}
+		use := chooseReference(c, b.title, uses, menu, search)
+		if current() && use.kind != "" {
+			return use
+		}
+	}
+	return lineUse{}
 }

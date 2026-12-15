@@ -16,6 +16,11 @@ type lineUse struct {
 // Index direct references in the saved graph, not runtime traffic. Keep only
 // display labels and ordinals. Fetch URLs and private condition values stay out.
 func lineReferences(p *config.Profile, sources []editRecord) map[string][]lineUse {
+	return lineReferencesExcept(p, sources, nil)
+}
+
+// Skip downloads removed with a source without renumbering surviving rules.
+func lineReferencesExcept(p *config.Profile, sources []editRecord, removed map[string]bool) map[string][]lineUse {
 	uses := map[string][]lineUse{}
 	add := func(id string, use lineUse) {
 		if id != "" {
@@ -57,7 +62,9 @@ func lineReferences(p *config.Profile, sources []editRecord) map[string][]lineUs
 		}
 	}
 	for _, r := range p.RuleSets {
-		visit(r, rules[r.ID])
+		if !removed[r.ID] {
+			visit(r, rules[r.ID])
+		}
 	}
 	for i, src := range sources {
 		if src.Source != nil {

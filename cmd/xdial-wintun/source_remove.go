@@ -4,12 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+
 	"github.com/kafeifei/xdial/core/config"
 	"github.com/kafeifei/xdial/core/windowsdesktop"
-	"slices"
 )
 
 var errSourceUsed = errors.New("来源仍有依赖，无法移除。请检查场景、线路组和下载引用。")
+
+type sourceBlocker struct {
+	title    string
+	lineUses []lineUse
+	ruleID   string
+}
+
+type sourceBlockers []sourceBlocker
+
+func (b sourceBlockers) Error() string {
+	return fmt.Sprintf("来源无法移除 · %d 项资源仍有引用", len(b))
+}
 
 func (c catalog) sourceRemoval(lib string) (string, string, error) {
 	if c.checkSnapshot(lib) != nil {
@@ -40,21 +53,33 @@ func (c catalog) sourceRemoval(lib string) (string, string, error) {
 	}
 	owned := map[string]bool{}
 	refs := ruleReferences(p)
-	rules, lines := 0, 0
 	for _, v := range r.Profile.Rules {
 		owned[v.ID] = true
-		rules += refs[v.ID]
 	}
-	p.RuleSets = slices.DeleteFunc(p.RuleSets, func(v config.RuleSet) bool { return owned[v.ID] })
-	uses := lineReferences(p, src.Profiles)
+	uses := lineReferencesExcept(p, src.Profiles, owned)
+	lines := map[string]bool{}
 	for _, v := range r.Profile.Lines {
-		if c.line(v.ID).protected {
-			return "", "", errors.New("来源含受保护的 VPN 线路，无法移除")
-		}
-		lines += len(uses[v.ID])
+		lines[v.ID] = true
 	}
-	if lines+rules > 0 {
-		return "", "", fmt.Errorf("线路仍有 %d 处引用，规则集仍有 %d 处引用。请先检查 F3 和 F8 的引用详情。", lines, rules)
+	var blockers sourceBlockers
+	for n, l := range c.lines {
+		if !lines[l.id] {
+			continue
+		}
+		if l.protected {
+			return "", "", fmt.Errorf("来源含受保护的 VPN 线路 F3 #%d，无法移除", n+1)
+		}
+		if u := uses[l.id]; len(u) > 0 {
+			blockers = append(blockers, sourceBlocker{title: fmt.Sprintf("F3 #%d · 线路 · %d 处引用", n+1, len(u)), lineUses: u})
+		}
+	}
+	for n, v := range c.rules {
+		if owned[v.id] && refs[v.id] > 0 {
+			blockers = append(blockers, sourceBlocker{title: fmt.Sprintf("F8 #%d · 规则集 · %d 处引用", n+1, refs[v.id]), ruleID: v.id})
+		}
+	}
+	if len(blockers) > 0 {
+		return "", "", blockers
 	}
 	candidate, err := config.RemoveProfileLibrarySource(lib, r.ID)
 	if err != nil {

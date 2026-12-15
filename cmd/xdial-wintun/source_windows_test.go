@@ -58,3 +58,44 @@ func TestCatalogSourceMenuWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogSourceBlockerNavigationWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	tray.catalog = c
+	tray.quitting = false
+	b := sourceBlockers{{title: "F3 #1", lineUses: []lineUse{{label: "下载线路"}}}, {title: "F8 #1", ruleID: "east"}}
+	for _, stale := range []bool{true, false} {
+		current := true
+		step := 0
+		got := chooseSourceBlocker(c, b, func() bool { return current }, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 2
+			case 2:
+				if !items[4].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			case 3:
+				return 3
+			case 4:
+				return 2
+			case 5:
+				if len(items) != 5 || !strings.Contains(items[4].title, "映射 3") {
+					t.Fatal(items)
+				}
+				current = !stale
+				return 4
+			default:
+				t.Fatal(step)
+				return -1
+			}
+		}, func(string) string { return "映射 3" })
+		if step != 5 || stale && got.kind != "" || !stale && (got.kind != "mapping" || got.owner != "a" || got.index != 2) {
+			t.Fatal(stale, got, step)
+		}
+	}
+}

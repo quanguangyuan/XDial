@@ -91,3 +91,22 @@ func TestRuleBrowserReferences(t *testing.T) {
 		t.Fatal("unsafe lookup")
 	}
 }
+
+func TestRuleBrowserOriginalNumbers(t *testing.T) {
+	all := ruleBrowserFixture().ruleChoices("a")
+	for _, tc := range []struct {
+		query            string
+		mapping, limited bool
+		want             string
+	}{
+		{"#3,1", false, false, "east off"}, {"＃2，3 shared", true, true, "west"}, {"第 3 条 west", false, true, "off"}, {"#2", false, true, ""}, {"#1,0", false, false, ""}, {"#2 east", false, false, ""},
+	} {
+		var got []string
+		for _, v := range filterRules(all, tc.query, tc.mapping, tc.limited) {
+			got = append(got, v.rule.id)
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+}

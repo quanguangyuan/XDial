@@ -46,9 +46,12 @@ func (v ruleChoice) title(mapping bool) string {
 }
 
 func filterRules(rows []ruleChoice, query string, mapping, limited bool) []ruleChoice {
-	words := strings.Fields(strings.ToLower(query))
+	wanted, words := numberedQuery(strings.Fields(strings.ToLower(query)))
 	var matches []ruleChoice
 	for _, v := range rows {
+		if wanted != nil && !wanted[v.ordinal] {
+			continue
+		}
 		if limited && ((mapping && !v.available()) || (!mapping && v.rule.refs != 0)) {
 			continue
 		}

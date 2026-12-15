@@ -6,11 +6,7 @@ import (
 )
 
 func ruleSearch(query string) string {
-	fields := []formField{{Label: "名称或来源", Value: query}}
-	if actionForm(tray.hwnd, "搜索规则", "用空格分隔多个关键词，留空显示全部。不搜索规则内容或下载地址。", fields, "搜索") {
-		return strings.TrimSpace(fields[0].Value)
-	}
-	return query
+	return numberedSearch(query, "搜索规则", "编号、名称或来源")
 }
 
 // F8 may return a new, empty rule. F6 always returns an enabled, unbound ID.
