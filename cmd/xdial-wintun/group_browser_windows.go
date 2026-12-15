@@ -9,6 +9,7 @@ import (
 type groupChoice struct {
 	op    string
 	group groupRow
+	rows  []memberChoice
 }
 
 func groupSearch(query string) string {
@@ -19,18 +20,30 @@ func groupSearch(query string) string {
 	return query
 }
 
+func groupBrowserSearch(query string) string {
+	fields := []formField{{Label: "编号、名称、来源或筛选条件", Value: query}}
+	if actionForm(tray.hwnd, "筛选线路组", "空格组合，例如 #2,5 模式=固定 地址=自定义 间隔=5m。批量操作仅限筛选结果。", fields, "筛选") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
 func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(string) string) groupChoice {
-	all := c.groupChoices()
+	all := c.groupBrowserRows()
 	query := ""
 	preview, editable := previewOnly(), tray.canStart()
 	current := func() bool {
 		return !tray.quitting && c.revision == tray.catalog.revision && previewOnly() == preview && tray.canStart() == editable
 	}
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := c.filterGroups(all, query)
 		items := []menuItem{{title: hint, disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}, {title: "新建线路组…", disabled: !editable}}
-		items = append(items, menuItem{title: "多组恢复自动选择…", disabled: !editable || len(all) == 0})
-		items = append(items, menuItem{title: "批量设置测速间隔…", disabled: !editable || len(all) == 0})
+		suffix := "…"
+		if query != "" {
+			suffix = fmt.Sprintf("（筛选结果 %d 组）…", len(rows))
+		}
+		items = append(items, menuItem{title: "多组恢复自动选择" + suffix, disabled: !editable || len(rows) == 0})
+		items = append(items, menuItem{title: "批量设置测速间隔" + suffix, disabled: !editable || len(rows) == 0})
 		if preview {
 			items = append(items, menuItem{title: "模拟测速任务（离线）…"})
 		}
@@ -47,7 +60,7 @@ func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(
 			break
 		}
 		if i >= start {
-			return groupChoice{"open", c.groups[rows[i-start].ordinal-1]}
+			return groupChoice{op: "open", group: c.groups[rows[i-start].ordinal-1]}
 		}
 		switch i {
 		case 1:
@@ -57,9 +70,9 @@ func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(
 		case 3:
 			return groupChoice{op: "new"}
 		case 4:
-			return groupChoice{op: "automaticGroups"}
+			return groupChoice{op: "automaticGroups", rows: rows}
 		case 5:
-			return groupChoice{op: "groupIntervals"}
+			return groupChoice{op: "groupIntervals", rows: rows}
 		case 6:
 			return groupChoice{op: "demo"}
 		}

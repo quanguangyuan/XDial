@@ -78,7 +78,7 @@ func fixGroupSlots(c catalog, target memberChoice, menu func([]menuItem) int, se
 	})
 }
 
-func restoreAutomaticGroups(c catalog, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+func restoreAutomaticGroups(c catalog, rows []memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
@@ -86,7 +86,7 @@ func restoreAutomaticGroups(c catalog, menu func([]menuItem) int, search func(st
 	if !current() {
 		return
 	}
-	reviewOutletBatch(c.automaticGroupOptions(), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+	reviewOutletBatch(scopeGroupOptions(c.automaticGroupOptions(), rows), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
 		e, pages, ok := c.automaticGroupDraft(ids)
 		total := fmt.Sprintf("%d 个线路组", len(ids))
 		summary := fmt.Sprintf("将 %s 改为自动选择并清除固定出口。\n保留成员顺序和测速参数，不连接或测速。\n确认全部保存？选“否”返回改选。", total)

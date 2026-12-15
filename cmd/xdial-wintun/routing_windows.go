@@ -19,12 +19,12 @@ func routingMenu(groups bool) {
 		hint = "临时示例 · 退出即丢弃，不执行分流或测速"
 	}
 	if groups {
-		choice := chooseGroup(c, hint, pick, groupSearch)
+		choice := chooseGroup(c, hint, pick, groupBrowserSearch)
 		switch choice.op {
 		case "groupIntervals":
-			editGroupIntervals(c, pick, groupSearch, actionForm, message, changeOnce)
+			editGroupIntervals(c, choice.rows, pick, groupSearch, actionForm, message, changeOnce)
 		case "automaticGroups":
-			restoreAutomaticGroups(c, pick, groupSearch, message, changeOnce)
+			restoreAutomaticGroups(c, choice.rows, pick, groupSearch, message, changeOnce)
 		case "demo":
 			latencyDemoMenu(pick, memberSearch)
 		case "new":

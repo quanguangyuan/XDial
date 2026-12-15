@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func editGroupIntervals(c catalog, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+func editGroupIntervals(c catalog, rows []memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
@@ -17,7 +17,7 @@ func editGroupIntervals(c catalog, menu func([]menuItem) int, search func(string
 			notify("间隔无效", "请输入大于零且不超过 30 分钟的间隔，或留空恢复默认值。", 0x30)
 			continue
 		}
-		opts := c.intervalOptions(value)
+		opts := scopeGroupOptions(c.intervalOptions(value), rows)
 		reviewOutletBatch(opts, current, menu, search, save, func(ids []string) (catalogEdit, bool) {
 			e, pages, ok := c.intervalDraft(value, ids)
 			total := fmt.Sprintf("%d 个线路组", len(ids))

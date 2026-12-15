@@ -160,7 +160,7 @@ func TestGroupBrowserAutomaticGroupsWindows(t *testing.T) {
 		tray.phase = trayIdle
 		tray.quitting = false
 		step, saves, confirms := 0, 0, 0
-		restoreAutomaticGroups(c, func(items []menuItem) int {
+		restoreAutomaticGroups(c, c.groupBrowserRows(), func(items []menuItem) int {
 			step++
 			switch step {
 			case 1:

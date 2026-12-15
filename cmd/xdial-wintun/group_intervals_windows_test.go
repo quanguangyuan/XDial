@@ -15,7 +15,7 @@ func TestGroupBrowserIntervalsWindows(t *testing.T) {
 		tray.phase = trayIdle
 		tray.quitting = false
 		step, saves, confirms, forms := 0, 0, 0, 0
-		editGroupIntervals(c, func(items []menuItem) int {
+		editGroupIntervals(c, c.groupBrowserRows(), func(items []menuItem) int {
 			step++
 			switch step {
 			case 1:
