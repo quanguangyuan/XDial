@@ -192,6 +192,49 @@ func TestFormModal(t *testing.T) {
 	if outletFields(formField{}, "默认线路", rows, "", true)[2].Selected != 0 || outletFields(formField{}, "出口", rows, "", false)[2].Selected != -1 {
 		t.Fatal("wrong default for new scene or binding")
 	}
+	// F3 has two independent filters. A valid selection in one control
+	// cannot re-enable review while the other control hides its selection.
+	for _, action := range []uintptr{formSave, formCancel} {
+		fields := []formField{{Label: "名称", Value: "Group"}, {Label: "出口", FilterNext: true}, {Choices: []string{"Same East", "Same West"}}, {Label: "场景", FilterNext: true}, {Choices: []string{"仅建组", "Scene East", "Scene West"}}}
+		onFormInit = func(hwnd uintptr) {
+			button, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formSave)
+			check := func(want bool) {
+				on, _, _ := user32.NewProc("IsWindowEnabled").Call(button)
+				if (on != 0) != want {
+					t.Error("review enabled", on, want)
+				}
+			}
+			filter := func(n uintptr, q string) {
+				user32.NewProc("SetDlgItemTextW").Call(hwnd, formFirst+n, uintptr(unsafe.Pointer(wide(q))))
+			}
+			choose := func(n uintptr) {
+				user32.NewProc("SendDlgItemMessageW").Call(hwnd, formFirst+n, 0x14e, 0, 0)
+				formProc(hwnd, 0x111, (1<<16)|(formFirst+n), 0)
+			}
+			check(true)
+			filter(3, "west")
+			check(false)
+			filter(1, "west")
+			choose(2)
+			check(false)
+			filter(1, "absent")
+			choose(4)
+			check(false)
+			filter(1, "")
+			check(true)
+			filter(3, "east")
+			check(false)
+			filter(1, "west")
+			check(false)
+			filter(3, "")
+			check(true)
+			formProc(hwnd, 0x111, action, 0)
+		}
+		saved := actionForm(owner, "新建组", "", fields, "核对")
+		if saved != (action == formSave) || saved && (fields[2].Selected != 1 || fields[4].Selected != 2) || !saved && (fields[2].Selected != 0 || fields[4].Selected != 0) {
+			t.Fatal("wrong original indexes")
+		}
+	}
 	multi := []formField{{Label: "域名", Value: "one.invalid", Multiline: true}}
 	onFormInit = func(hwnd uintptr) {
 		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formFirst)

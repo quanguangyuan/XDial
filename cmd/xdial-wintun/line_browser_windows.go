@@ -406,7 +406,7 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 	for _, r := range scenes {
 		targets = append(targets, fmt.Sprintf("F2 第 %d 项 · %s", r.ordinal, r.label))
 	}
-	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}, {Label: "设为场景默认出口（可选）", Choices: targets}}
+	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}, {Label: "搜索场景（名称、来源或原出口）", FilterNext: true}, {Label: "设为场景默认出口（可选）", Choices: targets}}
 	for current() && form(tray.hwnd, "多选线路新建组", hint, fields, "核对") {
 		i := fields[2].Selected
 		if !current() || i < 0 || i >= len(labels) {
@@ -422,7 +422,7 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 			draft.lineID = ids[i]
 			note = "固定出口 · " + labels[i]
 		}
-		target := fields[3].Selected
+		target := fields[4].Selected
 		if target < 0 || target >= len(targets) {
 			return
 		}

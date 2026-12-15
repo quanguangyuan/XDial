@@ -661,15 +661,15 @@ func TestLineBrowserGroupSceneWindows(t *testing.T) {
 			if forms == 2 {
 				return false
 			}
-			if len(f) != 4 || f[3].Selected != 0 || !strings.Contains(f[3].Choices[0], "仅建组") || !strings.Contains(f[3].Choices[2], "F2 第 2 项") {
+			if len(f) != 5 || !f[1].FilterNext || !f[3].FilterNext || f[4].Selected != 0 || !strings.Contains(f[4].Choices[0], "仅建组") || !strings.Contains(f[4].Choices[2], "F2 第 2 项") {
 				t.Fatal(mode)
 			}
 			f[0].Value = "New"
 			if mode != "none" {
-				f[3].Selected = 2
+				f[4].Selected = 2
 			}
 			if mode == "invalid" {
-				f[3].Selected = 3
+				f[4].Selected = 3
 			}
 			return true
 		}, func(body string) bool {

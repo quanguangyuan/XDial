@@ -7,18 +7,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type formField struct {
-	Label     string
-	Value     string
-	Choices   []string
-	Selected  int
-	ReadOnly  bool
-	Multiline bool
-	// A search field filters the following dropdown, never the stored value.
-	FilterNext bool
-	visible    []int
-}
-
 const (
 	formSave      = 1 // IDOK
 	formCancel    = 2 // IDCANCEL
@@ -217,7 +205,7 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					user32.NewProc("EndDialog").Call(hwnd, formCancel)
 				}
 			case w>>16 == 1 && i > 0 && formDraft[i-1].FilterNext: // CBN_SELCHANGE
-				enableFormSave(hwnd, rememberFilteredChoice(hwnd, i))
+				enableFormSave(hwnd, rememberFilteredChoice(hwnd, i) && filteredChoicesReady(formDraft))
 			default:
 				return 0
 			}
@@ -225,6 +213,9 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		switch w & 0xffff {
 		case formSave:
+			if !filteredChoicesReady(formDraft) {
+				return 1
+			}
 			if readForm(hwnd) {
 				result = formSave
 			}
