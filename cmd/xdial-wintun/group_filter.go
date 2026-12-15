@@ -70,7 +70,7 @@ func (c catalog) filterGroups(all []memberChoice, query string) []memberChoice {
 	return result
 }
 
-// A second search (including clearing it) must not widen the F5 selection.
+// A second search (including clearing it) must not widen the F3 or F5 selection.
 // Keep the original catalog for graph validation and stable ordinals.
 func scopeGroupOptions(opts memberOptions, rows []memberChoice) memberOptions {
 	allowed := map[string]int{}

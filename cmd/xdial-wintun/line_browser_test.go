@@ -354,3 +354,44 @@ func TestLineBrowserRemoveGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserScopedMemberships(t *testing.T) {
+	c := groupBrowserFixture(t)
+	rows := filterNumberedRows(c.lineChoices(), "River", nil, false)
+	if len(rows) != 1 || rows[0].id != "p" {
+		t.Fatal(rows)
+	}
+	opts := scopeGroupOptions(c.memberChoices(groupRow{}), rows)
+	if len(opts.available) != 1 || opts.available[0].ordinal != rows[0].ordinal || len(opts.blocked) != 0 {
+		t.Fatal(opts)
+	}
+	ids := chosenMembers(opts.available, map[string]bool{"p": true, "q": true})
+	if len(ids) != 1 || ids[0] != "p" {
+		t.Fatal(ids)
+	}
+	_, blocked := c.batchDestinations(ids)
+	if blocked["g"] == "" || blocked["draft"] != "" {
+		t.Fatal(blocked)
+	}
+	for _, e := range []catalogEdit{{op: "groupFromLines", name: "Filtered", lineID: "p", memberIDs: ids}, {op: "addMembers", id: "draft", memberIDs: ids}} {
+		next := editTestApply(t, groupBrowserLibrary(t), e)
+		editTestPreserved(t, next)
+		after, err := projectLibrary(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := after.groups[0]
+		if e.id == "" {
+			g = after.groups[len(after.groups)-1]
+		}
+		if strings.Join(g.members, ",") != "p" || !after.groups[2].followed || strings.Join(after.groups[2].members, ",") != "p,q" {
+			t.Fatal(g)
+		}
+	}
+	for _, query := range []string{"#0", "missing", "vpn free"} {
+		opts := scopeGroupOptions(c.memberChoices(groupRow{}), filterNumberedRows(c.lineChoices(), query, nil, false))
+		if len(opts.available) != 0 {
+			t.Fatal(query)
+		}
+	}
+}

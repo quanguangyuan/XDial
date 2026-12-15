@@ -511,7 +511,7 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 		tray.options.dir = ""
 		tray.quitting = false
 		step, forms, reviews, saves, reports := 0, 0, 0, 0, 0
-		createLineGroup(c, func(items []menuItem) int {
+		createLineGroup(c, c.lineChoices(), func(items []menuItem) int {
 			step++
 			switch step {
 			case 1, 3:
@@ -609,7 +609,7 @@ func TestLineBrowserGroupDirectWindows(t *testing.T) {
 	tray.quitting = false
 	tray.catalog = c
 	step, forms := 0, 0
-	createLineGroup(c, func(items []menuItem) int {
+	createLineGroup(c, c.lineChoices(), func(items []menuItem) int {
 		step++
 		switch step {
 		case 1:
@@ -650,7 +650,7 @@ func TestLineBrowserGroupSceneWindows(t *testing.T) {
 		tray.phase = trayIdle
 		tray.quitting = false
 		step, forms, saves := 0, 0, 0
-		createLineGroup(c, func(items []menuItem) int {
+		createLineGroup(c, c.lineChoices(), func(items []menuItem) int {
 			step++
 			if step == 1 {
 				return 7
@@ -896,7 +896,7 @@ func TestLineBrowserBatchAppendWindows(t *testing.T) {
 			tray.phase = trayOnline
 		}
 		step, searches, checks, saves := 0, 0, 0, 0
-		appendLinesToGroup(c, func(items []menuItem) int {
+		appendLinesToGroup(c, c.lineChoices(), func(items []menuItem) int {
 			step++
 			switch step {
 			case 1, 3:
@@ -1053,5 +1053,90 @@ func TestLineBrowserRemoveGroupWindows(t *testing.T) {
 		if checks != wantChecks || saves != wantSaves {
 			t.Fatal(mode, checks, saves)
 		}
+	}
+}
+
+func TestLineBrowserScopedGroupWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupBrowserFixture(t)
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	rows := filterNumberedRows(c.lineChoices(), "River", nil, false)
+	for _, create := range []bool{true, false} {
+		step, saves := 0, 0
+		menu := func(items []menuItem) int {
+			step++
+			switch step {
+			case 1, 2:
+				return 1
+			case 3:
+				if len(items) != 8 || !strings.Contains(items[7].title, "River") {
+					t.Fatal(items)
+				}
+				return 3
+			case 4:
+				return 0
+			case 5:
+				return 1
+			case 6:
+				if len(items) != 5 || !strings.Contains(items[4].title, "F5 第 1 组") {
+					t.Fatal(items)
+				}
+				return 4
+			}
+			t.Fatal("unexpected menu")
+			return -1
+		}
+		search := func(string) string {
+			if step == 1 {
+				return "missing"
+			}
+			return ""
+		}
+		confirm := func(body string) bool {
+			if !strings.Contains(body, "River") || strings.Contains(body, "vmess") {
+				t.Fatal(body)
+			}
+			return true
+		}
+		save := func(e catalogEdit) {
+			saves++
+			if strings.Join(e.memberIDs, ",") != "p" || !create && e.id != "draft" {
+				t.Fatal(e)
+			}
+		}
+		if create {
+			createLineGroup(c, rows, menu, search, func(_ uintptr, _, _ string, f []formField, _ string) bool {
+				f[0].Value = "Filtered"
+				if f[2].ordinals[0] != rows[0].ordinal {
+					t.Fatal("renumbered")
+				}
+				return true
+			}, confirm, func(e catalogEdit) error { save(e); return nil }, func(err error) { t.Fatal(err) })
+		} else {
+			appendLinesToGroup(c, rows, menu, search, func(string) string { return "#1 模式=空组" }, confirm, save)
+		}
+		if saves != 1 {
+			t.Fatal(saves)
+		}
+	}
+	for _, action := range []int{6, 7} {
+		step := 0
+		browseLines(c, false, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 1
+			}
+			if step == 2 {
+				if !items[action].disabled {
+					t.Fatal("empty scope enabled")
+				}
+				return action
+			}
+			t.Fatal("widened empty scope")
+			return -1
+		}, func(string) string { return "missing" }, nil)
 	}
 }

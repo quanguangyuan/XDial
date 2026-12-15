@@ -21,6 +21,10 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		if locked {
 			title = "连接期间只读 · 显示已保存的引用"
 		}
+		suffix := "…"
+		if query != "" {
+			suffix = fmt.Sprintf("（筛选结果 %d 条）…", len(rows))
+		}
 		items := []menuItem{
 			{title: title, disabled: true},
 			{title: fmt.Sprintf("搜索线路…（%d/%d）", len(rows), len(all))},
@@ -28,8 +32,8 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			{title: "新增 VPN 线路…", disabled: locked},
 			{title: "全部线路测速范围（仅预览）…"},
 			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0},
-			{title: "多选线路新建组…", disabled: locked || len(all) == 0},
-			{title: "多选线路加入已有组…", disabled: locked || len(all) == 0 || len(c.groups) == 0},
+			{title: "多选线路新建组" + suffix, disabled: locked || len(rows) == 0},
+			{title: "多选线路加入已有组" + suffix, disabled: locked || len(rows) == 0 || len(c.groups) == 0},
 		}
 		start := len(items)
 		for _, row := range rows {
@@ -58,11 +62,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			showLatencyScope("全部线路", c.latencyScope(all))
 			continue
 		case 7:
-			appendLinesToGroup(c, menu, search, groupSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
+			appendLinesToGroup(c, rows, menu, search, groupBrowserSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
 			return
 		case 6:
 			if !locked && tray.phase == phase && sample == previewOnly() {
-				createLineGroup(c, menu, search, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
+				createLineGroup(c, rows, menu, search, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
 			}
 			return
 		case 5:
@@ -469,15 +473,15 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 
 // Keep the selected IDs and their original F3 numbers together through the
 // searchable outlet form. Nothing is written until the final review.
-func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, confirm func(string) bool, save func(catalogEdit) error, report func(error)) {
-	phase, sample := tray.phase, previewOnly()
+func createLineGroup(c catalog, scope []memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, confirm func(string) bool, save func(catalogEdit) error, report func(error)) {
+	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
-		return tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && tray.catalog.revision == c.revision
+		return tray.options.dir == dir && tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	if !current() {
 		return
 	}
-	opts := c.memberChoices(groupRow{})
+	opts := scopeGroupOptions(c.memberChoices(groupRow{}), scope)
 	ids := chooseGroupMembers(opts, func(items []menuItem) int {
 		if !current() {
 			return -1
@@ -571,10 +575,10 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 	}
 }
 
-func appendLinesToGroup(c catalog, menu func([]menuItem) int, searchLine, searchGroup func(string) string, confirm func(string) bool, save func(catalogEdit)) {
-	phase, sample := tray.phase, previewOnly()
+func appendLinesToGroup(c catalog, scope []memberChoice, menu func([]menuItem) int, searchLine, searchGroup func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
-		return tray.canStart() && !tray.quitting && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return tray.options.dir == dir && tray.canStart() && !tray.quitting && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	pickCurrent := func(items []menuItem) int {
 		if current() {
@@ -584,15 +588,16 @@ func appendLinesToGroup(c catalog, menu func([]menuItem) int, searchLine, search
 		}
 		return -1
 	}
-	opts := c.memberChoices(groupRow{})
+	opts := scopeGroupOptions(c.memberChoices(groupRow{}), scope)
 	opts.createGroup = false
 	opts.appendGroup = true
 	var destination string
 	query := ""
 	ids := reviewGroupMembers(opts, pickCurrent, searchLine, func(ids []string) bool {
-		all, blocked := c.batchDestinations(ids)
+		_, blocked := c.batchDestinations(ids)
+		all := c.groupBrowserRows()
 		for current() {
-			rows := filterMembers(all, query, nil, false)
+			rows := c.filterGroups(all, query)
 			items := []menuItem{{title: fmt.Sprintf("追加 %d 项 · 选择已有线路组", len(ids)), disabled: true}, {title: "搜索目标组…"}, {title: "清除搜索", disabled: query == ""}, {title: "返回已选线路"}}
 			start := len(items)
 			for _, row := range rows {

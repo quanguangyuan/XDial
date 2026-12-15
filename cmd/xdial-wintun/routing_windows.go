@@ -303,7 +303,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.intervalLabel != "" {
 		verb = "设置"
 	}
-	if options.intervalLabel != "" || options.automaticGroups || options.reorder || options.replacement != "" {
+	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.reorder || options.replacement != "" {
 		filter = filterNumberedRows
 	}
 	for {
