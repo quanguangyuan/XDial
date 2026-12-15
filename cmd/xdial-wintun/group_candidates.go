@@ -23,6 +23,7 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
+	fixGroups                       bool
 	replacement                     string
 	sceneDefaults, groupReplacement bool
 	transfer, reorder               bool

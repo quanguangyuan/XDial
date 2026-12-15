@@ -244,7 +244,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return editManualRule(root, &p, sources, edit)
 	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "moveMembers", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
-	case "replaceAcrossGroups", "removeAcrossGroups":
+	case "replaceAcrossGroups", "removeAcrossGroups", "fixAcrossGroups":
 		return editAcrossGroups(root, &p, sources, edit)
 	case "transferMembers":
 		// Stage both validated edits in memory. The caller receives one final

@@ -104,3 +104,48 @@ func TestLineBrowserRemoveAcrossGroupsWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserFixedAcrossGroupsWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, _, target, _ := groupSlotsFixture(t)
+	for _, mode := range []string{"save", "cancel", "stale", "quit"} {
+		tray = saved
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		steps := []int{3, 0, 2, 4}
+		step, saves, confirms := 0, 0, 0
+		fixGroupSlots(c, target, func(items []menuItem) int {
+			if step >= len(steps) {
+				return 5
+			}
+			if step == 1 && !strings.Contains(items[0].title, "2 个组固定使用") {
+				t.Fatal(items)
+			}
+			i := steps[step]
+			step++
+			return i
+		}, nil, func(_, body string, _ uintptr) bool {
+			confirms++
+			if !strings.Contains(body, "1 个组将关闭自动选择") {
+				t.Fatal(body)
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "quit" {
+				tray.quitting = true
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "fixAcrossGroups" || len(e.groupSlots) != 2 || e.groupSlots["spare"].index != 1 || !e.groupSlots["auto"].automatic {
+				t.Fatal(e)
+			}
+		})
+		if confirms != 1 || (saves == 1) != (mode == "save") {
+			t.Fatal(mode, confirms, saves)
+		}
+	}
+}

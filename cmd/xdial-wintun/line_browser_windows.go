@@ -92,6 +92,9 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 						actions = append(actions, menuItem{title: "跨组替换此成员…"})
 					} else {
 						actions = append(actions, menuItem{title: "从多个组移除此成员…"})
+						if memberType(l.kind) && l.canStartScene() {
+							actions[7].title = "设为所在组的固定出口（可多选）…"
+						}
 						break
 					}
 				}
@@ -168,6 +171,10 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		case 7:
 			if memberType(l.kind) {
 				if !locked && tray.phase == phase && sample == previewOnly() {
+					if len(actions) > groupIndex+1 {
+						fixGroupSlots(c, rows[i-start], menu, groupSearch, message, changeOnce)
+						return
+					}
 					editLineGroup(c, rows[i-start], fixGroupOutlet, menu, groupSearch, nil, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
 				}
 				return

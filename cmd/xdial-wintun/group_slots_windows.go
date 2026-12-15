@@ -52,3 +52,28 @@ func removeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, se
 		return e, ok && reviewChangePages(pages, total, "确认跨组移除", summary, current, menu, notify)
 	})
 }
+
+func fixGroupSlots(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
+	}
+	if !current() || !c.line(target.id).canStartScene() {
+		return
+	}
+	reviewOutletBatch(c.fixedGroupOptions(target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+		e, pages, ok := c.fixedGroupDraft(target, ids)
+		if !ok {
+			return catalogEdit{}, false
+		}
+		automatic := 0
+		for _, slot := range e.groupSlots {
+			if slot.automatic {
+				automatic++
+			}
+		}
+		total := fmt.Sprintf("%d 个线路组", len(ids))
+		summary := fmt.Sprintf("将 %s 的固定出口设为 F3 #%d · %s。\n其中 %d 个组将关闭自动选择。保留成员顺序和测速参数，不连接或测速。\n确认全部保存？选“否”返回改选。", total, target.ordinal, reviewLabel(target.label), automatic)
+		return e, reviewChangePages(pages, total, "确认跨组固定出口", summary, current, menu, notify)
+	})
+}

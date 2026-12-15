@@ -181,3 +181,74 @@ func TestLineBrowserRemoveAcrossGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserFixedAcrossGroups(t *testing.T) {
+	_, lib, target, _ := groupSlotsFixture(t)
+	lib = strings.Replace(lib, `"profiles":[`, `"groupSources":{"spare":{"profileID":"local","followsMembers":true,"sourceMembers":["q","p"]}},"profiles":[`, 1)
+	lib = strings.Replace(lib, `"id":"auto"`, `"id":"auto","group_interval":"5m","group_url":"https://test.invalid/SENSITIVE"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := c.fixedGroupOptions(target)
+	if len(opts.available) != 2 || len(opts.blocked) != 2 || opts.available[0].ordinal != 2 || opts.available[1].ordinal != 3 || !strings.Contains(opts.blocked[0].label, "已是固定出口") {
+		t.Fatal(opts)
+	}
+	ids := []string{"spare", "auto"}
+	e, pages, ok := c.fixedGroupDraft(target, ids)
+	if !ok || len(pages) != 2 || !strings.Contains(pages[0], "从自动选择改为固定出口") || !strings.Contains(pages[1], "订阅成员不变") || strings.Contains(strings.Join(pages, ""), "SENSITIVE") || strings.Contains(strings.Join(pages, ""), "确认保存") {
+		t.Fatal(pages)
+	}
+	for _, bad := range [][]string{nil, {"auto", "auto"}, {"auto", "g"}, {"parent"}} {
+		if _, _, ok := c.fixedGroupDraft(target, bad); ok {
+			t.Fatal(bad)
+		}
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, e, trayView{phase: trayOnline}); err == nil {
+		t.Fatal("online write")
+	}
+	e.groupSlots["spare"] = groupSlot{0, "q", false}
+	if _, err = c.commit(store, e, trayView{}); err == nil {
+		t.Fatal("wrong position")
+	}
+	if data, err := store.Text(); err != nil || data != lib {
+		t.Fatal("partial write")
+	}
+	e.groupSlots["spare"] = groupSlot{1, "q", false}
+	stale := editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "auto", lineID: "q"})
+	editTestReject(t, stale, e)
+	if _, err = c.commit(store, e, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, text)
+	after, err := projectLibrary(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, g := range after.groups {
+		if strings.Join(g.members, ",") != strings.Join(c.groups[i].members, ",") || g.automatic || (g.id != "parent" && g.selected != "p") {
+			t.Fatal(g)
+		}
+	}
+	if !after.groups[2].followed || !after.groups[1].customURL || after.groups[1].interval != "5m" || !strings.Contains(text, `"sourceMembers":["q","p"]`) || after.automatic != c.automatic || after.active != c.active {
+		t.Fatal("lost settings")
+	}
+	editTestReject(t, text, e)
+}
