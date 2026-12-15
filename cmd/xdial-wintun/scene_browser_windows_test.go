@@ -47,3 +47,23 @@ func TestTraySceneBrowser(t *testing.T) {
 		t.Fatal("online selection")
 	}
 }
+
+func TestTraySceneMove(t *testing.T) {
+	c, err := projectLibrary(editFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := chooseSceneMove(c, "b", func(items []menuItem) int {
+		if !items[2].disabled || !strings.Contains(items[1].title, "第 1 项") {
+			t.Fatal(items)
+		}
+		return 1
+	})
+	if !ok || e.op != "sceneUp" || e.index != 1 || e.id != "b" {
+		t.Fatal(e)
+	}
+	c.mappings["a"] = mappingRow{remote: true}
+	if _, ok := chooseSceneMove(c, "b", func([]menuItem) int { return 1 }); ok {
+		t.Fatal("subscription displaced")
+	}
+}

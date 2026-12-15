@@ -31,12 +31,14 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 			title = "编辑场景 · 保存不切换场景"
 		} else if op == "copy" {
 			title = "复制本地场景 · 不切换场景"
+		} else if op == "move" {
+			title = "调整场景顺序 · 按完整列表移动，订阅场景位置固定"
 		} else if op == "remove" {
 			title = "删除场景 · 当前场景和订阅场景不可删除"
 		}
 		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}}
 		if op == "select" {
-			items = append(items, menuItem{title: "新建并选择场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2}, menuItem{title: "复制场景…", disabled: len(all) == 0})
+			items = append(items, menuItem{title: "新建并选择场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2}, menuItem{title: "复制场景…", disabled: len(all) == 0}, menuItem{title: "调整场景顺序…", disabled: len(all) < 2})
 		} else {
 			items = append(items, menuItem{title: "返回场景列表"})
 		}
@@ -71,7 +73,34 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 			op = "remove"
 		case 6:
 			op = "copy"
+		case 7:
+			op = "move"
 		}
 	}
 	return sceneChoice{}
+}
+
+func chooseSceneMove(c catalog, id string, menu func([]menuItem) int) (catalogEdit, bool) {
+	rows := c.sceneChoices()
+	for i, r := range rows {
+		if r.id != id || !c.sceneAllowed("move", id) {
+			continue
+		}
+		items := []menuItem{{title: fmt.Sprintf("%d. %s · 不切换当前场景", i+1, r.label), disabled: true}}
+		for n, j := range []int{i - 1, i + 1} {
+			label := []string{"上移", "下移"}[n]
+			disabled := j < 0 || j >= len(rows)
+			if !disabled {
+				label += fmt.Sprintf(" · 与第 %d 项交换 · %s", j+1, rows[j].label)
+				disabled = !c.sceneAllowed("move", rows[j].id)
+			}
+			items = append(items, menuItem{title: label, disabled: disabled})
+		}
+		a := menu(items)
+		if a < 1 || a > 2 || items[a].disabled {
+			break
+		}
+		return catalogEdit{op: []string{"sceneUp", "sceneDown"}[a-1], index: i, id: id}, true
+	}
+	return catalogEdit{}, false
 }

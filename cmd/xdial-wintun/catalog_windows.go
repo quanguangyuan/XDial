@@ -182,6 +182,10 @@ func catalogMenu(lines bool) {
 		}
 	case "edit":
 		showSceneForm(choice.scene)
+	case "move":
+		if edit, ok := chooseSceneMove(c, choice.scene.id, pick); ok && c.revision == tray.catalog.revision && tray.canStart() {
+			changeOnce(edit)
+		}
 	case "copy":
 		fields := []formField{{Label: "副本名称", Value: choice.scene.name + " 副本"}}
 		for actionForm(tray.hwnd, "复制场景 · "+c.sceneLabel(choice.scene), "沿用默认线路和规则映射，共享线路与规则。不复制自动匹配条件，不切换当前场景。", fields, "复制") {

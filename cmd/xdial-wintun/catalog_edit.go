@@ -134,6 +134,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "sceneUp", "sceneDown":
+		return moveScene(root, &p, sources, edit)
 	case "copyScene":
 		return copyScene(root, sources, edit)
 	case "activation":
