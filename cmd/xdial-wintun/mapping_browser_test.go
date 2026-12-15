@@ -307,3 +307,24 @@ func TestMappingBrowserPositionFilters(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMappingBrowserResourceNumbers(t *testing.T) {
+	c := ruleUseFixture()
+	labels := map[string]string{"east": "Same", "west": "Same"}
+	rows := c.mappingChoices("a", labels)
+	for i, want := range []string{"F8 #1 · 1 个条件 → F3 #1", "F8 #2 → F3 #2", "F8 #1 · 2 个条件 → F3 #2"} {
+		if !strings.Contains(rows[i].label, want) || strings.Contains(rows[i].label, "SENSITIVE") {
+			t.Fatal(rows[i])
+		}
+	}
+	if got := c.filterMappings("a", rows, "规则=#1 出口=#2"); len(got) != 1 || got[0] != rows[2] {
+		t.Fatal(got)
+	}
+	m := c.mappings["a"]
+	m.remote = false
+	c.mappings["a"] = m
+	_, body, ok := c.replacementDraft("a", rows, c.lineChoices()[0], []bindingTarget{{2, "east", "q"}})
+	if !ok || !strings.Contains(body, "改用 F3 #1") || !strings.Contains(body, "3. Same · F8 #1 · 2 个条件 → F3 #2") {
+		t.Fatal(body)
+	}
+}

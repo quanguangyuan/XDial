@@ -992,3 +992,13 @@ func TestMappingBrowserPositionFiltersWindows(t *testing.T) {
 		t.Fatal(edit)
 	}
 }
+
+func TestMappingBrowserNumbersWindows(t *testing.T) {
+	c := ruleUseFixture()
+	rows := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Same"})
+	for _, text := range []string{mappingConfirmation("test", rows, 2, 3), mappingRemovalSummary("test", rows, []bindingTarget{{2, "east", "q"}})} {
+		if !strings.Contains(text, "Same · F8 #1 · 2 个条件 → F3 #2") || strings.Contains(text, "SENSITIVE") {
+			t.Fatal(text)
+		}
+	}
+}

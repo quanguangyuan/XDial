@@ -15,18 +15,26 @@ type bindingTarget struct {
 // Repeated rule IDs can occur in imported conditions. Keep the original
 // position on each row, including when only one of those rows is visible.
 func (c catalog) mappingChoices(scene string, labels map[string]string) []memberChoice {
+	ruleNumbers, lineNumbers := c.mappingNumbers()
 	lines := make(map[string]string, len(c.lines))
 	for _, l := range c.lines {
-		lines[l.id] = l.label()
+		lines[l.id] = "F3 " + lineNumbers[l.id] + " · " + l.label()
 	}
 	bindings := c.mappings[scene].bindings
 	rows := make([]memberChoice, 0, len(bindings))
 	for i, b := range bindings {
 		desc := labels[b.rule]
+		if number := ruleNumbers[b.rule]; number != "" {
+			desc += " · F8 " + number
+		}
+		outlet := lines[b.line]
+		if outlet == "" {
+			outlet = "出口未找到"
+		}
 		if b.conditions > 0 {
 			desc += fmt.Sprintf(" · %d 个条件", b.conditions)
 		}
-		rows = append(rows, memberChoice{b.rule, desc + " → " + lines[b.line], i + 1})
+		rows = append(rows, memberChoice{b.rule, desc + " → " + outlet, i + 1})
 	}
 	return rows
 }
@@ -84,7 +92,7 @@ func (c catalog) mappingBatchDraft(sceneID string, target memberChoice, ids []st
 		return catalogEdit{}, "", false
 	}
 	var body strings.Builder
-	fmt.Fprintf(&body, "场景“%s”将追加 %d 条映射，统一使用 %d. %s。\n", scene, len(ids), target.ordinal, l.label())
+	fmt.Fprintf(&body, "场景“%s”将追加 %d 条映射，统一使用 F3 #%d · %s。\n", scene, len(ids), target.ordinal, l.label())
 	n := 0
 	for i, r := range c.rules {
 		if !chosen[r.id] {
@@ -147,7 +155,7 @@ func (c catalog) replacementDraft(sceneID string, all []memberChoice, target mem
 	if len(changes) > 8 {
 		fmt.Fprintf(&lines, "\n另有 %d 条", len(changes)-8)
 	}
-	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, l.label(), len(targets)-len(changes), lines.String())
+	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 F3 #%d · %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, l.label(), len(targets)-len(changes), lines.String())
 	return catalogEdit{op: "setBindings", id: sceneID, lineID: target.id, bindingTargets: changes}, body, true
 }
 

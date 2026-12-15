@@ -12,14 +12,7 @@ func (c catalog) filterMappings(sceneID string, all []memberChoice, query string
 		return filterNumberedRows(all, query, nil, false)
 	}
 	bindings := c.mappings[sceneID].bindings
-	rules := make(map[string]string, len(c.rules))
-	for i, r := range c.rules {
-		rules[r.id] = "#" + strconv.Itoa(i+1)
-	}
-	lines := make(map[string]string, len(c.lines))
-	for i, l := range c.lines {
-		lines[l.id] = "#" + strconv.Itoa(i+1)
-	}
+	rules, lines := c.mappingNumbers()
 	return filterCatalogRows(all, query, []string{"规则", "出口", "条件"}, func(row memberChoice, key, value string) bool {
 		if value == "" || row.ordinal < 1 || row.ordinal > len(bindings) {
 			return false
@@ -78,4 +71,17 @@ func (c catalog) mappingPositionFilter(sceneID string, original []memberChoice) 
 		}
 		return matchingRows(rows, nil, wanted, chosen, only)
 	}
+}
+
+// Both F6 labels and field filters use the unfiltered F8 and F3 lists.
+func (c catalog) mappingNumbers() (map[string]string, map[string]string) {
+	rules := make(map[string]string, len(c.rules))
+	for i, r := range c.rules {
+		rules[r.id] = "#" + strconv.Itoa(i+1)
+	}
+	lines := make(map[string]string, len(c.lines))
+	for i, l := range c.lines {
+		lines[l.id] = "#" + strconv.Itoa(i+1)
+	}
+	return rules, lines
 }
