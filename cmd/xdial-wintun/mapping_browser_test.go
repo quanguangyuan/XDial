@@ -222,3 +222,47 @@ func TestMappingBrowserStructuredFilters(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMappingBrowserScopedSave(t *testing.T) {
+	lib := routeFixture(t)
+	for _, id := range []string{"one", "two"} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", ruleID: id, lineID: "free"})
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := c.mappingChoices("b", nil)
+	scope := c.filterMappings("b", all, "#1,3")
+	if len(c.filterMappings("b", scope, "#2")) != 0 {
+		t.Fatal("search escaped selection")
+	}
+	var targets []bindingTarget
+	for _, row := range c.filterMappings("b", scope, "") {
+		i := row.ordinal - 1
+		b := c.mappings["b"].bindings[i]
+		targets = append(targets, bindingTarget{i, b.rule, b.line})
+	}
+	if len(targets) != 2 {
+		t.Fatal(targets)
+	}
+	for _, op := range []string{"removeBindings", "setBindings"} {
+		e := catalogEdit{op: op, id: "b", bindingTargets: targets}
+		if op == "setBindings" {
+			e.lineID = "g"
+		}
+		after, err := projectLibrary(editTestApply(t, lib, e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := after.mappings["b"].bindings
+		kept := c.mappings["b"].bindings[1]
+		if op == "removeBindings" {
+			if len(rows) != 1 || rows[0] != kept {
+				t.Fatal(rows)
+			}
+		} else if len(rows) != 3 || rows[1] != kept || rows[0].line != "g" || rows[2].line != "g" {
+			t.Fatal(rows)
+		}
+	}
+}

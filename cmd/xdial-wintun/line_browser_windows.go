@@ -335,7 +335,7 @@ func replaceLineMappings(c catalog, target memberChoice, menu func([]menuItem) i
 	}
 	all := c.mappingChoices(sc.id, labels)
 	var draft catalogEdit
-	chosen := reviewBindingBatch(c, sc, all, menu, findMapping, nil, l.id, func(rows []bindingTarget) bool {
+	chosen := reviewBindingBatch(c, sc, all, all, menu, findMapping, nil, l.id, func(rows []bindingTarget) bool {
 		if !current() {
 			return false
 		}

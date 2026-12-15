@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
+	action, _ := chooseMappingScope(c, sceneID, all, title, locked, fixed, menu, search)
+	return action
+}
+
 func TestTrayMappingBrowser(t *testing.T) {
 	saved := tray
 	defer func() { tray = saved }()
@@ -113,7 +118,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 		}
 	}
 	step, reviews := 0, 0
-	got := pickBindingBatch(c, sc, all, func(items []menuItem) int {
+	got := pickBindingBatch(c, sc, all, all, func(items []menuItem) int {
 		step++
 		switch step {
 		case 1:
@@ -141,7 +146,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 		t.Fatal(got)
 	}
 	step = 0
-	got = pickBindingBatch(c, sc, all, func([]menuItem) int {
+	got = pickBindingBatch(c, sc, all, all, func([]menuItem) int {
 		step++
 		if step == 1 {
 			return 5
@@ -160,7 +165,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 	tray.catalog = c
 	m.interleaved = true
 	c.mappings["s"] = m
-	pickBindingBatch(c, sc, all, func([]menuItem) int { t.Fatal("interleaved removal"); return -1 }, nil, func(string) bool { return true })
+	pickBindingBatch(c, sc, all, all, func([]menuItem) int { t.Fatal("interleaved removal"); return -1 }, nil, func(string) bool { return true })
 }
 
 func TestTrayBatchAddMappings(t *testing.T) {
@@ -642,7 +647,7 @@ func TestMappingBrowserBatchDraftWindows(t *testing.T) {
 				}
 				return previews == 2 || mode != "save" && mode != "discard"
 			}
-			editMappingBatch(c, sc, all, adding, menu, nil, form, notify, func(e catalogEdit) {
+			editMappingBatch(c, sc, all, all, adding, menu, nil, form, notify, func(e catalogEdit) {
 				saves++
 				if e.lineID != "new" {
 					t.Fatal(e)
@@ -759,7 +764,7 @@ func TestMappingBrowserStructuredWindows(t *testing.T) {
 	m.remote = false
 	c.mappings["a"] = m
 	step = 0
-	targets := reviewBindingBatch(c, c.scene("a"), all, func(items []menuItem) int {
+	targets := reviewBindingBatch(c, c.scene("a"), all, all, func(items []menuItem) int {
 		step++
 		switch step {
 		case 1:
@@ -776,5 +781,85 @@ func TestMappingBrowserStructuredWindows(t *testing.T) {
 	}, func(string) string { return "规则=#1" }, nil, "p", nil)
 	if len(targets) != 1 || targets[0] != (bindingTarget{2, "east", "q"}) {
 		t.Fatal(targets)
+	}
+}
+
+func TestMappingBrowserBatchScopeWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	sc := c.scene("a")
+	m := c.mappings[sc.id]
+	m.remote = false
+	c.mappings[sc.id] = m
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	all := c.mappingChoices(sc.id, map[string]string{"east": "Match", "west": "Hidden"})
+	for _, action := range []int{4, 5} {
+		step := 0
+		result, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 1
+			}
+			return action
+		}, func(string) string { return "规则=#1" })
+		if result != len(all)+action-3 || len(scope) != 2 || scope[1].ordinal != 3 {
+			t.Fatal(result, scope)
+		}
+		step = 0
+		menu := func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if !strings.Contains(items[0].title, "2/3") {
+					t.Fatal(items)
+				}
+				return 2
+			case 2:
+				if len(items) != 10 || !strings.HasPrefix(items[9].title, "3.") {
+					t.Fatal(items)
+				}
+				return 3
+			case 3:
+				if len(items) != 11 || !strings.HasPrefix(items[9].title, "1.") || !strings.HasPrefix(items[10].title, "3.") {
+					t.Fatal(items)
+				}
+				return 5
+			case 4:
+				return 1
+			}
+			return -1
+		}
+		search := func(string) string { return "条件=2" }
+		var targets []bindingTarget
+		if action == 5 {
+			targets = pickBindingBatch(c, sc, all, scope, menu, search, func(body string) bool {
+				if !strings.Contains(body, "保留 1 条") || strings.Contains(body, "Hidden") || strings.Contains(body, "清空") {
+					t.Fatal(body)
+				}
+				return true
+			})
+		} else {
+			targets = reviewBindingBatch(c, sc, all, scope, menu, search, nil, "", nil)
+		}
+		if len(targets) != 2 || targets[0].index != 0 || targets[1].index != 2 {
+			t.Fatal(targets)
+		}
+	}
+	step := 0
+	i, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if !items[4].disabled || !items[5].disabled {
+			t.Fatal(items)
+		}
+		return 5
+	}, func(string) string { return "#99" })
+	if i != -1 || len(scope) != 0 {
+		t.Fatal(i, scope)
 	}
 }

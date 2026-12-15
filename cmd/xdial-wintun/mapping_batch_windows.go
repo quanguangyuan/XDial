@@ -6,14 +6,14 @@ import (
 )
 
 func chooseBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string) []bindingTarget {
-	return pickBindingBatch(c, sc, all, menu, search, nil)
+	return pickBindingBatch(c, sc, all, all, menu, search, nil)
 }
 
-func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool) []bindingTarget {
-	return reviewBindingBatch(c, sc, all, menu, search, confirmRemoval, "", nil)
+func pickBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool) []bindingTarget {
+	return reviewBindingBatch(c, sc, all, scope, menu, search, confirmRemoval, "", nil)
 }
 
-func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool, outlet string, review func([]bindingTarget) bool) []bindingTarget {
+func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool, outlet string, review func([]bindingTarget) bool) []bindingTarget {
 	m := c.mappings[sc.id]
 	removing := confirmRemoval != nil
 	if m.remote || removing && m.interleaved || len(all) != len(m.bindings) {
@@ -30,15 +30,20 @@ func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 	if outlet != "" {
 		action = "预览更换 %d 条映射…"
 		title = "改用 " + c.line(outlet).label()
-		all = c.differentMappings(sc.id, outlet, all)
-		if len(all) == 0 {
-			return nil
-		}
+		scope = c.differentMappings(sc.id, outlet, all)
+	}
+	// Only the nested search operates on the F6 results. Previews and
+	// remaining counts still need the original, unfiltered positions.
+	if len(scope) == 0 {
+		return nil
+	}
+	if len(scope) < len(all) {
+		title += fmt.Sprintf(" · 可选 %d/%d 条", len(scope), len(all))
 	}
 	selected := map[int]bool{}
 	query, only := "", false
 	for current() {
-		rows := c.filterMappings(sc.id, all, query)
+		rows := c.filterMappings(sc.id, scope, query)
 		items := []menuItem{
 			{title: title + " · " + c.sceneLabel(sc), disabled: true},
 			{title: fmt.Sprintf(action, len(selected)), disabled: len(selected) == 0},
@@ -124,7 +129,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 
 // Keep the draft inside this one menu session. Returning from either dialog
 // reuses the selected original rows. Only the last accepted preview can save.
-func editMappingBatch(c catalog, sc sceneRow, all []memberChoice, adding bool, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+func editMappingBatch(c catalog, sc sceneRow, all, scope []memberChoice, adding bool, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
@@ -181,7 +186,7 @@ func editMappingBatch(c catalog, sc sceneRow, all []memberChoice, adding bool, m
 	if adding {
 		reviewRuleBatch(c, sc, menu, search, func(ids []string) bool { return review(ids, nil) })
 	} else {
-		reviewBindingBatch(c, sc, all, menu, search, nil, "", func(targets []bindingTarget) bool { return review(nil, targets) })
+		reviewBindingBatch(c, sc, all, scope, menu, search, nil, "", func(targets []bindingTarget) bool { return review(nil, targets) })
 	}
 	if accepted.op != "" && current() {
 		save(accepted)

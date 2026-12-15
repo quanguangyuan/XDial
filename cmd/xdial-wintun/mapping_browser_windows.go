@@ -30,7 +30,7 @@ func numberedSearch(query, title, label string) string {
 }
 
 // Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default, 5 for batch reorder.
-func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
+func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) (int, []memberChoice) {
 	query := ""
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
@@ -44,8 +44,8 @@ func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, 
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
 			{title: "清除搜索", disabled: query == ""},
 			{title: "添加规则映射…", disabled: locked || fixed},
-			{title: "批量更换出口…", disabled: locked || len(all) < 2},
-			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2},
+			{title: "批量更换出口…", disabled: locked || len(all) < 2 || len(rows) == 0},
+			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
 			{title: "批量添加映射…", disabled: locked || fixed || len(c.rules) == 0},
 			{title: "批量调整映射顺序…", disabled: locked || fixed || len(all) < 2},
 		}
@@ -66,24 +66,24 @@ func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, 
 		}
 		switch i {
 		case 0:
-			return len(all) + 4
+			return len(all) + 4, nil
 		case 1:
 			query = search(query)
 		case 2:
 			query = ""
 		case 7:
-			return len(all) + 5
+			return len(all) + 5, nil
 		case 3, 4, 5, 6:
 			if tray.canStart() && !tray.quitting {
-				return len(all) + i - 3
+				return len(all) + i - 3, rows
 			}
-			return -1
+			return -1, nil
 		default:
 			// Read-only rows lead directly to the inspector, never the editor.
-			return rows[i-start].ordinal - 1
+			return rows[i-start].ordinal - 1, nil
 		}
 	}
-	return -1
+	return -1, nil
 }
 
 func mappingConfirmation(scene string, all []memberChoice, i, action int) string {
