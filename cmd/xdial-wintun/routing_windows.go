@@ -90,7 +90,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: "选取成员另存为新组…", disabled: fixed || len(all) == 0},
 			{title: "设为场景默认出口…", disabled: locked || !canBind},
 			{title: "查看全部关联场景…"},
-			{title: "移动成员到其他组…", disabled: fixed || len(all) == 0 || len(c.groups) < 2 || len(all) == 1 && g.referenced}, {},
+			{title: "移动成员到其他组…", disabled: fixed || len(all) == 0 || len(c.groups) < 2 || len(all) == 1 && g.referenced},
+			{title: "批量调整成员顺序…", disabled: fixed || len(all) < 2}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -132,6 +133,12 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 14:
 			showGroupSelection(c, g, pick, memberSearch, func(body string) bool { return message("核对新组成员", body, 0x134) }, actionForm, applyChange, showError)
 			return
+		case 18:
+			edit, ok := chooseMemberReorder(c, g, all, pick, memberSearch, confirmOutlet)
+			if !ok {
+				return
+			}
+			e = edit
 		case 13, 17:
 			copyEdit, ok := chooseMemberTransfer(c, g, i == 17, pick, groupSearch, memberSearch, confirmOutlet)
 			if !ok {
@@ -295,6 +302,12 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		if options.transfer {
 			confirm = fmt.Sprintf("预览移动 %d 项到 %s…", len(chosen), options.copyTo)
 		}
+		if options.reorder {
+			confirm = fmt.Sprintf("为 %d 项选择插入位置…", len(chosen))
+			if len(chosen) == len(all) {
+				confirm = "请至少留一项作为位置参照"
+			}
+		}
 		if options.appendGroup {
 			confirm = fmt.Sprintf("为 %d 项选择已有线路组…", len(chosen))
 		}
@@ -314,7 +327,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			confirm = "使用中的组至少保留一项"
 		}
 		items := []menuItem{
-			{title: confirm, disabled: len(chosen) == 0 || full},
+			{title: confirm, disabled: len(chosen) == 0 || full || options.reorder && len(chosen) == len(all)},
 			{title: fmt.Sprintf("搜索…（可选 %d/%d）", len(rows), len(all))},
 			{title: "仅看已选", checked: selectedOnly},
 			{title: "全选当前结果", disabled: len(rows) == 0 || selectedOnly},

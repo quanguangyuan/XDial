@@ -279,6 +279,15 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 			group["type"] = editJSON(config.LineTypeSelector)
 		}
 		group["group_members"] = editJSON(kept)
+	case "moveMembers":
+		next, ok := reorderMembers(members, e.memberIDs, e.toMember, e.toIndex)
+		if !ok {
+			return "", errChanged
+		}
+		if line.Type == config.LineTypeSelector && line.GroupDefault == "" && next[0] != members[0] {
+			group["group_default"] = editJSON(members[0])
+		}
+		group["group_members"] = editJSON(next)
 	case "memberUp", "memberDown", "moveMember":
 		if j < 0 {
 			return "", errors.New("成员不存在")

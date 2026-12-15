@@ -1004,3 +1004,88 @@ func TestGroupBrowserTransferWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserReorderWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	_, c := transferFixture(t)
+	for _, mode := range []string{"before", "end", "cancel", "back", "stale", "phase", "quit", "sample", "followed", "locked"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		g := c.groups[0]
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		if mode == "followed" {
+			g.followed = true
+		}
+		step, checks, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if items[18].disabled != (mode == "locked" || mode == "followed") {
+					t.Fatal(mode)
+				}
+				return 18
+			case 2:
+				return 9
+			case 3:
+				return 7
+			case 4:
+				return 0
+			case 5:
+				if len(items) != 6 || items[5].disabled || !strings.Contains(items[5].title, "原第 2 项") {
+					t.Fatal(items)
+				}
+				if mode == "back" {
+					return 4
+				}
+				if mode == "end" {
+					return 3
+				}
+				return 5
+			case 6:
+				if !items[2].checked || !items[7].checked || !items[8].checked {
+					t.Fatal(items)
+				}
+				return 5
+			}
+			t.Fatal(step)
+			return -1
+		}, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "固定出口不变") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "phase":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "moveMembers" || e.id != "src" || !slices.Equal(e.memberIDs, []string{"direct", "p"}) || mode == "before" && e.toMember != "q" || mode == "end" && e.toIndex != -1 {
+				t.Fatal(mode)
+			}
+		})
+		wantChecks, wantSaves := 1, 0
+		switch mode {
+		case "before", "end":
+			wantSaves = 1
+		case "back", "followed", "locked":
+			wantChecks = 0
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}

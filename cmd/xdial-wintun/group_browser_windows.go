@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -264,4 +265,82 @@ func showGroupSelection(c catalog, g groupRow, menu func([]menuItem) int, search
 	}
 	hint := fmt.Sprintf("复制 %d 项，使用默认测速地址。%s", len(ids), c.groupSelectionNote(g, ids))
 	showCopyForm(c, catalogEdit{op: "copyGroupSelection", id: g.id, memberIDs: ids, name: c.groupCopyName(g.id)}, title, hint, errGroupCopyName, form, save, report)
+}
+
+func chooseMemberReorder(c catalog, g groupRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	if g.followed || len(all) < 2 || len(all) != len(g.members) {
+		return catalogEdit{}, false
+	}
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return tray.canStart() && !tray.quitting && phase == tray.phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	pick := func(items []menuItem) int {
+		if current() {
+			if i := menu(items); current() {
+				return i
+			}
+		}
+		return -1
+	}
+	var edit catalogEdit
+	ids := reviewGroupMembers(memberOptions{available: all, reorder: true}, pick, search, func(ids []string) bool {
+		selected := map[string]bool{}
+		for _, id := range ids {
+			selected[id] = true
+		}
+		var remaining []memberChoice
+		for _, r := range all {
+			if !selected[r.id] {
+				remaining = append(remaining, r)
+			}
+		}
+		after := slices.Index(g.members, ids[0]) + len(ids)
+		contiguous := after >= len(ids) && after <= len(g.members) && slices.Equal(g.members[after-len(ids):after], ids)
+		query := ""
+		for current() {
+			rows := filterMembers(remaining, query, nil, false)
+			items := []menuItem{{title: groupTitle(c.line(g.id)) + " · 选择插入位置", disabled: true}, {title: "搜索参照成员…"}, {title: "清除搜索", disabled: query == ""}, {title: "移到末尾", disabled: contiguous && after == len(all)}, {title: "返回已选成员"}}
+			start := len(items)
+			for _, r := range rows {
+				items = append(items, menuItem{title: fmt.Sprintf("移到原第 %d 项之前 · %s", r.ordinal, r.label), disabled: contiguous && r.ordinal == after+1})
+			}
+			if len(rows) == 0 {
+				items = append(items, menuItem{title: "没有匹配的成员", disabled: true})
+			}
+			i := pick(items)
+			if i < 0 || i >= len(items) || items[i].disabled || i == 4 {
+				return false
+			}
+			switch i {
+			case 1:
+				query = search(query)
+				continue
+			case 2:
+				query = ""
+				continue
+			}
+			var anchor memberChoice
+			if i >= start {
+				anchor = rows[i-start]
+			}
+			next, ok := reorderMembers(g.members, ids, anchor.id, anchor.ordinal-1)
+			if !ok {
+				return false
+			}
+			first := slices.Index(next, ids[0]) + 1
+			note := "保留自动选择，不启动测速。"
+			if !g.automatic {
+				note = "固定出口不变 · " + c.line(g.selected).label()
+			}
+			body := memberReviewList(fmt.Sprintf("%s · %s\n按原顺序移至第 %d 至 %d 项。\n", groupTitle(c.line(g.id)), items[i].title, first, first+len(ids)-1), all, ids) + "\n\n" + note + "\n确认调整顺序？"
+			if !confirm(body) || !current() {
+				return false
+			}
+			edit = catalogEdit{op: "moveMembers", id: g.id, memberIDs: ids, toMember: anchor.id, toIndex: anchor.ordinal - 1}
+			return true
+		}
+		return false
+	})
+	return edit, len(ids) > 0 && current()
 }

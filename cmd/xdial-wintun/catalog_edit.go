@@ -153,7 +153,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule", "copyRule":
 		return editManualRule(root, &p, sources, edit)
-	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "replaceMember", "chooseMember":
+	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "moveMembers", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "transferMembers":
 		// Stage both validated edits in memory. The caller receives one final

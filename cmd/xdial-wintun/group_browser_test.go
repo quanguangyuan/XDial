@@ -641,3 +641,44 @@ func TestGroupBrowserTransferMembers(t *testing.T) {
 	e.targetGroupID = "g"
 	editTestReject(t, lib, e)
 }
+
+func TestGroupBrowserReorder(t *testing.T) {
+	all := []string{"a", "b", "c", "d", "e"}
+	for _, tc := range []struct {
+		ids    []string
+		before string
+		index  int
+		want   string
+	}{
+		{[]string{"b", "d"}, "a", 0, "bdace"}, {[]string{"b", "d"}, "c", 2, "abdce"}, {[]string{"a", "d"}, "", -1, "bcead"}, {[]string{"b", "d"}, "b", 1, ""}, {[]string{"d", "b"}, "a", 0, ""}, {[]string{"b", "b"}, "", -1, ""}, {[]string{"a"}, "c", 1, ""}, {[]string{"a"}, "b", 1, ""}, {[]string{"a"}, "", 0, ""}, {[]string{"e"}, "", -1, ""},
+	} {
+		got, ok := reorderMembers(all, tc.ids, tc.before, tc.index)
+		if ok != (tc.want != "") || strings.Join(got, "") != tc.want || strings.Join(all, "") != "abcde" {
+			t.Fatal(tc, got)
+		}
+	}
+	lib, _ := transferFixture(t)
+	e := catalogEdit{op: "moveMembers", id: "src", memberIDs: []string{"direct", "p"}, toIndex: 1, toMember: "q"}
+	next := editTestApply(t, lib, e)
+	editTestPreserved(t, next)
+	g := editTestProfile(t, next).FindLine("src")
+	if g.GroupDefault != "" || strings.Join(g.GroupMembers, ",") != "direct,p,q" {
+		t.Fatal("unexpected implicit choice")
+	}
+	editTestReject(t, next, e)
+	e.toMember = ""
+	e.toIndex = -1
+	next = editTestApply(t, lib, e)
+	g = editTestProfile(t, next).FindLine("src")
+	if g.GroupDefault != "direct" || strings.Join(g.GroupMembers, ",") != "q,direct,p" {
+		t.Fatal("lost implicit choice")
+	}
+	e.id = "g"
+	e.memberIDs = []string{"p"}
+	editTestReject(t, groupBrowserLibrary(t), e)
+	auto := editTestApply(t, routeFixture(t), catalogEdit{op: "chooseMember", id: "g"})
+	c, err := projectLibrary(editTestApply(t, auto, e))
+	if err != nil || !c.groups[0].automatic || !slices.Equal(c.groups[0].members, []string{"q", "p"}) {
+		t.Fatal(err)
+	}
+}
