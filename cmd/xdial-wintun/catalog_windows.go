@@ -155,11 +155,15 @@ func catalogMenu(lines bool) {
 	}
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
+	if lines {
+		browseLines(tray.catalog, !tray.canStart(), pick, memberSearch)
+		return
+	}
 	if tray.phase == trayOnline && tray.options.rules {
 		message("当前网段策略", tray.catalog.description()+"\n\n本次使用场景网段顺序，仅接管指定地址。直连将被阻断。请先断开再切换场景。", 0x40)
 		return
 	}
-	if !lines && tray.phase == trayOnline {
+	if tray.phase == trayOnline {
 		onlineSceneMenu()
 		return
 	}
@@ -168,43 +172,6 @@ func catalogMenu(lines bool) {
 		return
 	}
 	c := tray.catalog
-	if lines {
-		var items []menuItem
-		for i, l := range c.lines {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处引用", i+1, l.label(), l.refs), checked: l.id == c.selected().id})
-		}
-		items = append(items, menuItem{}, menuItem{title: "新增 VPN 线路…", disabled: c.remoteEditor}, menuItem{title: "全部线路测速范围（仅预览）…"})
-		i := pick(items)
-		if i < 0 {
-			return
-		}
-		if i == len(c.lines)+1 {
-			showVPNForm(lineRow{})
-			return
-		}
-		if i == len(c.lines)+2 {
-			rows := make([]memberChoice, 0, len(c.lines))
-			for _, l := range c.lines {
-				rows = append(rows, memberChoice{id: l.id})
-			}
-			showLatencyScope("全部线路", c.latencyScope(rows))
-			return
-		}
-		l := c.lines[i]
-		if l.kind != "vpn" || l.remote {
-			message("线路信息", fmt.Sprintf("引用次数　%d\n\n%s", l.refs, c.latencyExit(l.id).description()), 0x40)
-			return
-		}
-		action := pick([]menuItem{{title: "编辑 VPN 线路…"}, {title: "删除线路…", disabled: l.refs > 0 || l.protected}, {title: "单条出口预览…"}})
-		if action == 2 {
-			message("单条出口预览", c.latencyExit(l.id).description(), 0x40)
-		} else if action == 0 {
-			showVPNForm(l)
-		} else if action == 1 && message("删除线路", "确定删除未使用的线路“"+l.name+"”？", 0x134) {
-			changeOnce(catalogEdit{op: "removeVPN", id: l.id})
-		}
-		return
-	}
 	var items []menuItem
 	for i, sc := range c.scenes {
 		items = append(items, menuItem{title: fmt.Sprintf("%d. %s　%s", i+1, sc.name, c.summary(sc)), checked: sc.id == c.active})

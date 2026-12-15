@@ -1,0 +1,41 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+func TestLineBrowserReferences(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), "\"profiles\":[", "\"profiles\":["+editRemote+",", 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, expected := range map[string]string{"free": "订阅 1", "other": "映射 1", "p": "固定出口", "q": "成员 2"} {
+		if c.line(id).refs != 1 || !strings.Contains(fmt.Sprint(c.lineUses[id]), expected) {
+			t.Fatal(id, c.lineUses[id])
+		}
+	}
+	if len(c.lineUses["direct"]) != 3 || strings.Contains(fmt.Sprint(c.lineUses), "SENSITIVE") {
+		t.Fatal("expected two defaults and one URL rule, labels only")
+	}
+	if len(filterMembers(c.lineChoices(), "one.invalid", nil, false)) != 0 {
+		t.Fatal("matched endpoint")
+	}
+	p := config.Profile{RuleSets: []config.RuleSet{{ID: "r", Name: "Root", Conditions: []config.RuleSet{{Type: config.RuleSetTypeURL, URL: "https://test.invalid/SENSITIVE", FetchLineID: "nested"}}}}}
+	uses := lineReferences(&p, nil)
+	if len(uses) != 1 || len(uses["nested"]) != 1 || uses["nested"][0] != "规则 1 · Root · 条件 1 · 下载线路" {
+		t.Fatal(uses)
+	}
+}
+
+func TestLineBrowserFilteredIdentity(t *testing.T) {
+	c := catalog{lines: []lineRow{{id: "east", kind: config.LineTypeVPN, source: "East", name: "Same", enabled: true}, {id: "west", kind: config.LineTypeVPN, name: "Same", source: "West", enabled: true}}}
+	rows := filterMembers(c.lineChoices(), "WEST  same vpn", nil, false)
+	if len(rows) != 1 || rows[0].id != "west" || rows[0].ordinal != 2 || c.latencyScope(rows).connection != 1 || c.latencyScope(c.lineChoices()).connection != 2 {
+		t.Fatal(rows)
+	}
+}

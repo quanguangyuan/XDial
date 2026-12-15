@@ -28,6 +28,7 @@ type sceneRow struct {
 type catalog struct {
 	automatic, hasWifi bool
 	routingCatalog
+	lineUses     map[string][]string
 	lines        []lineRow
 	scenes       []sceneRow
 	active       string
@@ -119,13 +120,8 @@ func projectLibrary(lib string) (catalog, error) {
 	if err := c.projectRouting(lib, p); err != nil {
 		return catalog{}, errLibrary
 	}
-	refs := map[string]int{}
 	for _, sc := range p.Scenarios {
 		row := sceneRow{id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
-		refs[sc.DefaultLineID]++
-		for _, b := range sc.Bindings {
-			refs[b.LineID]++
-		}
 		// Match the same selection order as the worker, including VPN bindings.
 		single := *p
 		single.Scenarios = []config.Scenario{sc}
@@ -136,15 +132,7 @@ func projectLibrary(lib string) (catalog, error) {
 		c.scenes = append(c.scenes, row)
 	}
 	for _, l := range p.Lines {
-		for _, id := range l.GroupMembers {
-			refs[id]++
-		}
-	}
-	for _, r := range p.RuleSets {
-		refs[r.EffectiveFetchLineID()]++
-	}
-	for _, l := range p.Lines {
-		row := lineRow{standalone: standaloneCandidate(&l), id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
+		row := lineRow{standalone: standaloneCandidate(&l), id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: len(c.lineUses[l.ID])}
 		if owner, ok := owners[l.IdentityProfileID]; ok {
 			row.source = safeLabel(owner.Name)
 			row.remote = owner.Remote

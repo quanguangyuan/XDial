@@ -44,6 +44,7 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 		return errLibrary
 	}
 	c.automatic = src.RuntimeMetadata.Automatic
+	c.lineUses = lineReferences(p, src.Profiles)
 	names := map[string]string{}
 	local := map[string]bool{}
 	refs := ruleReferences(p)
