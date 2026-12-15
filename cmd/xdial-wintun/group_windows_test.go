@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -46,9 +47,9 @@ func TestRouteMemberPreviewReadOnly(t *testing.T) {
 		locked, followed, enabled bool
 		disabled                  []bool
 	}{
-		{true, false, true, []bool{true, true, true, true, false}},
-		{false, true, true, []bool{false, true, true, true, false}},
-		{false, false, false, []bool{true, false, false, false, false}},
+		{true, false, true, []bool{true, true, true, true, false, true}},
+		{false, true, true, []bool{false, true, true, true, false, true}},
+		{false, false, false, []bool{true, false, false, false, false, false}},
 	} {
 		items := groupMemberActions(tc.locked, tc.followed, tc.enabled, 1, 3)
 		if len(items) != len(tc.disabled) {
@@ -154,5 +155,65 @@ func TestRouteRemoveMenu(t *testing.T) {
 		return 0
 	}, nil) != nil {
 		t.Fatal("accepted empty group")
+	}
+}
+
+func TestRouteMemberMoveMenu(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.catalog = c
+	tray.phase = trayIdle
+	g := c.groups[0]
+	g.members = []string{"p", "q", "direct"}
+	all := []memberChoice{{"p", "Same East", 1}, {"q", "Hidden", 2}, {"direct", "Same West", 3}}
+	if !groupMemberActions(false, false, true, 0, 1)[5].disabled {
+		t.Fatal("single member")
+	}
+	step, checks := 0, 0
+	move, ok := chooseMemberMove(c, g, all, 0, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			if !items[3].disabled {
+				t.Fatal("same position enabled")
+			}
+			return 1
+		}
+		if step > 3 || len(items) != 4 || !strings.Contains(items[3].title, "第 3 条") {
+			t.Fatal(items)
+		}
+		return 3
+	}, func(string) string { return "same west" }, func(body string) bool {
+		checks++
+		if !strings.Contains(body, "固定出口不变") || !strings.Contains(body, "第 3 条之后") || !strings.Contains(body, "Same East") || !strings.Contains(body, "Same West") {
+			t.Fatal(body)
+		}
+		return checks == 2
+	})
+	if !ok || move.op != "moveMember" || move.id != "g" || move.index != 0 || move.lineID != "p" || move.toIndex != 2 || move.toMember != "direct" {
+		t.Fatal(move)
+	}
+	g.followed = true
+	if _, ok = chooseMemberMove(c, g, all, 0, nil, nil, nil); ok {
+		t.Fatal("followed group")
+	}
+	g.followed = false
+	g.automatic = true
+	for _, invalidate := range []func(){func() { tray.catalog.revision[0]++ }, func() { tray.phase = trayOnline }, func() { tray.quitting = true }} {
+		tray.phase = trayIdle
+		tray.catalog = c
+		tray.quitting = false
+		if _, ok = chooseMemberMove(c, g, all, 2, func([]menuItem) int { return 3 }, nil, func(body string) bool {
+			if !strings.Contains(body, "保留自动选择") || !strings.Contains(body, "第 1 条之前") {
+				t.Fatal(body)
+			}
+			invalidate()
+			return true
+		}); ok {
+			t.Fatal("invalidated move")
+		}
 	}
 }

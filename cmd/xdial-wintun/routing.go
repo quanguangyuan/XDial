@@ -203,7 +203,7 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 			group["type"] = editJSON(config.LineTypeSelector)
 		}
 		group["group_members"] = editJSON(kept)
-	case "memberUp", "memberDown":
+	case "memberUp", "memberDown", "moveMember":
 		if j < 0 {
 			return "", errors.New("成员不存在")
 		}
@@ -212,7 +212,17 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		if selected == "" && line.Type == config.LineTypeSelector {
 			selected = members[0]
 		}
-		if !moveOne(members, j, e.op == "memberUp") {
+		to := j + 1
+		switch e.op {
+		case "memberUp":
+			to = j - 1
+		case "moveMember":
+			to = e.toIndex
+			if j != e.index || to < 0 || to >= len(members) || members[to] != e.toMember {
+				return "", errChanged
+			}
+		}
+		if !moveTo(members, j, to) {
 			return "", errors.New("无法移动此成员")
 		}
 		if selected != "" {

@@ -634,3 +634,74 @@ func TestRouteMappingMove(t *testing.T) {
 		t.Fatal("reverse move")
 	}
 }
+
+func TestRouteMemberMove(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), "\"lines\":[", "\"lines\":[{\"id\":\"z\",\"type\":\"trojan\",\"enabled\":true},", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: "g", lineID: "z"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", lineID: "g", ruleID: "one"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	move := func(i int, id string, j int, to string) catalogEdit {
+		return catalogEdit{op: "moveMember", id: "g", index: i, lineID: id, toIndex: j, toMember: to}
+	}
+	down := move(0, "p", 2, "z")
+	up := move(2, "p", 0, "q")
+	for _, e := range []catalogEdit{move(0, "p", 0, "p"), move(0, "p", -1, "z"), move(0, "p", 3, "z"), move(0, "q", 2, "z"), move(0, "p", 2, "q"), move(1, "missing", 2, "z")} {
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("accepted invalid move")
+		}
+	}
+	followed := strings.Replace(lib, "\"profiles\":[", "\"groupSources\":{\"g\":{\"profileID\":\"local\",\"followsMembers\":true,\"sourceMembers\":[\"p\",\"q\",\"z\"]}},\"profiles\":[", 1)
+	editTestReject(t, followed, down)
+	if _, err = c.commit(store, down, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if data, e := store.Text(); e != nil || data != lib {
+		t.Fatal("invalid move wrote to store")
+	}
+	if _, err = c.commit(store, down, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, down, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	after, err := projectLibrary(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := editTestProfile(t, data).FindLine("g")
+	if !slices.Equal(group.GroupMembers, []string{"q", "z", "p"}) || group.GroupDefault != "p" || group.GroupURL != "https://test.invalid/SENSITIVE" || !strings.Contains(data, "\"more\":9007199254740993") || after.latencyExit("g").description() != c.latencyExit("g").description() {
+		t.Fatal("implicit outlet or settings changed")
+	}
+	if !slices.Equal(after.mappings["a"].bindings, c.mappings["a"].bindings) || !after.groups[0].referenced || after.line("p").refs != c.line("p").refs {
+		t.Fatal("lost references")
+	}
+	for _, id := range []string{"z", ""} {
+		next := editTestApply(t, data, catalogEdit{op: "chooseMember", id: "g", lineID: id})
+		next = editTestApply(t, next, up)
+		g := editTestProfile(t, next).FindLine("g")
+		if !slices.Equal(g.GroupMembers, []string{"p", "q", "z"}) || g.GroupDefault != id || (g.Type == config.LineTypeURLTest) != (id == "") {
+			t.Fatal("reverse move changed selection")
+		}
+	}
+}

@@ -59,3 +59,18 @@ func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(
 	}
 	return groupChoice{}
 }
+
+func chooseMemberMove(c catalog, g groupRow, all []memberChoice, from int, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	if g.followed || len(all) != len(g.members) {
+		return catalogEdit{}, false
+	}
+	note := "保留自动选择，不启动测速。"
+	if !g.automatic {
+		note = "固定出口不变 · " + c.line(g.selected).label()
+	}
+	to := chooseMovePosition(c, all, from, "线路组“"+groupTitle(c.line(g.id))+"”", note, menu, search, confirm)
+	if to < 0 {
+		return catalogEdit{}, false
+	}
+	return catalogEdit{op: "moveMember", id: g.id, index: from, lineID: all[from].id, toIndex: to, toMember: all[to].id}, true
+}

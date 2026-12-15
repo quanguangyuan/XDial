@@ -25,7 +25,8 @@ type catalogEdit struct {
 	op, id, name, server, lineID string
 	enabled, invert              bool
 	ruleID                       string
-	index                        int
+	index, toIndex               int
+	toMember                     string
 }
 
 // validVPNServer accepts ASCII hostnames and canonical dotted IPv4 only.
@@ -147,7 +148,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule":
 		return editManualRule(root, &p, sources, edit)
-	case "group", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "chooseMember":
+	case "group", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "select", "scene", "removeScene", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding":
 		if edit.op == "select" {

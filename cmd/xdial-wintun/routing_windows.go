@@ -145,7 +145,15 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 				message("成员单条出口预览", c.latencyExit(v.id).description(), 0x40)
 				continue
 			}
-			if action < 0 {
+			if action == 5 {
+				move, ok := chooseMemberMove(c, g, all, j, pick, memberSearch, func(body string) bool { return message("移动组成员", body, 0x134) })
+				if !ok {
+					return
+				}
+				e = move
+				break
+			}
+			if action < 0 || action > 3 {
 				return
 			}
 			e.op = []string{"chooseMember", "memberUp", "memberDown", "removeMember"}[action]
@@ -460,5 +468,6 @@ func groupMemberActions(locked, followed, enabled bool, index, count int) []menu
 		{title: "下移", disabled: fixed || index == count-1},
 		{title: "从组中移除…", disabled: fixed},
 		{title: "单条出口预览…"},
+		{title: "移动到指定位置…", disabled: fixed || count < 2},
 	}
 }
