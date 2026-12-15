@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"golang.org/x/sys/windows"
 	"math"
+	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -21,17 +23,22 @@ func (s *surface) flush() {
 	gdi.NewProc("SetDIBitsToDevice").Call(s.dc, 0, 0, uintptr(s.w), uintptr(s.h), 0, 0, 0, uintptr(s.h), uintptr(unsafe.Pointer(&s.pix[0])), uintptr(unsafe.Pointer(&header)), 0)
 }
 
-var typefaces = map[[2]int]uintptr{}
+var typefaces = map[[3]int]uintptr{}
 
 func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string) {
 	if label == "" {
 		return
 	}
 	height := int(math.Round(float64(size) * s.scale))
-	key := [2]int{height, weight}
+	family := "Microsoft YaHei UI"
+	key := [3]int{height, weight, 0}
+	if strings.HasSuffix(label, "B/s") {
+		family = "Consolas"
+		key[2] = 1
+	}
 	face := typefaces[key]
 	if face == 0 {
-		name, _ := windows.UTF16PtrFromString("Microsoft YaHei UI")
+		name, _ := windows.UTF16PtrFromString(family)
 		face, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-height), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name)))
 		typefaces[key] = face
 	}
@@ -232,7 +239,11 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	if tray.catalog.automatic && view.phase == trayIdle {
 		cards[1].label = automaticStatus()
 	}
-	labels := append(s.panel(view.phase, title, hint, addr, link), cards...)
+	var meter *trafficMeter
+	if !previewOnly() {
+		meter = &tray.traffic
+	}
+	labels := append(s.panel(view.phase, title, hint, addr, link, meter, time.Now()), cards...)
 	s.flush()
 	for _, v := range labels {
 		s.text(v.x, v.y, v.w, v.h, v.size, v.weight, v.color, v.label)

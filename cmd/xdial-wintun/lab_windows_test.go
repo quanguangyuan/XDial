@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse", "tray-peer-close"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse", "tray-peer-close", "traffic"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -108,6 +108,12 @@ func TestWintunLab(t *testing.T) {
 		}
 		for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 			if _, err := net.InterfaceByName(name); err != nil && routeIndex(t, target) == 0 {
+				if mode == "traffic" {
+					if readTraffic(target).id != "" {
+						t.Error("traffic counter survived withdrawal")
+					}
+					t.Log("traffic: counters unavailable after withdrawal")
+				}
 				t.Log("adapter and /32 withdrawn")
 				return
 			}
@@ -126,8 +132,34 @@ func TestWintunLab(t *testing.T) {
 	}
 	t.Log("3 POST, 1 CONNECT, verified TLS, Wintun active and /32 installed")
 	checkDefaults(t, baseline, "connected")
+	var meter trafficMeter
+	if mode == "traffic" {
+		sample := readTraffic(target)
+		if sample.id == "" {
+			t.Fatal("missing Wintun counters")
+		}
+		meter.observe(time.Now(), sample)
+	}
 	testUDP(t, target.Addr())
 	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
+	if mode == "traffic" {
+		// Allow NDIS to refresh its snapshot before computing a single delta.
+		for range 20 {
+			time.Sleep(100 * time.Millisecond)
+			sample := readTraffic(target)
+			if sample.id != meter.last.id {
+				t.Fatal("traffic interface changed")
+			}
+			if sample.down > meter.last.down && sample.up > meter.last.up {
+				meter.observe(time.Now(), sample)
+				break
+			}
+		}
+		if !meter.live || meter.partial || meter.downRate <= 0 || meter.upRate <= 0 || meter.down < 11 || meter.up < 11 {
+			t.Fatal("traffic deltas missing after echo")
+		}
+		t.Log("traffic: Wintun upload and download rates and totals verified")
+	}
 	if mode == "rule-hit" || mode == "rule-miss" {
 		t.Log(mode, "verified VPN echo with alternate path rejected")
 	}

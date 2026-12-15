@@ -15,6 +15,7 @@ var shell32 = windows.NewLazySystemDLL("shell32.dll")
 const trayMessage = 0x8001
 
 var tray struct {
+	traffic    trafficMeter
 	diagnostic diagnostics
 	trayView
 	catalog                             catalog
@@ -25,7 +26,7 @@ var tray struct {
 	hwnd, idleIcon, onlineIcon, restart uintptr
 	dpi                                 int32
 	menu, quitting                      bool
-	dismissed, timeShown                time.Time
+	dismissed, lastPoll                 time.Time
 }
 
 func previewOnly() bool { return tray.options.dir == "" }
@@ -78,8 +79,12 @@ func showTray() {
 }
 func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
 func stopTray() {
+	if tray.phase == trayOnline && tray.session.proc != 0 {
+		sampleTraffic()
+	}
 	if tray.session.stop != 0 && windows.SetEvent(tray.session.stop) == nil {
 		tray.diagnostic.record(stopRequested, time.Now())
+		tray.traffic.live = false
 		tray.stopping()
 		refreshTray()
 	}
@@ -134,6 +139,8 @@ func toggleConnection() {
 	if !tray.start() {
 		return
 	}
+	tray.traffic = trafficMeter{}
+	tray.lastPoll = time.Time{}
 	tray.diagnostic = diagnostics{}
 	tray.diagnostic.record(requestLaunch, time.Now())
 	refreshTray()
@@ -175,6 +182,7 @@ func pollTray() {
 			code = exitCleanup
 		}
 		s.close()
+		tray.traffic.live = false
 		tray.finish(tray.diagnostic.finish(code, time.Now()))
 		refreshTray()
 		if tray.quitting && tray.phase != trayUnverified {
@@ -192,8 +200,12 @@ func pollTray() {
 			showTray()
 		}
 	}
-	if tray.phase == trayOnline && visible() && time.Since(tray.timeShown) >= time.Second {
-		tray.timeShown = time.Now()
+	if tray.phase == trayOnline && time.Since(tray.lastPoll) >= time.Second {
+		tray.lastPoll = time.Now()
+		sampleTraffic()
+		if !visible() {
+			return
+		}
 		user32.NewProc("InvalidateRect").Call(tray.hwnd, 0, 0)
 	}
 }
@@ -233,6 +245,9 @@ func trayMenu() {
 	add(15, "管理规则…　F8")
 	add(16, "自动场景…　F9")
 	add(17, "连接诊断…　F11")
+	if !previewOnly() {
+		add(18, "流量统计…")
+	}
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
@@ -254,6 +269,8 @@ func trayMenu() {
 		catalogMenu(true)
 	case 9:
 		setupTray()
+	case 18:
+		showTraffic()
 	case 17:
 		showDiagnostics()
 	case 16:
@@ -353,7 +370,11 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		} else if x >= 16 && x < 344 && y >= 312 && y < 368 {
 			catalogMenu(true)
 		} else if x >= 16 && x < 344 && y >= 374 && y < 414 {
-			setupTray()
+			if tray.phase == trayOnline && !previewOnly() {
+				showTraffic()
+			} else {
+				setupTray()
+			}
 		} else if (x-264)*(x-264)+(y-129)*(y-129) <= 62*62 {
 			toggleConnection()
 		} else if x >= 309 && x < 345 && y >= 7 && y <= 43 {

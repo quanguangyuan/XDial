@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
 // Flat dial geometry follows the desktop popover. Coordinates are in DIPs.
 type surface struct {
@@ -91,7 +94,7 @@ type panelText struct {
 	label                    string
 }
 
-func (s *surface) panel(phase trayPhase, title, hint, target, link string) []panelText {
+func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter *trafficMeter, now time.Time) []panelText {
 	for i := range s.pix {
 		s.pix[i] = 0xf0f3f4
 	}
@@ -133,15 +136,31 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string) []pan
 	} else if phase == trayFailed || phase == trayUnverified {
 		color = 0xffb498
 	}
-	s.circle(37, 86, 4, color)
-	return []panelText{
+	online := phase == trayOnline && meter != nil
+	badgeY := 75
+	if online {
+		badgeY = 61
+		link = meter.totals()
+	}
+	s.circle(37, float64(badgeY+11), 4, color)
+	labels := []panelText{
 		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, "Wintun 实验版"},
-		{48, 75, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
-		{32, 101, 167, 38, 24, 650, 0xffffff, title}, {33, 139, 166, 26, 13, 400, 0xe2ecec, hint},
+		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
 		{153, 213, 191, 30, 12, 400, 0x536872, target},
 		{18, 375, 324, 38, 13, 450, 0x3b646b, link},
 	}
+	if !online {
+		return append(labels, panelText{32, 101, 167, 38, 24, 650, 0xffffff, title}, panelText{33, 139, 166, 26, 13, 400, 0xe2ecec, hint})
+	}
+	down, up := meter.rates(now)
+	return append(labels,
+		panelText{32, 83, 167, 33, 24, 650, 0xffffff, title},
+		panelText{33, 116, 166, 22, 13, 400, 0xe2ecec, hint},
+		panelText{33, 142, 34, 22, 12, 500, 0x91dfbe, "下载"},
+		panelText{69, 142, 130, 22, 15, 600, 0xffffff, down},
+		panelText{33, 165, 34, 22, 12, 500, 0xbed3d8, "上传"},
+		panelText{69, 165, 130, 22, 15, 600, 0xffffff, up})
 }
 func (c catalog) cards() []panelText {
 	sc := c.scene(c.active)

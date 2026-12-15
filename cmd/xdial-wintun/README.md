@@ -99,3 +99,9 @@ The opt-in Windows lab also exercises the worker supervisor with a simulated tra
 The isolated Windows lab also sends a UDP echo to the same private test host in two synthetic scenarios. A matching CIDR selects the VPN in one case. A nonmatching CIDR leaves the VPN default in force in the other. Both fixtures replace the alternative Direct path with rejection for the probe. These cases exercise the shared compiler and packet forwarding in the lab only. They do not test live DNS or enable scenario capture on a user machine.
 
 The scene-reuse lab case checks UDP echo before and after a same-line scene choice with a synthetic library, the same temporary interface and exactly one gateway CONNECT. It also verifies refusal of a different line on the same endpoint. The lab calls the selection logic directly, without interacting with Explorer or a credential prompt.
+
+## Tray traffic
+
+While connected, the dial shows download and upload rates in bytes per second with binary units. The bottom row opens the session totals. The tray menu also keeps the last totals until the next dial or tray exit. Sampling continues while the panel is hidden. Preview mode never reads counters.
+
+The tray reads Windows interface octets about once per second, starting at the first valid sample after readiness. It checks the unique host route, best interface and active XDial adapter, and pins the first adapter identity for the session. Totals cover observed intervals on that adapter, including packet headers. They exclude traffic before the baseline and after the last sample. Missing readings, counter resets and gaps over three seconds leave a dash in place of a rate and mark any accumulated totals as partial. A zero rate requires two valid readings. Statistics stay in memory, outside the diagnostic export. No probes or packet inspection are required.

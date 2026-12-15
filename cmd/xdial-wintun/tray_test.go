@@ -56,7 +56,7 @@ func TestTrayDial(t *testing.T) {
 		s := surface{w: w, h: h, scale: scale, pix: make([]uint32, w*h)}
 		for _, phase := range []trayPhase{trayIdle, trayOnline, trayStarting, trayStopping, trayFailed, trayUnverified} {
 			title, hint := (trayView{phase: phase}).labels(time.Time{})
-			labels := s.panel(phase, title, hint, "10.1.2.3/32", "test")
+			labels := s.panel(phase, title, hint, "10.1.2.3/32", "test", nil, time.Time{})
 			for _, v := range labels {
 				if v.x < 0 || v.y < 0 || v.x+v.w > panelWidth || v.y+v.h > panelHeight {
 					t.Fatal("label clipped")
