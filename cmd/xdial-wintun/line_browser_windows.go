@@ -100,6 +100,12 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			}
 			return
 		case 7:
+			if memberType(l.kind) {
+				if !locked && tray.phase == phase && sample == previewOnly() {
+					editLineGroup(c, rows[i-start], true, menu, groupSearch, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
+				}
+				return
+			}
 			if tray.canStart() && message("删除线路", "确定删除未使用的线路“"+l.label()+"”？", 0x134) && tray.catalog.revision == c.revision {
 				changeOnce(catalogEdit{op: "removeVPN", id: l.id})
 				return
@@ -115,7 +121,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	}
 	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路批量添加规则映射…", disabled: !l.canStartScene()}, menuItem{title: "将已有映射改用此线路…", disabled: !l.canStartScene()})
 	if memberType(l.kind) {
-		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()})
+		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()})
 	} else if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
@@ -255,6 +261,10 @@ func replaceLineMappings(c catalog, target memberChoice, menu func([]menuItem) i
 }
 
 func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	editLineGroup(c, target, false, menu, search, confirm, save)
+}
+
+func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
@@ -266,11 +276,19 @@ func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, s
 	if l.id != target.id || !l.canStartScene() || !memberType(l.kind) {
 		return
 	}
-	all, blocked := c.memberDestinations(l)
+	var all []memberChoice
+	var blocked map[string]string
+	action := "加入线路组"
+	if fixed {
+		action = "设为固定出口"
+		all, blocked = c.fixedDestinations(l.id)
+	} else {
+		all, blocked = c.memberDestinations(l)
+	}
 	query := ""
 	for current() {
 		rows := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: fmt.Sprintf("加入线路组 · F3 第 %d 条 · %s", target.ordinal, l.label()), disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}, {}}
+		items := []menuItem{{title: fmt.Sprintf("%s · F3 第 %d 条 · %s", action, target.ordinal, l.label()), disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}, {}}
 		start := len(items)
 		for _, r := range rows {
 			title := fmt.Sprintf("%d. %s", r.ordinal, r.label)
@@ -284,6 +302,9 @@ func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, s
 			hint := "没有匹配的线路组"
 			if len(all) == 0 {
 				hint = "请先用 F5 新建线路组"
+				if fixed {
+					hint = "此线路还不是任何组的直接成员"
+				}
 			}
 			items = append(items, menuItem{title: hint, disabled: true})
 		}
@@ -301,6 +322,19 @@ func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, s
 		}
 		r := rows[i-start]
 		g := c.groups[r.ordinal-1]
+		if fixed {
+			edit, body, ok := c.fixedOutletDraft(target, r)
+			if !ok {
+				return
+			}
+			if !confirm(body) {
+				continue
+			}
+			if current() {
+				save(edit)
+			}
+			return
+		}
 		note := "保持原固定出口。"
 		if g.automatic {
 			note = "保留自动选择，不启动测速。"

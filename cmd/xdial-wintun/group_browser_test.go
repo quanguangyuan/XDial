@@ -95,3 +95,43 @@ func TestGroupBrowserAppendSelection(t *testing.T) {
 	}
 	editTestPreserved(t, lib)
 }
+
+func TestGroupBrowserFixedChoice(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"group_url":`, `"group_interval":"5m","group_url":`, 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target memberChoice
+	for _, r := range c.lineChoices() {
+		if r.id == "q" {
+			target = r
+		}
+	}
+	rows, blocked := c.fixedDestinations("q")
+	if len(rows) != 1 || len(blocked) != 0 {
+		t.Fatal("wrong group")
+	}
+	e, body, ok := c.fixedOutletDraft(target, rows[0])
+	if !ok || !strings.Contains(body, "从自动选择改为固定出口") || !strings.Contains(body, "第 2 个成员") || strings.Contains(body, "SENSITIVE") {
+		t.Fatal(body)
+	}
+	out := editTestApply(t, lib, e)
+	editTestPreserved(t, out)
+	after, err := projectLibrary(out)
+	if err != nil || after.active != c.active || after.automatic != c.automatic || after.groups[0].automatic || after.groups[0].selected != "q" || strings.Join(after.groups[0].members, ",") != "p,q" || after.groups[0].interval != "5m" || !after.groups[0].customURL || !strings.Contains(out, "SENSITIVE") {
+		t.Fatal("group changed")
+	}
+	if _, _, ok := after.fixedOutletDraft(target, rows[0]); ok {
+		t.Fatal("redundant write")
+	}
+	_, blocked = after.fixedDestinations("q")
+	if blocked["g"] == "" {
+		t.Fatal("already fixed")
+	}
+	target.ordinal = 0
+	if _, _, ok := c.fixedOutletDraft(target, rows[0]); ok {
+		t.Fatal("stale line")
+	}
+}

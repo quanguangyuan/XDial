@@ -436,3 +436,64 @@ func TestTrayLineGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayFixedGroupChoice(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c := groupBrowserFixture(t)
+	var target memberChoice
+	for _, r := range c.lineChoices() {
+		if r.id == "q" {
+			target = r
+		}
+	}
+	for _, mode := range []string{"save", "cancel", "stale", "online"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		step, checks, saves := 0, 0, 0
+		editLineGroup(c, target, true, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				if len(items) != 6 || items[5].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			}
+			if step > 3 || len(items) != 5 || !strings.HasPrefix(items[4].title, "3.") {
+				t.Fatal(items)
+			}
+			if mode == "cancel" && step == 3 {
+				return -1
+			}
+			return 4
+		}, func(string) string { return "North" }, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "River") || !strings.Contains(body, "原固定出口") || strings.Contains(body, ".invalid") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "online" {
+				tray.phase = trayOnline
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "chooseMember" || e.id != "g" || e.lineID != "q" {
+				t.Fatal("wrong edit")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if step != 3 || saves != want {
+			t.Fatal(mode, step, saves)
+		}
+	}
+}
