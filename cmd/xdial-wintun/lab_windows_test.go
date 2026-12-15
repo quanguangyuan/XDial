@@ -46,6 +46,8 @@ func TestWintunLab(t *testing.T) {
 		}
 		return
 	}
+	baseline := readDefaults(t)
+	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
 	base.Cfg.NoDTLS = true
 	target := netip.MustParsePrefix("10.253.255.241/32")
 	if routeIndex(t, target) != 0 || !routeAvailable(target) {
@@ -117,6 +119,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("missing verified handshake or capture route")
 	}
 	t.Log("3 POST, 1 CONNECT, verified TLS, Wintun active and /32 installed")
+	checkDefaults(t, baseline, "connected")
 	testUDP(t, target.Addr())
 	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
 	if os.Getenv("XDIAL_LAB_CHILD") == "peer-close" {
@@ -176,6 +179,42 @@ func TestWintunLab(t *testing.T) {
 	if calls.Load() != 4 {
 		t.Fatal("unexpected second login")
 	}
+}
+
+func readDefaults(t *testing.T) ipv4Defaults {
+	t.Helper()
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		t.Fatal("cannot read IPv4 routes", err)
+	}
+	routes := make(ipv4Defaults)
+	for _, row := range rows {
+		if row.DestinationPrefix.Prefix().Bits() != 0 {
+			continue
+		}
+		iface, err := row.InterfaceLUID.IPInterface(windows.AF_INET)
+		if err != nil || iface.InterfaceIndex != row.InterfaceIndex {
+			t.Fatal("cannot match IPv4 default route to its interface")
+		}
+		path := defaultPath{uint64(row.InterfaceLUID), row.InterfaceIndex, row.NextHop.Addr()}
+		if _, duplicate := routes[path]; duplicate || !path.nextHop.Is4() {
+			t.Fatal("ambiguous IPv4 default route")
+		}
+		routes[path] = pathCost{row.Metric, iface.Metric, iface.UseAutomaticMetric}
+	}
+	if len(routes) == 0 {
+		t.Fatal("no IPv4 defaults to compare")
+	}
+	return routes
+}
+
+func checkDefaults(t *testing.T, baseline ipv4Defaults, stage string) {
+	t.Helper()
+	changed, err := compareDefaults(baseline, readDefaults(t))
+	if err != nil {
+		t.Fatal(stage, err)
+	}
+	t.Logf("%s: IPv4 defaults and minimum-cost set stable, automatic metric changes on %d routes", stage, changed)
 }
 
 func runLabChild(t *testing.T, mode string) {
