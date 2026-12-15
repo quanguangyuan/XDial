@@ -112,7 +112,7 @@ func (c catalog) outletReview(number int, g groupRow, change string) string {
 	if g.customURL {
 		address = "自定义地址（已隐藏）"
 	}
-	return fmt.Sprintf("F5 第 %d 组 · %s\n%s\n\n%d 个成员 · %d 处直接引用\n测速间隔 · %s · %s\n保留成员顺序和测速参数，不切换场景或启动测速。确认保存？", number, groupTitle(c.line(g.id)), change, len(g.members), len(c.lineUses[g.id]), interval, address)
+	return fmt.Sprintf("F5 第 %d 组 · %s\n%s\n\n%d 个成员 · %d 处直接引用\n%s\n测速间隔 · %s · %s\n保留成员顺序和测速参数，不切换场景或启动测速。确认保存？", number, groupTitle(c.line(g.id)), change, len(g.members), len(c.lineUses[g.id]), c.groupSceneImpact(g.id), interval, address)
 }
 
 // Resolve both numbers against the original catalog, even from a filtered member list.

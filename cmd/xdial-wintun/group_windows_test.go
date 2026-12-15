@@ -561,7 +561,7 @@ func TestGroupBrowserSceneOutletWindows(t *testing.T) {
 	old := tray
 	defer func() { tray = old }()
 	for _, mode := range []string{"save", "locked", "empty", "cancel", "stale", "online", "quit", "sample", "same", "remote", "subscription"} {
-		c := groupBrowserFixture(t)
+		_, c := groupLocalSceneFixture(t)
 		g := c.groups[2]
 		tray.phase = trayIdle
 		tray.quitting = false
@@ -590,7 +590,7 @@ func TestGroupBrowserSceneOutletWindows(t *testing.T) {
 				}
 				return 15
 			}
-			if step != 2 || !strings.Contains(items[0].title, "F3 第") || items[5].disabled != restricted {
+			if step != 2 || !strings.Contains(items[0].title, "F3 第") || !items[4].disabled || items[5].disabled != restricted {
 				t.Fatal(mode)
 			}
 			return 5

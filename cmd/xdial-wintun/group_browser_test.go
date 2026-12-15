@@ -7,13 +7,18 @@ import (
 	"testing"
 )
 
-func groupBrowserFixture(t *testing.T) catalog {
+func groupBrowserLibrary(t *testing.T) string {
 	t.Helper()
 	lib := strings.Replace(routeFixture(t), `"profiles":[`, `"groupSources":{"g":{"profileID":"local","followsMembers":true,"sourceMembers":["p","q"]}},"profiles":[`, 1)
 	lib = strings.Replace(lib, `"name":"Local"`, `"name":"North","source":{"url":"https://source.invalid/SENSITIVE"}`, 1)
 	lib = strings.Replace(lib, `"id":"p","type"`, `"id":"p","name":"River","type"`, 1)
 	lib = strings.Replace(lib, `"groups":[`, `"groups":[{"id":"draft","name":"group","enabled":true,"type":"selector","group_members":[]},{"id":"auto","name":"group","enabled":true,"type":"urltest","group_members":["q"]},`, 1)
-	c, err := projectLibrary(lib)
+	return lib
+}
+
+func groupBrowserFixture(t *testing.T) catalog {
+	t.Helper()
+	c, err := projectLibrary(groupBrowserLibrary(t))
 	if err != nil || len(c.groups) != 3 {
 		t.Fatal("projection", err)
 	}
@@ -300,5 +305,63 @@ func TestGroupBrowserSceneOutlet(t *testing.T) {
 		if !ok || c.lines[r.ordinal-1].id != id {
 			t.Fatal("duplicate name")
 		}
+	}
+}
+
+// Keep scene A on the read-only source and give B an editable local owner.
+func groupLocalSceneFixture(t *testing.T) (string, catalog) {
+	t.Helper()
+	lib := strings.Replace(groupBrowserLibrary(t), `"profiles":[`, `"profiles":[{"id":"west","name":"West","profile":{"profile_id":"west","lines":[]}},`, 1)
+	lib = strings.Replace(lib, `"b":"local"`, `"b":"west"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.groups) != 3 || !c.groups[2].followed || !c.mappings["a"].remote || c.mappings["b"].remote {
+		t.Fatal("wrong scene ownership", err)
+	}
+	return lib, c
+}
+
+func TestGroupBrowserLocalSceneOwner(t *testing.T) {
+	lib, c := groupLocalSceneFixture(t)
+	if _, _, ok := c.sceneOutletChange("a", "g"); ok {
+		t.Fatal("remote scene editable")
+	}
+	e, body, ok := c.sceneOutletChange("b", "g")
+	if !ok || !strings.Contains(body, "River") || !strings.Contains(body, "F5 第 3 组") || e.previousLineID != "direct" {
+		t.Fatal(body)
+	}
+	after, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil || after.scene("b").defaultID != "g" || !after.groups[2].followed || after.scene("a").defaultID != "direct" {
+		t.Fatal("local binding", err)
+	}
+}
+
+func TestGroupBrowserSceneImpact(t *testing.T) {
+	_, c := groupLocalSceneFixture(t)
+	for _, g := range []groupRow{{id: "fixed", selected: "g", members: []string{"g"}}, {id: "maybe", automatic: true, members: []string{"fixed"}}, {id: "hidden", selected: "q", members: []string{"q", "maybe"}}, {id: "offParent", selected: "g", members: []string{"g"}}} {
+		c.groups = append(c.groups, g)
+		c.lines = append(c.lines, lineRow{id: g.id, enabled: g.id != "offParent"})
+	}
+	c.scenes = []sceneRow{{id: "a", name: "Same", defaultID: "fixed"}, {id: "b", name: "Same", defaultID: "maybe"}, {id: "c", name: "Hidden", defaultID: "hidden"}, {id: "d", name: "Off", defaultID: "offParent"}, {id: "e", name: "Other", defaultID: "p"}, {id: "f", name: "Direct", defaultID: "g"}}
+	c.active = "f"
+	c.mappings["f"] = mappingRow{bindings: []bindingRow{{line: "fixed"}, {line: "maybe"}, {line: "g"}}}
+	c.mappings["b"] = mappingRow{bindings: []bindingRow{{line: "hidden"}}}
+	text := c.groupSceneImpact("g")
+	for _, part := range []string{"关联 5 个场景", "当前 · F2 第 6 项 · Direct · 直接引用", "父组已选", "自动组候选", "Hidden · 未选或停用分支", "Off · 未选或停用分支"} {
+		if !strings.Contains(text, part) {
+			t.Fatal(text)
+		}
+	}
+	if strings.Contains(text, "Other") || strings.Contains(text, "SENSITIVE") || strings.Count(text, "Direct") != 1 {
+		t.Fatal(text)
+	}
+	c.mappings["e"] = mappingRow{bindings: []bindingRow{{line: "g"}}}
+	for _, member := range []string{"", "q"} {
+		_, body, ok := c.groupOutletDraft("g", member)
+		if !ok || !strings.Contains(body, "另有 1 个场景") || !strings.Contains(body, "当前 · F2 第 6 项") || !strings.Contains(body, "关联 6 个场景") {
+			t.Fatal(body)
+		}
+	}
+	if !strings.Contains(c.groupSceneImpact("draft"), "没有场景") {
+		t.Fatal("unreferenced")
 	}
 }
