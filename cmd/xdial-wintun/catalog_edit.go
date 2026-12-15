@@ -178,7 +178,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	switch edit.op {
 	case "defaultOutlets":
 		return updateSceneDefaults(root, &p, sources, edit)
-	case "ruleOutlets":
+	case "ruleOutlets", "lineOutlets":
 		return updateRuleOutlets(root, &p, sources, edit)
 	case "createSource":
 		if edit.id == "" || edit.id != sources.EditingProfileID || edit.index != len(sources.Profiles) {

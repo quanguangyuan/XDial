@@ -10,11 +10,25 @@ import (
 	"github.com/kafeifei/xdial/core/config"
 )
 
+// F8 pins one rule across outlets. F3 pins one old outlet across rules.
+func (e catalogEdit) matchesOutlet(rule, line string) bool {
+	if rule == "" || line == e.lineID {
+		return false
+	}
+	switch e.op {
+	case "ruleOutlets":
+		return rule == e.ruleID
+	case "lineOutlets":
+		return line != "" && line == e.previousLineID
+	}
+	return false
+}
+
 // Each selection pins the scene, binding position, old outlet and rule.
 // Patch only line_id and validate the complete library before one save.
 func updateRuleOutlets(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
 	var scenes []editObject
-	if len(e.sceneBindings) == 0 || e.ruleID == "" || !selectable(p.FindLine(e.lineID)) || json.Unmarshal(root["scenarios"], &scenes) != nil || len(scenes) != len(p.Scenarios) {
+	if len(e.sceneBindings) == 0 || !selectable(p.FindLine(e.lineID)) || json.Unmarshal(root["scenarios"], &scenes) != nil || len(scenes) != len(p.Scenarios) {
 		return "", errChanged
 	}
 	changed := 0
@@ -32,7 +46,7 @@ func updateRuleOutlets(root editObject, p *config.Profile, src editSources, e ca
 			return "", err
 		}
 		for _, t := range targets {
-			if t.rule != e.ruleID || t.line == e.lineID || rows[t.index] == nil {
+			if !e.matchesOutlet(t.rule, t.line) || rows[t.index] == nil {
 				return "", errChanged
 			}
 			rows[t.index]["line_id"] = editJSON(e.lineID)
@@ -51,8 +65,15 @@ func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOp
 	opts := memberOptions{replacement: fmt.Sprintf("F3 #%d · %s", target.ordinal, target.label)}
 	for i, row := range c.referenceChoices(uses) {
 		u := uses[i]
+		// Keep F3 reference numbers even when defaults or groups occupy earlier rows.
+		if u.kind != "mapping" {
+			continue
+		}
 		row.id = strconv.Itoa(row.ordinal)
 		m := c.mappings[u.owner]
+		if u.index < 0 || u.index >= len(m.bindings) {
+			continue
+		}
 		if m.remote {
 			opts.blocked = append(opts.blocked, row)
 			continue
@@ -68,7 +89,20 @@ func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOp
 }
 
 func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoice, ids []string) (catalogEdit, []string, bool) {
-	e := catalogEdit{op: "ruleOutlets", ruleID: rule.id, lineID: target.id, sceneBindings: map[string][]bindingTarget{}}
+	return c.outletDraft(catalogEdit{op: "ruleOutlets", ruleID: rule.id}, "规则 · "+reviewLabel(rule.label), uses, target, ids)
+}
+
+func (c catalog) lineOutletDraft(source, target memberChoice, ids []string) (catalogEdit, []string, bool) {
+	if source.ordinal < 1 || source.ordinal > len(c.lines) || c.lines[source.ordinal-1].id != source.id {
+		return catalogEdit{}, nil, false
+	}
+	title := fmt.Sprintf("原出口 F3 #%d · %s", source.ordinal, reviewLabel(c.lines[source.ordinal-1].label()))
+	return c.outletDraft(catalogEdit{op: "lineOutlets", previousLineID: source.id}, title, c.lineUses[source.id], target, ids)
+}
+
+func (c catalog) outletDraft(e catalogEdit, title string, uses []lineUse, target memberChoice, ids []string) (catalogEdit, []string, bool) {
+	e.lineID = target.id
+	e.sceneBindings = map[string][]bindingTarget{}
 	if len(ids) == 0 || target.ordinal < 1 || target.ordinal > len(c.lines) || c.lines[target.ordinal-1].id != target.id || !c.lines[target.ordinal-1].canStartScene() {
 		return catalogEdit{}, nil, false
 	}
@@ -82,11 +116,11 @@ func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoi
 		seen[n] = true
 		u := uses[n-1]
 		m := c.mappings[u.owner]
-		if m.remote || u.index < 0 || u.index >= len(m.bindings) {
+		if u.kind != "mapping" || m.remote || u.index < 0 || u.index >= len(m.bindings) {
 			return catalogEdit{}, nil, false
 		}
 		b := m.bindings[u.index]
-		if b.rule != rule.id || b.line == target.id {
+		if !e.matchesOutlet(b.rule, b.line) {
 			return catalogEdit{}, nil, false
 		}
 		e.sceneBindings[u.owner] = append(e.sceneBindings[u.owner], bindingTarget{u.index, b.rule, b.line})
@@ -94,6 +128,12 @@ func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoi
 	}
 	// Keep each page tied to one scene. Compute the VPN effect from all
 	// selected bindings for that scene, including those on other pages.
+	ruleLabels := map[string]string{}
+	if e.op == "lineOutlets" {
+		for i, r := range c.rules {
+			ruleLabels[r.id] = fmt.Sprintf("规则 F8 #%d · %s", i+1, reviewLabel(r.label))
+		}
+	}
 	var pages []string
 	for i, sc := range c.scenes {
 		targets := e.sceneBindings[sc.id]
@@ -109,11 +149,18 @@ func (c catalog) ruleOutletDraft(rule ruleRow, uses []lineUse, target memberChoi
 		for start := 0; start < len(refs); start += 6 {
 			end := min(start+6, len(refs))
 			var page strings.Builder
-			fmt.Fprintf(&page, "规则 · %s\n新出口 F3 #%d · %s\n场景 %d · %s · 第 %d–%d 条，共 %d 条", reviewLabel(rule.label), target.ordinal, reviewLabel(target.label), i+1, reviewLabel(sc.name), start+1, end, len(refs))
+			fmt.Fprintf(&page, "%s\n新出口 F3 #%d · %s\n场景 %d · %s · 第 %d–%d 条，共 %d 条", title, target.ordinal, reviewLabel(target.label), i+1, reviewLabel(sc.name), start+1, end, len(refs))
 			for _, n := range refs[start:end] {
 				u := uses[n-1]
 				b := c.mappings[sc.id].bindings[u.index]
-				fmt.Fprintf(&page, "\n引用 #%d · 映射 %d · 原出口 %s", n, u.index+1, reviewLabel(c.line(b.line).label()))
+				detail := "原出口 " + reviewLabel(c.line(b.line).label())
+				if e.op == "lineOutlets" {
+					detail = ruleLabels[b.rule]
+					if detail == "" {
+						return catalogEdit{}, nil, false
+					}
+				}
+				fmt.Fprintf(&page, "\n引用 #%d · 映射 %d · %s", n, u.index+1, detail)
 				if b.conditions > 0 {
 					fmt.Fprintf(&page, " · %d 个条件", b.conditions)
 				}

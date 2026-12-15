@@ -75,11 +75,24 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		if !locked && l.canStartScene() {
 			actions = append(actions, menuItem{title: "批量设置场景默认出口…"})
 		}
+		migrationIndex := len(actions)
+		if !locked {
+			for _, use := range c.lineUses[l.id] {
+				if use.kind == "mapping" {
+					actions = append(actions, menuItem{title: "跨场景迁移此线路的映射…"})
+					break
+				}
+			}
+		}
 		a := menu(actions)
 		if a < 0 {
 			continue
 		}
 		if a >= len(actions) || actions[a].disabled || !current() {
+			return
+		}
+		if a == migrationIndex {
+			changeMappingOutlets(c, ruleRow{}, rows[i-start], menu, referenceSearch, actionForm, message, changeOnce)
 			return
 		}
 		if a == batchIndex {

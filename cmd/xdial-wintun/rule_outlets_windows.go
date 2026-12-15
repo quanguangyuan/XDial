@@ -6,12 +6,32 @@ import (
 )
 
 func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	changeMappingOutlets(c, r, memberChoice{}, menu, search, form, notify, save)
+}
+
+func changeMappingOutlets(c catalog, r ruleRow, source memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
-	uses := c.ruleUses(r.id)
+	var uses []lineUse
+	first := formField{Label: "规则", Value: r.label, ReadOnly: true}
+	title := "跨场景更换出口"
 	lines := c.outletChoices("")
+	if source.id != "" {
+		title = "跨场景迁移线路映射"
+		first.Label = "原出口"
+		first.Value = fmt.Sprintf("F3 #%d · %s", source.ordinal, source.label)
+		uses = c.lineUses[source.id]
+		for i, line := range lines {
+			if line.id == source.id {
+				lines = append(lines[:i], lines[i+1:]...)
+				break
+			}
+		}
+	} else {
+		uses = c.ruleUses(r.id)
+	}
 	if !current() || len(uses) == 0 {
 		return
 	}
@@ -19,8 +39,8 @@ func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search f
 		notify("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
 		return
 	}
-	fields := outletFields(formField{Label: "规则", Value: r.label, ReadOnly: true}, "新出口", lines, "", false)
-	if !form(tray.hwnd, "跨场景更换出口", "下一步选择要更换的映射。只读场景和相同出口不可选。", fields, "下一步") || !current() {
+	fields := outletFields(first, "新出口", lines, "", false)
+	if !form(tray.hwnd, title, "下一步选择要更换的映射。只读场景和相同出口不可选。", fields, "下一步") || !current() {
 		return
 	}
 	i := fields[2].Selected
@@ -29,7 +49,14 @@ func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search f
 	}
 	target := lines[i]
 	reviewOutletBatch(c.ruleOutletOptions(uses, target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
-		e, pages, ok := c.ruleOutletDraft(r, uses, target, ids)
+		var e catalogEdit
+		var pages []string
+		var ok bool
+		if source.id != "" {
+			e, pages, ok = c.lineOutletDraft(source, target, ids)
+		} else {
+			e, pages, ok = c.ruleOutletDraft(r, uses, target, ids)
+		}
 		return e, ok && reviewOutletPages(pages, len(ids), len(e.sceneBindings), target, current, menu, notify)
 	})
 }
