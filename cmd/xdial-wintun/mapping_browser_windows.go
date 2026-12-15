@@ -6,8 +6,16 @@ import (
 )
 
 func mappingSearch(query string) string {
-	fields := []formField{{Label: "规则、线路、协议或来源", Value: query}}
-	if actionForm(tray.hwnd, "搜索已有映射", "用空格分隔关键词。编号和移动位置始终按完整列表计算。", fields, "搜索") {
+	return numberedSearch(query, "搜索已有映射", "规则、线路、协议或来源")
+}
+
+func numberedMemberSearch(query string) string {
+	return numberedSearch(query, "搜索组内成员", "名称、协议或来源")
+}
+
+func numberedSearch(query, title, label string) string {
+	fields := []formField{{Label: label, Value: query}}
+	if actionForm(tray.hwnd, title, "按原编号输入 #3 或 #1,3，可在空格后加关键词。留空显示全部。", fields, "搜索") {
 		return strings.TrimSpace(fields[0].Value)
 	}
 	return query
@@ -22,7 +30,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 	}
 	locked = locked || !tray.canStart()
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{
 			{title: title + "…"},
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},

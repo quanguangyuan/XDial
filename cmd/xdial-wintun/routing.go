@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -470,10 +471,43 @@ func matchesMember(label string, words []string) bool {
 	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(label, word) })
 }
 func filterMembers(all []memberChoice, query string, selection map[string]bool, selectedOnly bool) []memberChoice {
+	return matchingRows(all, strings.Fields(strings.ToLower(query)), nil, selection, selectedOnly)
+}
+
+// Numbered pickers retain full-list ordinals even after removing unavailable
+// rows. An invalid position list must never widen a batch selection.
+func filterNumberedRows(all []memberChoice, query string, selection map[string]bool, selectedOnly bool) []memberChoice {
 	words := strings.Fields(strings.ToLower(query))
+	if len(words) == 0 {
+		return matchingRows(all, nil, nil, selection, selectedOnly)
+	}
+	var numbers string
+	switch {
+	case strings.HasPrefix(words[0], "#"), strings.HasPrefix(words[0], "＃"):
+		numbers = strings.TrimPrefix(strings.Replace(words[0], "＃", "#", 1), "#")
+		words = words[1:]
+	case len(words) >= 3 && words[0] == "第" && words[2] == "条":
+		numbers, words = words[1], words[3:]
+	case strings.HasPrefix(words[0], "第") && strings.HasSuffix(words[0], "条"):
+		numbers, words = strings.TrimSuffix(strings.TrimPrefix(words[0], "第"), "条"), words[1:]
+	default:
+		return matchingRows(all, words, nil, selection, selectedOnly)
+	}
+	wanted := make(map[int]bool)
+	for _, number := range strings.Split(strings.ReplaceAll(numbers, "，", ","), ",") {
+		pos, err := strconv.Atoi(number)
+		if err != nil || pos < 1 || strings.HasPrefix(number, "+") {
+			return nil
+		}
+		wanted[pos] = true
+	}
+	return matchingRows(all, words, wanted, selection, selectedOnly)
+}
+
+func matchingRows(all []memberChoice, words []string, wanted map[int]bool, selection map[string]bool, selectedOnly bool) []memberChoice {
 	var result []memberChoice
 	for _, v := range all {
-		if selectedOnly && !selection[v.id] {
+		if wanted != nil && !wanted[v.ordinal] || selectedOnly && !selection[v.id] {
 			continue
 		}
 		if matchesMember(v.label, words) {
@@ -482,6 +516,7 @@ func filterMembers(all []memberChoice, query string, selection map[string]bool, 
 	}
 	return result
 }
+
 func chosenMembers(all []memberChoice, selection map[string]bool) []string {
 	var ids []string
 	for _, v := range all {

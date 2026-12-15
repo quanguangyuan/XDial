@@ -38,7 +38,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 	selected := map[int]bool{}
 	query, only := "", false
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{
 			{title: title + " · " + c.sceneLabel(sc), disabled: true},
 			{title: fmt.Sprintf(action, len(selected)), disabled: len(selected) == 0},

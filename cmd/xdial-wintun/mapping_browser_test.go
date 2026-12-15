@@ -121,3 +121,29 @@ func TestMappingBrowserPriorityReview(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMappingBrowserOriginalPosition(t *testing.T) {
+	rows := []memberChoice{{"r", "East #3 · 3 个条件", 1}, {"r", "West · 1 个条件", 3}, {"x", "West · 3 个条件", 13}}
+	for _, test := range []struct {
+		query string
+		want  []int
+	}{
+		{"#3", []int{3}}, {"第 3 条 WEST", []int{3}}, {"第3条", []int{3}}, {"＃13，1,1", []int{1, 13}}, {"#1,3 west", []int{3}}, {"#3 east", nil}, {"#2", nil}, {"#1,0", nil}, {"#1,", nil}, {"#1,invalid", nil}, {"#-3", nil}, {"#99999999999999999999999", nil}, {"3", []int{1, 13}}, {"", []int{1, 3, 13}},
+	} {
+		got := filterNumberedRows(rows, test.query, nil, false)
+		if len(got) != len(test.want) {
+			t.Fatal(test.query, got)
+		}
+		for i, n := range test.want {
+			if got[i].ordinal != n {
+				t.Fatal(test.query, got)
+			}
+		}
+	}
+	if got := filterNumberedRows(rows, "#1,3,13", map[string]bool{"x": true}, true); len(got) != 1 || got[0].ordinal != 13 {
+		t.Fatal(got)
+	}
+	if got := filterMembers(rows, "#3", nil, false); len(got) != 1 || got[0].ordinal != 1 {
+		t.Fatal("unrelated picker changed", got)
+	}
+}

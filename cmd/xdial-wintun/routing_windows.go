@@ -71,7 +71,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 	}
 	query := ""
 	for current() {
-		visible := filterMembers(all, query, nil, false)
+		visible := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{
 			{title: title, disabled: true},
 			{title: autoTitle, checked: g.automatic, disabled: locked || g.automatic || len(g.members) == 0 || choices.containsDirect},
@@ -105,7 +105,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		switch i {
 		case 1:
 		case 2:
-			query = memberSearch(query)
+			query = numberedMemberSearch(query)
 			continue
 		case 4:
 			groupName(c.line(g.id))
@@ -134,7 +134,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			showGroupSelection(c, g, pick, memberSearch, func(body string) bool { return message("核对新组成员", body, 0x134) }, actionForm, applyChange, showError)
 			return
 		case 18:
-			edit, ok := chooseMemberReorder(c, g, all, pick, memberSearch, confirmOutlet)
+			edit, ok := chooseMemberReorder(c, g, all, pick, numberedMemberSearch, confirmOutlet)
 			if !ok {
 				return
 			}
@@ -229,7 +229,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 				break
 			}
 			if action == 5 {
-				move, ok := chooseMemberMove(c, g, all, j, pick, memberSearch, func(body string) bool { return message("移动组成员", body, 0x134) })
+				move, ok := chooseMemberMove(c, g, all, j, pick, numberedMemberSearch, func(body string) bool { return message("移动组成员", body, 0x134) })
 				if !ok {
 					return
 				}
@@ -289,8 +289,12 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	chosen := map[string]bool{}
 	query := ""
 	selectedOnly := false
+	filter := filterMembers
+	if options.reorder {
+		filter = filterNumberedRows
+	}
 	for {
-		rows := filterMembers(all, query, chosen, selectedOnly)
+		rows := filter(all, query, chosen, selectedOnly)
 		var blocked []memberChoice
 		if showBlocked && !selectedOnly {
 			blocked = filterMembers(options.blocked, query, nil, false)

@@ -21,7 +21,7 @@ func TestTrayMappingBrowser(t *testing.T) {
 			t.Fatal(items)
 		}
 		return 8
-	}, func(string) string { return "last" })
+	}, func(string) string { return "#3 last" })
 	if i != 2 {
 		t.Fatal(i)
 	}
@@ -80,7 +80,7 @@ func TestTrayMappingBatch(t *testing.T) {
 		}
 		t.Fatal("extra menu")
 		return -1
-	}, func(string) string { return "last" })
+	}, func(string) string { return "第 3 条" })
 	if len(got) != 2 || got[0] != (bindingTarget{0, "r", "east"}) || got[1] != (bindingTarget{2, "r", "north"}) {
 		t.Fatal(got)
 	}
@@ -237,7 +237,7 @@ func TestTrayMappingMove(t *testing.T) {
 			t.Fatal(items)
 		}
 		return 3
-	}, func(string) string { return "last" }, func(body string) bool {
+	}, func(string) string { return "#3" }, func(body string) bool {
 		checks++
 		if !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "原第 2 条 → 第 1 条 · Middle") || !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
 			t.Fatal(body)
@@ -509,6 +509,55 @@ func TestMappingBrowserReorderWindows(t *testing.T) {
 			t.Fatal(mode, step)
 		}
 		if ok && (e.op != "reorderBindings" || len(e.bindingTargets) != 3 || e.bindingTargets[0].index != 0 || e.bindingTargets[1].index != 2 || e.bindingTargets[2].index != 1) {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestMappingBrowserNumberedReorderWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	sc := sceneRow{id: "s"}
+	c := catalog{scenes: []sceneRow{sc}}
+	c.mappings = map[string]mappingRow{"s": {bindings: []bindingRow{{"r", "a", 0}, {"r", "b", 1}, {"r", "c", 2}, {"r", "d", 0}}}}
+	tray.catalog = c
+	tray.phase = trayIdle
+	all := []memberChoice{{"r", "A", 1}, {"r", "B", 2}, {"r", "C", 3}, {"r", "D", 4}}
+	step, search := 0, 0
+	e, ok := chooseMappingReorder(c, sc, all, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			if len(items) != 9 || items[7].title != "1. A" || items[8].title != "3. C" {
+				t.Fatal(items)
+			}
+			return 3
+		case 3:
+			return 0
+		case 4:
+			return 1
+		case 5:
+			if len(items) != 6 || !strings.Contains(items[5].title, "原第 4 项之前") {
+				t.Fatal(items)
+			}
+			return 5
+		}
+		t.Fatal(step)
+		return -1
+	}, func(string) string {
+		search++
+		if search == 1 {
+			return "#3,1"
+		}
+		return "#4"
+	}, func(string) bool { return true })
+	if !ok || len(e.bindingTargets) != 4 {
+		t.Fatal(e)
+	}
+	for pos, original := range []int{1, 0, 2, 3} {
+		if e.bindingTargets[pos].index != original {
 			t.Fatal(e)
 		}
 	}

@@ -309,7 +309,7 @@ func chooseRowReorder(c catalog, title string, order []string, all []memberChoic
 		contiguous := after >= len(ids) && after <= len(order) && slices.Equal(order[after-len(ids):after], ids)
 		query := ""
 		for current() {
-			rows := filterMembers(remaining, query, nil, false)
+			rows := filterNumberedRows(remaining, query, nil, false)
 			items := []menuItem{{title: title + " · 选择插入位置", disabled: true}, {title: "搜索参照项…"}, {title: "清除搜索", disabled: query == ""}, {title: "移到末尾", disabled: contiguous && after == len(all)}, {title: "返回已选项"}}
 			start := len(items)
 			for _, r := range rows {

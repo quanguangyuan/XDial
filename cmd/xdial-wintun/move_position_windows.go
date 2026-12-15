@@ -14,7 +14,7 @@ func chooseMovePosition(c catalog, all []memberChoice, from int, title, note str
 	}
 	query := ""
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{
 			{title: fmt.Sprintf("第 %d 条 · %s · 选择移动后的编号", from+1, all[from].label), disabled: true},
 			{title: fmt.Sprintf("搜索目标位置…（%d/%d）", len(rows), len(all))},
