@@ -115,7 +115,7 @@ func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuIt
 	return pickRoutingScene(c, hint, op, "", menu, search)
 }
 
-func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem) int, search func(string) string) sceneChoice {
+func pickRoutingScene(c catalog, hint, op, resourceID string, menu func([]menuItem) int, search func(string) string) sceneChoice {
 	all := c.sceneChoices()
 	query := ""
 	preview := op == "plan"
@@ -145,15 +145,20 @@ func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem
 		start := len(items)
 		for _, r := range rows {
 			item := menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), checked: r.id == c.active}
-			if outletID != "" {
+			if resourceID != "" {
 				sc := c.scenes[r.ordinal-1]
 				switch {
+				case op == "bindRule":
+					if reason := c.ruleBindingBlock(sc.id, resourceID); reason != "" {
+						item.disabled = true
+						item.title += " · " + reason
+					}
 				case c.mappings[sc.id].remote:
 					item.disabled = true
 				case op == "setBindings":
 					n := 0
 					for _, b := range c.mappings[sc.id].bindings {
-						if b.line != outletID {
+						if b.line != resourceID {
 							n++
 						}
 					}
@@ -167,7 +172,7 @@ func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem
 				case sc.subscriptionDefault:
 					item.disabled = true
 					item.title += " · 订阅默认出口只读"
-				case sc.defaultID == outletID:
+				case sc.defaultID == resourceID:
 					item.disabled = true
 					item.title += " · 已是默认出口"
 				}

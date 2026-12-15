@@ -110,3 +110,35 @@ func TestRuleBrowserOriginalNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleBrowserAppendFromRule(t *testing.T) {
+	lib := routeFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ruleBindingBlock("b", "r") == "" || c.ruleBindingBlock("missing", "one") == "" || c.ruleBindingBlock("b", "one") != "" {
+		t.Fatal("eligibility")
+	}
+	for _, m := range []mappingRow{{remote: true}, {interleaved: true}} {
+		c.mappings["a"] = m
+		if c.ruleBindingBlock("a", "one") == "" {
+			t.Fatal("read only")
+		}
+	}
+	e, body, ok := c.singleOutletDraft(catalogEdit{op: "addBinding", id: "b", ruleID: "one"}, nil, c.lineChoices()[0])
+	if !ok || !strings.Contains(body, "映射 2") || strings.Contains(body, "SENSITIVE") {
+		t.Fatal(body)
+	}
+	next := editTestApply(t, lib, e)
+	after, err := projectLibrary(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := after.mappings["b"].bindings
+	if len(b) != 2 || b[0].rule != "r" || b[1].rule != "one" || after.active != c.active || after.automatic != c.automatic {
+		t.Fatal(b)
+	}
+	editTestReject(t, next, e)
+	editTestPreserved(t, next)
+}

@@ -107,3 +107,19 @@ func (c catalog) referenceChoices(uses []lineUse) []memberChoice {
 	}
 	return rows
 }
+
+func (c catalog) ruleBindingBlock(sceneID, ruleID string) string {
+	m, ok := c.mappings[sceneID]
+	if !ok || m.remote {
+		return "场景只读"
+	}
+	for i, b := range m.bindings {
+		if b.rule == ruleID {
+			return fmt.Sprintf("已绑定到第 %d 条映射", i+1)
+		}
+	}
+	if m.interleaved {
+		return "交错顺序不可追加"
+	}
+	return ""
+}

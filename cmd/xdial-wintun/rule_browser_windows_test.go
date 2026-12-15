@@ -162,3 +162,65 @@ func TestTrayRuleReferenceSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleBrowserAddToSceneWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"save", "cancel", "stale", "directory", "duplicate", "remote", "interleaved"} {
+		m := mappingRow{}
+		switch mode {
+		case "duplicate":
+			m.bindings = []bindingRow{{rule: "one"}}
+		case "remote":
+			m.remote = true
+		case "interleaved":
+			m.interleaved = true
+		}
+		c.mappings["a"] = m
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = "fixture"
+		blocked := mode == "duplicate" || mode == "remote" || mode == "interleaved"
+		forms, saves := 0, 0
+		addRuleMapping(c, c.rules[0], func(items []menuItem) int {
+			if items[4].disabled != blocked {
+				t.Fatal(mode, items)
+			}
+			if blocked {
+				return 4
+			}
+			return 5
+		}, nil, func(_ uintptr, _, _ string, fields []formField, _ string) bool {
+			forms++
+			if forms > 1 || !strings.Contains(fields[0].Value, "F8 第 1 项") {
+				t.Fatal(mode)
+			}
+			fields[2].Selected = 0
+			return mode != "cancel"
+		}, func(_, body string, _ uintptr) bool {
+			if !strings.Contains(body, "映射 2") {
+				t.Fatal(body)
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "directory" {
+				tray.options.dir = "changed"
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.id != "b" || len(e.ruleIDs) != 1 || e.ruleIDs[0] != "one" {
+				t.Fatal(e)
+			}
+		})
+		if (forms == 0) != blocked || (saves == 1) != (mode == "save") {
+			t.Fatal(mode, forms, saves)
+		}
+	}
+}

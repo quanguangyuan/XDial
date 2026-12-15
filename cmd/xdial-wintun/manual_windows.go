@@ -44,7 +44,10 @@ func manualMenu() {
 	}
 	locked := !tray.canStart() || !r.editable
 	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}, {title: "复制手动规则…", disabled: locked}}
+	actions = append(actions, menuItem{title: "添加到场景映射…", disabled: !tray.canStart() || !r.enabled})
 	switch pick(actions) {
+	case 4:
+		addRuleMapping(c, r, pick, sceneSearch, actionForm, message, changeOnce)
 	case 0:
 		lib, err := currentLibrary()
 		if err != nil {
@@ -60,7 +63,7 @@ func manualMenu() {
 	case 1:
 		uses := c.ruleUses(r.id)
 		if len(uses) == 0 {
-			message("引用场景", "尚未绑定。可按 F6 添加映射。", 0x40)
+			message("引用场景", "尚未绑定。可选择“添加到场景映射”或按 F6。", 0x40)
 			return
 		}
 		openLineUse(c, chooseReference(c, r.label, uses, pick, referenceSearch))
@@ -117,4 +120,30 @@ func showRuleCopy(c catalog, r ruleRow, form func(uintptr, string, string, []for
 	}
 	change := catalogEdit{op: "copyRule", id: r.id, name: suggestedCopyName(r.name, used)}
 	showCopyForm(c, change, "复制手动规则 · "+r.label, "默认保存到原来源。保留条件、匹配方式和启用状态，需在 F6 另行绑定。", errRuleCopyName, form, save, report)
+}
+
+func addRuleMapping(c catalog, r ruleRow, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	dir, phase := tray.options.dir, tray.phase
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+	}
+	if !current() || r.id == "" || !r.enabled {
+		return
+	}
+	for i, rule := range c.rules {
+		if rule.id != r.id || !rule.enabled {
+			continue
+		}
+		label := fmt.Sprintf("F8 第 %d 项 · %s", i+1, rule.label)
+		sc := pickRoutingScene(c, "添加映射 · "+label, "bindRule", r.id, menu, search).scene
+		if !current() || sc.id == "" || c.ruleBindingBlock(sc.id, r.id) != "" {
+			return
+		}
+		editSingleOutlet(c, catalogEdit{op: "addBinding", id: sc.id, ruleID: r.id}, nil, label, form, notify, func(e catalogEdit) {
+			if current() {
+				save(e)
+			}
+		})
+		return
+	}
 }
