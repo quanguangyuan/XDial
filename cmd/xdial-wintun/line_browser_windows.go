@@ -62,14 +62,13 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		}
 		switch a {
 		case 0:
-			refs := []menuItem{{title: l.label() + " · 已保存的直接引用", disabled: true}, {title: "返回"}}
-			for _, use := range c.lineUses[l.id] {
-				refs = append(refs, menuItem{title: use, disabled: true})
+			if use := chooseLineUse(c, l, menu); use.kind != "" {
+				openLineUse(c, use)
+				return
 			}
-			if l.refs == 0 {
-				refs = append(refs, menuItem{title: "暂无直接引用", disabled: true})
+			if tray.catalog.revision != c.revision || tray.quitting {
+				return
 			}
-			menu(refs)
 		case 1:
 			message("单条出口预览", c.latencyExit(l.id).description(), 0x40)
 		case 2:
@@ -92,4 +91,63 @@ func lineActions(l lineRow, locked bool) []menuItem {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
 	return items
+}
+
+func chooseLineUse(c catalog, l lineRow, menu func([]menuItem) int) lineUse {
+	uses := c.lineUses[l.id]
+	items := []menuItem{{title: l.label() + " · 已保存的直接引用", disabled: true}, {title: "返回"}}
+	for _, use := range uses {
+		label := use.label
+		var source string
+		switch use.kind {
+		case "default", "mapping":
+			source = c.mappings[use.owner].source
+		case "group":
+			source = c.line(use.owner).source
+		}
+		if source != "" {
+			label += " · 来源 " + source
+		}
+		items = append(items, menuItem{title: label, disabled: use.kind == ""})
+	}
+	if len(uses) == 0 {
+		items = append(items, menuItem{title: "暂无直接引用", disabled: true})
+	}
+	if tray.quitting || tray.catalog.revision != c.revision {
+		return lineUse{}
+	}
+	phase, sample := tray.phase, previewOnly()
+	i := menu(items)
+	if i < 2 || i >= len(items) || items[i].disabled || tray.quitting || tray.catalog.revision != c.revision || tray.phase != phase || previewOnly() != sample {
+		return lineUse{}
+	}
+	return uses[i-2]
+}
+
+// Walk up the group graph iteratively. Following a reference never selects
+// a member or a scene. All edits still use the original guarded editors.
+func openLineUse(c catalog, use lineUse) {
+	for !tray.quitting && tray.catalog.revision == c.revision && use.kind != "" {
+		if use.kind == "group" {
+			var next lineUse
+			for _, g := range c.groups {
+				if g.id == use.owner {
+					next = groupMenu(c, g, use.index)
+					break
+				}
+			}
+			use = next
+			continue
+		}
+		sc := c.scene(use.owner)
+		if sc.id == "" {
+			return
+		}
+		if use.kind == "default" && tray.canStart() && !c.mappings[sc.id].remote {
+			showSceneForm(sc)
+		} else {
+			mappingMenuAt(c, sc, use.index)
+		}
+		return
+	}
 }

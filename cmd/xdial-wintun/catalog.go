@@ -29,7 +29,7 @@ type sceneRow struct {
 type catalog struct {
 	automatic, hasWifi bool
 	routingCatalog
-	lineUses     map[string][]string
+	lineUses     map[string][]lineUse
 	lines        []lineRow
 	scenes       []sceneRow
 	active       string

@@ -27,7 +27,7 @@ func TestLineBrowserReferences(t *testing.T) {
 	}
 	p := config.Profile{RuleSets: []config.RuleSet{{ID: "r", Name: "Root", Conditions: []config.RuleSet{{Type: config.RuleSetTypeURL, URL: "https://test.invalid/SENSITIVE", FetchLineID: "nested"}}}}}
 	uses := lineReferences(&p, nil)
-	if len(uses) != 1 || len(uses["nested"]) != 1 || uses["nested"][0] != "规则 1 · Root · 条件 1 · 下载线路" {
+	if len(uses) != 1 || len(uses["nested"]) != 1 || uses["nested"][0].label != "规则 1 · Root · 条件 1 · 下载线路" {
 		t.Fatal(uses)
 	}
 }
@@ -56,5 +56,45 @@ func TestLineBrowserOutletChoices(t *testing.T) {
 	}
 	if kept := c.outletChoices("off"); len(kept) != 3 || kept[0].id != "off" {
 		t.Fatal(kept)
+	}
+}
+
+func lineBrowserGroupFixture(t *testing.T) (string, catalog) {
+	t.Helper()
+	lib := strings.Replace(routeFixture(t), "\"groups\":[", "\"groups\":[{\"id\":\"parent\",\"name\":\"group\",\"enabled\":true,\"type\":\"selector\",\"group_members\":[\"q\",\"g\"]},", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "scene", id: "a", name: "A", lineID: "g"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", lineID: "g", ruleID: "one"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib, c
+}
+
+func TestLineBrowserGroupJump(t *testing.T) {
+	lib, c := lineBrowserGroupFixture(t)
+	refs := c.lineUses["g"]
+	if len(refs) != 3 || c.line("g").refs != 3 || !c.groups[1].referenced {
+		t.Fatal(refs)
+	}
+	for i, want := range []lineUse{{"", "default", "a", -1}, {"", "mapping", "b", 1}, {"", "group", "parent", 1}} {
+		got := refs[i]
+		got.label = ""
+		if got != want {
+			t.Fatal(i, got)
+		}
+	}
+	if !strings.Contains(refs[2].label, "线路组 1") || strings.Contains(refs[2].label, "固定出口") || strings.Contains(fmt.Sprint(refs), "SENSITIVE") {
+		t.Fatal(refs)
+	}
+	editTestReject(t, lib, catalogEdit{op: "removeGroup", id: "g"})
+	lib = editTestApply(t, lib, catalogEdit{op: "removeBinding", id: refs[1].owner, index: refs[1].index, ruleID: "one"})
+	lib = editTestApply(t, lib, catalogEdit{op: "removeMember", id: refs[2].owner, lineID: "g"})
+	editTestReject(t, lib, catalogEdit{op: "removeGroup", id: "g"})
+	lib = editTestApply(t, lib, catalogEdit{op: "scene", id: refs[0].owner, name: "A", lineID: "direct"})
+	lib = editTestApply(t, lib, catalogEdit{op: "removeGroup", id: "g"})
+	after, err := projectLibrary(lib)
+	if err != nil || len(after.groups) != 1 || after.groups[0].id != "parent" || after.active != c.active || after.automatic != c.automatic {
+		t.Fatal("changed wrong resource", err)
 	}
 }

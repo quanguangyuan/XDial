@@ -26,7 +26,7 @@ func routingMenu(groups bool) {
 		case "new":
 			groupName(lineRow{})
 		case "open":
-			groupMenu(c, choice.group)
+			openLineUse(c, lineUse{kind: "group", owner: choice.group.id, index: -1})
 		}
 		return
 	}
@@ -40,7 +40,8 @@ func groupName(l lineRow) {
 		changeOnce(catalogEdit{op: "group", id: l.id, name: fields[0].Value})
 	}
 }
-func groupMenu(c catalog, g groupRow) {
+func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
+	phase := tray.phase
 	locked := !tray.canStart()
 	fixed := locked || g.followed
 	title := groupTitle(c.line(g.id)) + " · 未测速"
@@ -49,7 +50,11 @@ func groupMenu(c catalog, g groupRow) {
 	}
 	all := make([]memberChoice, 0, len(g.members))
 	for n, id := range g.members {
-		all = append(all, memberChoice{id, c.line(id).label(), n + 1})
+		label := c.line(id).label()
+		if n == focus {
+			label = "【引用】" + label
+		}
+		all = append(all, memberChoice{id, label, n + 1})
 	}
 	query := ""
 	for {
@@ -64,13 +69,17 @@ func groupMenu(c catalog, g groupRow) {
 			{title: "测速参数…", disabled: locked},
 			{title: "整组测速范围（仅预览）…"},
 			{title: "当前列表测速范围（仅预览）…"},
-			{title: "本组单条出口预览…"}, {},
+			{title: "本组单条出口预览…"},
+			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id})
 		}
 		i := pick(items)
+		if tray.quitting || c.revision != tray.catalog.revision || phase != tray.phase {
+			return
+		}
 		e := catalogEdit{id: g.id, op: "chooseMember"}
 		switch i {
 		case 1:
@@ -99,6 +108,15 @@ func groupMenu(c catalog, g groupRow) {
 			continue
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
+			continue
+		case 10:
+			use := chooseLineUse(c, c.line(g.id), pick)
+			if use.kind != "" {
+				return use
+			}
+			if tray.quitting || c.revision != tray.catalog.revision {
+				return
+			}
 			continue
 		default:
 			if i < start {
@@ -196,7 +214,8 @@ func chooseGroupMembers(all []memberChoice, menu func([]menuItem) int, search fu
 		}
 	}
 }
-func mappingMenu(c catalog, sc sceneRow) {
+func mappingMenu(c catalog, sc sceneRow) { mappingMenuAt(c, sc, -1) }
+func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 	m := c.mappings[sc.id]
 	locked := m.remote || !tray.canStart()
 	fixed := locked || m.interleaved
@@ -212,6 +231,9 @@ func mappingMenu(c catalog, sc sceneRow) {
 		labels[r.id] = r.label
 	}
 	all := c.mappingChoices(sc.id, labels)
+	if focus >= 0 && focus < len(all) {
+		all[focus].label = "【引用】" + all[focus].label
+	}
 	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
 		return
