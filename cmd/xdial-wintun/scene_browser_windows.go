@@ -108,6 +108,10 @@ func chooseSceneMove(c catalog, id string, menu func([]menuItem) int) (catalogEd
 // Inspect a scene without going through F2's activation or edit actions.
 // Both preview modes keep the same filter and original scene ordinals.
 func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuItem) int, search func(string) string) sceneChoice {
+	return pickRoutingScene(c, hint, preview, "", menu, search)
+}
+
+func pickRoutingScene(c catalog, hint string, preview bool, outletID string, menu func([]menuItem) int, search func(string) string) sceneChoice {
 	all := c.sceneChoices()
 	op, query := "mapping", ""
 	if preview {
@@ -138,7 +142,21 @@ func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuIt
 		items = append(items, menuItem{})
 		start := len(items)
 		for _, r := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), checked: r.id == c.active})
+			item := menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), checked: r.id == c.active}
+			if outletID != "" {
+				sc := c.scenes[r.ordinal-1]
+				switch {
+				case c.mappings[sc.id].remote:
+					item.disabled = true
+				case sc.subscriptionDefault:
+					item.disabled = true
+					item.title += " · 订阅默认出口只读"
+				case sc.defaultID == outletID:
+					item.disabled = true
+					item.title += " · 已是默认出口"
+				}
+			}
+			items = append(items, item)
 		}
 		if len(rows) == 0 {
 			empty := "没有匹配的场景"

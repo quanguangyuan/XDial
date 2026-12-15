@@ -93,3 +93,29 @@ func (c catalog) outletChoices(keep string) []memberChoice {
 }
 
 func (l lineRow) canStartScene() bool { return l.id != "" && l.enabled && !l.emptyGroup }
+
+// Identify both resources by their original positions, never by display name.
+func (c catalog) sceneOutletChange(sceneID, lineID string) (catalogEdit, string, bool) {
+	sc := c.scene(sceneID)
+	if sc.id == "" || c.mappings[sceneID].remote || sc.subscriptionDefault || sc.defaultID == lineID || !c.line(lineID).canStartScene() {
+		return catalogEdit{}, "", false
+	}
+	sceneNumber := 0
+	for i, s := range c.scenes {
+		if s.id == sceneID {
+			sceneNumber = i + 1
+			break
+		}
+	}
+	label := func(id string) string {
+		for i, l := range c.lines {
+			if l.id == id {
+				return fmt.Sprintf("F3 第 %d 条 · %s", i+1, l.label())
+			}
+		}
+		return "未指定"
+	}
+	e := catalogEdit{op: "defaultOutlet", id: sc.id, previousLineID: sc.defaultID, lineID: lineID}
+	body := fmt.Sprintf("F2 第 %d 项 · %s\n原默认出口　%s\n新默认出口　%s\n保留 %d 条规则映射和自动选择设置。", sceneNumber, c.sceneLabel(sc), label(sc.defaultID), label(lineID), sc.bindings)
+	return e, body, true
+}

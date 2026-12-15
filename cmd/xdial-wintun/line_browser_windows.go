@@ -78,11 +78,16 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			}
 			return
 		case 3:
+			if !locked && tray.phase == phase && sample == previewOnly() {
+				setSceneOutlet(c, rows[i-start], menu, sceneSearch, func(body string) bool { return message("保存前预览 · 场景默认出口", body, 0x134) }, changeOnce)
+			}
+			return
+		case 4:
 			if tray.canStart() {
 				showVPNForm(l)
 			}
 			return
-		case 4:
+		case 5:
 			if tray.canStart() && message("删除线路", "确定删除未使用的线路“"+l.label()+"”？", 0x134) && tray.catalog.revision == c.revision {
 				changeOnce(catalogEdit{op: "removeVPN", id: l.id})
 				return
@@ -96,7 +101,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	if locked {
 		return items
 	}
-	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()})
+	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()})
 	if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
@@ -131,5 +136,25 @@ func openLineUse(c catalog, use lineUse) {
 			return
 		}
 		use = mappingStep(c, sc, use.index)
+	}
+}
+
+func setSceneOutlet(c catalog, line memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	if tray.quitting || !tray.canStart() || c.revision != tray.catalog.revision || line.ordinal < 1 || line.ordinal > len(c.lines) {
+		return
+	}
+	l := c.lines[line.ordinal-1]
+	if l.id != line.id || !l.canStartScene() {
+		return
+	}
+	target := fmt.Sprintf("F3 第 %d 条 · %s", line.ordinal, l.label())
+	choice := pickRoutingScene(c, "设为默认出口 · "+target, false, l.id, menu, search)
+	if choice.scene.id == "" || phase != tray.phase || sample != previewOnly() {
+		return
+	}
+	edit, body, ok := c.sceneOutletChange(choice.scene.id, line.id)
+	if ok {
+		reviewOutlet(c, edit, body, confirm, save)
 	}
 }

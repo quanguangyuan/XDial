@@ -55,15 +55,15 @@ func TestTrayLineBrowser(t *testing.T) {
 		t.Fatal(step)
 	}
 	l := c.line("free")
-	if lineActions(l, false)[4].disabled {
+	if lineActions(l, false)[5].disabled {
 		t.Fatal("unused VPN blocked")
 	}
 	l.refs = 1
-	if !lineActions(l, false)[4].disabled {
+	if !lineActions(l, false)[5].disabled {
 		t.Fatal("referenced VPN deletable")
 	}
 	l.remote = true
-	if len(lineActions(l, false)) != 3 || lineActions(l, false)[2].disabled {
+	if len(lineActions(l, false)) != 4 || lineActions(l, false)[2].disabled {
 		t.Fatal("editable subscription")
 	}
 	browseLines(c, false, func([]menuItem) int { tray.catalog.revision[0] ^= 1; return 1 }, func(string) string { t.Fatal("stale selection"); return "" }, nil)
@@ -178,4 +178,69 @@ func TestTrayLineScene(t *testing.T) {
 			t.Fatal("unavailable outlet")
 		}
 	}
+}
+
+func TestTrayLineSceneOutlet(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	_, c := routingSceneFixture(t)
+	target := filterMembers(c.lineChoices(), "free vpn", nil, false)[0]
+	for _, mode := range []string{"save", "cancel", "stale", "online", "quit"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		steps, checks, saves := 0, 0, 0
+		setSceneOutlet(c, target, func(items []menuItem) int {
+			steps++
+			if steps == 1 {
+				if !items[4].checked || !strings.Contains(items[0].title, "Free") {
+					t.Fatal(items)
+				}
+				return 1
+			}
+			if steps != 2 || len(items) != 5 || !strings.HasPrefix(items[4].title, "2.") || items[4].disabled {
+				t.Fatal(items)
+			}
+			return 4
+		}, func(string) string { return "west" }, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "West") || !strings.Contains(body, "单目标 VPN 将改变") || strings.Contains(body, ".invalid") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "defaultOutlet" || e.id != "b" || e.previousLineID != "direct" || e.lineID != "free" {
+				t.Fatal("wrong edit")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if saves != want || checks != 1 {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+	tray.quitting = false
+	tray.phase = trayIdle
+	tray.catalog = c
+	c.scenes[0].defaultID = "free"
+	c.scenes[1].subscriptionDefault = true
+	setSceneOutlet(c, target, func(items []menuItem) int {
+		if !items[4].disabled || !items[5].disabled {
+			t.Fatal(items)
+		}
+		return 5
+	}, nil, nil, nil)
+	target.ordinal = 0
+	setSceneOutlet(c, target, nil, nil, nil, nil)
 }

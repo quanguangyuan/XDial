@@ -98,3 +98,55 @@ func TestLineBrowserGroupJump(t *testing.T) {
 		t.Fatal("changed wrong resource", err)
 	}
 }
+
+func TestLineBrowserSceneOutlet(t *testing.T) {
+	lib, c := routingSceneFixture(t)
+	for _, id := range []string{"direct", "off", "missing"} {
+		if _, _, ok := c.sceneOutletChange("b", id); ok {
+			t.Fatal(id)
+		}
+	}
+	e, body, ok := c.sceneOutletChange("b", "free")
+	if !ok || !strings.Contains(body, "F2 第 2 项") || !strings.Contains(body, "West") || strings.Count(body, "F3 第") != 2 || strings.Contains(body, ".invalid") {
+		t.Fatal(body)
+	}
+	vpn, ok := c.proposedVPN(e)
+	if !ok || vpn != "free" {
+		t.Fatal("wrong preview")
+	}
+	out := editTestApply(t, lib, e)
+	editTestPreserved(t, out)
+	editTestReject(t, out, e)
+	after, err := projectLibrary(out)
+	if err != nil || after.scene("a").defaultID != "direct" || after.scene("b").defaultID != "free" || after.scene("b").vpnID != vpn || after.active != "a" || !after.automatic || after.mappings["b"].bindings[0].line != "other" {
+		t.Fatal("wrong scene")
+	}
+	c.scenes[1].subscriptionDefault = true
+	if _, _, ok := c.sceneOutletChange("b", "free"); ok {
+		t.Fatal("subscription default")
+	}
+	c.scenes[1].subscriptionDefault = false
+	m := c.mappings["b"]
+	m.remote = true
+	c.mappings["b"] = m
+	if _, _, ok := c.sceneOutletChange("b", "free"); ok {
+		t.Fatal("remote scene")
+	}
+	src := editTestApply(t, routeFixture(t), catalogEdit{op: "addBinding", id: "a", lineID: "free", ruleID: "one"})
+	c, err = projectLibrary(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, ok = c.sceneOutletChange("a", "g")
+	if !ok {
+		t.Fatal("group blocked")
+	}
+	vpn, ok = c.proposedVPN(e)
+	if !ok || vpn != "free" {
+		t.Fatal("mapping lost priority")
+	}
+	after, err = projectLibrary(editTestApply(t, src, e))
+	if err != nil || after.scene("a").defaultID != "g" || after.selected().id != vpn || !after.automatic {
+		t.Fatal("selection changed")
+	}
+}
