@@ -243,7 +243,7 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		return "", editInvalid
 	}
 	sc := p.Scenarios[i]
-	if len(sc.MatchOrder) > 0 && e.op != "setBinding" {
+	if len(sc.MatchOrder) > 0 && e.op != "setBinding" && e.op != "setBindings" {
 		return "", errors.New("交错匹配顺序仅允许更换出口")
 	}
 	var rows []editObject
@@ -253,10 +253,10 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 	if len(rows) != len(sc.Bindings) {
 		return "", editInvalid
 	}
-	if e.op != "addBinding" && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
+	if e.op != "addBinding" && e.op != "setBindings" && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
 		return "", errors.New("规则映射已变化")
 	}
-	if e.op == "addBinding" || e.op == "setBinding" {
+	if e.op == "addBinding" || e.op == "setBinding" || e.op == "setBindings" {
 		target := p.FindLine(e.lineID)
 		if !selectable(target) {
 			return "", errors.New("请选择已启用的线路或非空组")
@@ -269,6 +269,21 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 			return "", errors.New("请选择尚未绑定的启用规则")
 		}
 		rows = append(rows, editObject{"rule_set_id": editJSON(e.ruleID), "line_id": editJSON(e.lineID)})
+	case "setBindings":
+		if len(e.bindingTargets) == 0 {
+			return "", errors.New("请先选择映射")
+		}
+		seen := map[int]bool{}
+		for _, target := range e.bindingTargets {
+			j := target.index
+			if j < 0 || j >= len(rows) || seen[j] || sc.Bindings[j].RuleSetID != target.rule || sc.Bindings[j].LineID != target.line {
+				return "", errChanged
+			}
+			seen[j] = true
+		}
+		for j := range seen {
+			rows[j]["line_id"] = editJSON(e.lineID)
+		}
 	case "setBinding":
 		rows[e.index]["line_id"] = editJSON(e.lineID)
 	case "removeBinding":

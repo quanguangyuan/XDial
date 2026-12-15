@@ -126,10 +126,16 @@ func TestRouteMappingCommit(t *testing.T) {
 	}
 	editTestPreserved(t, next)
 }
-func TestRouteMappingInterleaved(t *testing.T) {
+func interleavedFixture(t *testing.T) string {
+	t.Helper()
 	lib := strings.Replace(routeFixture(t), `"id":"r","type":"manual","enabled":false`, `"id":"r","type":"group","enabled":true,"conditions":[{"id":"first","type":"manual"},{"id":"last","type":"manual"}]`, 1)
 	lib = strings.Replace(lib, `"bindings":[`, `"match_order":["last","one","first"],"bindings":[{"rule_set_id":"one","line_id":"direct"},`, 1)
 	lib = strings.Replace(lib, `"futureBinding":true`, `"condition_ids":["first","last"],"futureBinding":true`, 1)
+	return lib
+}
+
+func TestRouteMappingInterleaved(t *testing.T) {
+	lib := interleavedFixture(t)
 	for _, op := range []string{"removeBinding", "bindingUp", "addBinding"} {
 		editTestReject(t, lib, catalogEdit{op: op, id: "b", index: 1, ruleID: "r", lineID: "g"})
 	}
@@ -362,5 +368,77 @@ func TestRouteBatchRemoveProtection(t *testing.T) {
 	g := editTestProfile(t, draft).FindLine("g")
 	if len(g.GroupMembers) != 0 || g.GroupDefault != "" || g.Type != config.LineTypeSelector {
 		t.Fatal("expected empty draft")
+	}
+}
+
+func TestRouteBatchMapping(t *testing.T) {
+	lib := interleavedFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &windowsdesktop.MemoryKeys{}
+	dir := t.TempDir()
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	first := bindingTarget{0, "one", "direct"}
+	second := bindingTarget{1, "r", "other"}
+	batch := func(targets ...bindingTarget) catalogEdit {
+		return catalogEdit{op: "setBindings", id: "b", lineID: "g", bindingTargets: targets}
+	}
+	change := batch(second, first)
+	disabled := change
+	disabled.lineID = "off"
+	for _, e := range []catalogEdit{batch(), disabled, batch(first, first), batch(second, bindingTarget{-1, "one", "direct"}), batch(first, bindingTarget{1, "wrong", "other"}), batch(first, bindingTarget{1, "r", "direct"})} {
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("invalid batch")
+		}
+	}
+	if _, err = c.commit(store, change, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal("online batch")
+	}
+	if data, err := store.Text(); err != nil || data != lib {
+		t.Fatal("partial write")
+	}
+	if _, err = c.commit(store, change, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, change, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale batch")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	p := editTestProfile(t, data)
+	sc := p.Scenarios[1]
+	if p.ActiveScenarioID != "a" || sc.DefaultLineID != "direct" || !slices.Equal(sc.Bindings[1].ConditionIDs, []string{"first", "last"}) || !strings.Contains(data, "futureBinding") {
+		t.Fatal("scene metadata changed")
+	}
+	expanded, err := config.ExpandRuleSetGroups(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"last", "one", "first"} {
+		b := expanded.Scenarios[1].Bindings[i]
+		if b.RuleSetID != id || b.LineID != "g" {
+			t.Fatal("order or destination changed")
+		}
+	}
+	remote := strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1)
+	editTestReject(t, remote, change)
+	partial := editTestProfile(t, editTestApply(t, lib, batch(first)))
+	if partial.Scenarios[1].Bindings[1].LineID != "other" {
+		t.Fatal("unselected row changed")
 	}
 }

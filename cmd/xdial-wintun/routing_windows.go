@@ -291,6 +291,10 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 	if i < 0 {
 		return
 	}
+	if i == len(all)+1 {
+		replaceMappingOutlets(c, sc, all)
+		return
+	}
 	e := catalogEdit{id: sc.id, index: i, op: "addBinding"}
 	if i < len(m.bindings) {
 		b := m.bindings[i]

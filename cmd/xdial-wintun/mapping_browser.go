@@ -2,6 +2,13 @@ package main
 
 import "fmt"
 
+// Rule IDs may repeat in separate condition rows. Match the original row,
+// rule and previous outlet against the same library revision before writing.
+type bindingTarget struct {
+	index      int
+	rule, line string
+}
+
 // Repeated rule IDs can occur in imported conditions. Keep the original
 // position on each row, including when only one of those rows is visible.
 func (c catalog) mappingChoices(scene string, labels map[string]string) []memberChoice {
