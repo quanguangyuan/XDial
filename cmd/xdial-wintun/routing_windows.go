@@ -88,7 +88,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: "复制线路组…", disabled: fixed},
 			{title: "复制成员到其他组…", disabled: locked || len(all) == 0 || len(c.groups) < 2},
 			{title: "选取成员另存为新组…", disabled: fixed || len(all) == 0},
-			{title: "设为场景默认出口…", disabled: locked || !canBind}, {},
+			{title: "设为场景默认出口…", disabled: locked || !canBind},
+			{title: "查看全部关联场景…"}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -159,13 +160,18 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			}
 			e.op = "removeMembers"
 			e.memberIDs = ids
-		case 10:
-			use := chooseLineUse(c, c.line(g.id), pick)
+		case 10, 16:
+			var use lineUse
+			if i == 16 {
+				use = browseReferences(c, groupTitle(c.line(g.id))+" · 已保存的关联场景（含父组）", "暂无关联场景", c.groupSceneUses(g.id), pick, referenceSearch)
+			} else {
+				use = chooseLineUse(c, c.line(g.id), pick)
+			}
+			if !current() {
+				return
+			}
 			if use.kind != "" {
 				return use
-			}
-			if tray.quitting || c.revision != tray.catalog.revision {
-				return
 			}
 			continue
 		default:

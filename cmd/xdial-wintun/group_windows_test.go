@@ -730,3 +730,99 @@ func TestGroupBrowserMemberImpactWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserSceneLinksWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupLinksFixture(t)
+	for _, mode := range []string{"default", "mapping", "online", "stale", "quit", "phase", "sample", "back", "empty"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.options.dir = ""
+		tray.quitting = false
+		if mode == "online" {
+			tray.phase = trayOnline
+		}
+		g := c.groups[0]
+		if mode == "empty" {
+			g.id = "absent"
+		}
+		step := 0
+		use := browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if items[16].disabled || !strings.Contains(items[16].title, "全部关联场景") {
+					t.Fatal(mode)
+				}
+				return 16
+			case 2:
+				if !strings.Contains(items[0].title, "含父组") {
+					t.Fatal(mode)
+				}
+				if mode == "empty" {
+					if len(items) != 3 || !items[2].disabled || items[2].title != "暂无关联场景" {
+						t.Fatal(items)
+					}
+					return 1
+				}
+				if len(items) != 13 || !items[6].checked || items[12].checked || !strings.Contains(items[6].title, "映射 3") {
+					t.Fatal(mode, items)
+				}
+				switch mode {
+				case "default":
+					return 12
+				case "back":
+					return 1
+				case "stale":
+					tray.catalog.revision[0]++
+				case "quit":
+					tray.quitting = true
+				case "phase":
+					tray.phase = trayOnline
+				case "sample":
+					tray.options.dir = "synthetic"
+				}
+				return 6
+			case 3:
+				if mode == "back" || mode == "empty" {
+					return -1
+				}
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(string) bool { t.Fatal("unexpected confirmation"); return false }, func(catalogEdit) { t.Fatal("unexpected edit") })
+		switch mode {
+		case "default":
+			if use.owner != "e" || use.kind != "default" || use.index != -1 {
+				t.Fatal(use)
+			}
+		case "mapping", "online":
+			if use.owner != "last" || use.kind != "mapping" || use.index != 2 {
+				t.Fatal(use)
+			}
+		default:
+			if use.kind != "" {
+				t.Fatal(mode, use)
+			}
+		}
+	}
+	tray.catalog = c
+	tray.quitting = false
+	tray.phase = trayIdle
+	tray.options.dir = ""
+	step := 0
+	use := browseReferences(c, "Group", "Empty", c.groupSceneUses("g"), func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 2
+		}
+		if step != 2 || len(items) != 5 || !items[4].checked {
+			t.Fatal(items)
+		}
+		return 4
+	}, func(string) string { return "river west 未选" })
+	if use.index != 2 || use.owner != "last" {
+		t.Fatal(use)
+	}
+}

@@ -5,9 +5,11 @@ import (
 	"strings"
 )
 
-// Walk backwards through the saved graph. A scene may use several routes to
-// the same group. Report the strongest relationship once, never a runtime hit.
-func (c catalog) groupSceneImpact(id string) string {
+var groupRelationLabels = [...]string{"", "未选或停用分支", "自动组候选", "父组已选", "直接引用"}
+
+// Walk backwards through the saved graph. Both the summary and the full
+// reference list use the same relationship for each saved outlet.
+func (c catalog) groupOutletRanks(id string) map[string]int {
 	all, possible, fixed := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	enabled := map[string]bool{}
 	for _, l := range c.lines {
@@ -30,29 +32,34 @@ func (c catalog) groupSceneImpact(id string) string {
 	referenced := membershipClosure(all, id)
 	candidate := membershipClosure(possible, id)
 	selected := membershipClosure(fixed, id)
-	rank := func(outlet string) int {
+	ranks := make(map[string]int, len(referenced))
+	for outlet := range referenced {
 		switch {
-		case !referenced[outlet]:
-			return 0
 		case !enabled[id]:
-			return 1
+			ranks[outlet] = 1
 		case outlet == id:
-			return 4
+			ranks[outlet] = 4
 		case selected[outlet]:
-			return 3
+			ranks[outlet] = 3
 		case candidate[outlet]:
-			return 2
+			ranks[outlet] = 2
 		default:
-			return 1
+			ranks[outlet] = 1
 		}
 	}
-	labels := []string{"", "未选或停用分支", "自动组候选", "父组已选", "直接引用"}
+	return ranks
+}
+
+// A scene may use several routes to the same group. Report the strongest
+// relationship once in the short confirmation, never a runtime hit.
+func (c catalog) groupSceneImpact(id string) string {
+	rank := c.groupOutletRanks(id)
 	var rows []string
 	total := 0
 	for i, sc := range c.scenes {
-		level := rank(sc.defaultID)
+		level := rank[sc.defaultID]
 		for _, b := range c.mappings[sc.id].bindings {
-			level = max(level, rank(b.line))
+			level = max(level, rank[b.line])
 		}
 		if level == 0 {
 			continue
@@ -61,7 +68,7 @@ func (c catalog) groupSceneImpact(id string) string {
 		if len(rows) >= 5 && sc.id != c.active {
 			continue
 		}
-		row := fmt.Sprintf("F2 第 %d 项 · %s · %s", i+1, c.sceneLabel(sc), labels[level])
+		row := fmt.Sprintf("F2 第 %d 项 · %s · %s", i+1, c.sceneLabel(sc), groupRelationLabels[level])
 		if sc.id == c.active {
 			rows = append([]string{"当前 · " + row}, rows...)
 		} else {
@@ -76,4 +83,40 @@ func (c catalog) groupSceneImpact(id string) string {
 		rows = append(rows, fmt.Sprintf("另有 %d 个场景", total-len(rows)))
 	}
 	return fmt.Sprintf("关联 %d 个场景（按已保存配置）\n%s", total, strings.Join(rows, "\n"))
+}
+
+// Keep every matching binding, including repeated rules and inactive paths.
+// Navigation uses saved IDs and original positions even after a search.
+func (c catalog) groupSceneUses(id string) []lineUse {
+	rank := c.groupOutletRanks(id)
+	lines, rules := map[string]string{}, map[string]string{}
+	for _, l := range c.lines {
+		lines[l.id] = l.label()
+	}
+	for _, r := range c.rules {
+		rules[r.id] = r.label
+	}
+	var active, others []lineUse
+	for n, sc := range c.scenes {
+		add := func(outlet, kind string, index int, description string) {
+			level := rank[outlet]
+			if level == 0 {
+				return
+			}
+			label := fmt.Sprintf("F2 第 %d 项 · %s · %s · %s → %s", n+1, sc.name, groupRelationLabels[level], description, lines[outlet])
+			use := lineUse{label, kind, sc.id, index}
+			if sc.id == c.active {
+				active = append(active, use)
+			} else {
+				others = append(others, use)
+			}
+		}
+		add(sc.defaultID, "default", -1, "默认出口")
+		for j, b := range c.mappings[sc.id].bindings {
+			if rank[b.line] != 0 {
+				add(b.line, "mapping", j, fmt.Sprintf("映射 %d · %s", j+1, rules[b.rule]))
+			}
+		}
+	}
+	return append(active, others...)
 }

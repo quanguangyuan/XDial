@@ -81,6 +81,10 @@ func referenceSearch(query string) string {
 }
 
 func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuItem) int, search func(string) string, details ...string) lineUse {
+	return browseReferences(c, title+" · 已保存的直接引用", "暂无直接引用", uses, menu, search, details...)
+}
+
+func browseReferences(c catalog, title, emptyLabel string, uses []lineUse, menu func([]menuItem) int, search func(string) string, details ...string) lineUse {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.catalog.revision == c.revision && tray.phase == phase && sample == previewOnly()
@@ -89,7 +93,7 @@ func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuIt
 	query := ""
 	for current() {
 		rows := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: title + " · 已保存的直接引用", disabled: true}, {title: "返回"}}
+		items := []menuItem{{title: title, disabled: true}, {title: "返回"}}
 		if len(all) > 0 {
 			items = append(items, menuItem{title: fmt.Sprintf("搜索引用…（%d/%d）", len(rows), len(all))}, menuItem{title: "清除搜索", disabled: query == ""})
 		}
@@ -105,7 +109,7 @@ func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuIt
 		if len(rows) == 0 {
 			empty := "没有匹配的引用"
 			if len(all) == 0 {
-				empty = "暂无直接引用"
+				empty = emptyLabel
 			}
 			items = append(items, menuItem{title: empty, disabled: true})
 		}

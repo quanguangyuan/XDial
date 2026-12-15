@@ -404,3 +404,50 @@ func TestGroupBrowserMemberImpact(t *testing.T) {
 	g.automatic = true
 	check(c.removalConfirmation(g, all, []string{"p", "q"}), "空组", "没有场景", "保留 0 项")
 }
+
+func groupLinksFixture(t *testing.T) catalog {
+	t.Helper()
+	c := memberImpactFixture(t)
+	c.groups = append(c.groups, groupRow{id: "parent", selected: "g", members: []string{"g"}}, groupRow{id: "auto", automatic: true, members: []string{"parent"}}, groupRow{id: "idle", selected: "p", members: []string{"p", "auto"}})
+	for _, id := range []string{"parent", "auto", "idle"} {
+		c.lines = append(c.lines, lineRow{id: id, name: id, enabled: true})
+	}
+	c.active = "last"
+	c.rules = []ruleRow{{id: "rule", label: "River"}}
+	c.scenes = nil
+	for _, id := range []string{"a", "b", "c", "d", "e", "last"} {
+		c.scenes = append(c.scenes, sceneRow{id: id, name: "Same", defaultID: "parent"})
+	}
+	c.mappings["last"] = mappingRow{remote: true, source: "West", bindings: []bindingRow{{rule: "rule", line: "p"}, {rule: "rule", line: "auto"}, {rule: "rule", line: "idle"}, {rule: "rule", line: "g"}}}
+	return c
+}
+
+func TestGroupBrowserSceneLinks(t *testing.T) {
+	c := groupLinksFixture(t)
+	uses := c.groupSceneUses("g")
+	if len(uses) != 9 || len(c.groupSceneUses("absent")) != 0 || !strings.Contains(c.groupSceneImpact("g"), "另有 1 个场景") {
+		t.Fatal(uses)
+	}
+	for i, part := range []string{"父组已选", "自动组候选", "未选或停用分支", "直接引用"} {
+		u := uses[i]
+		if u.owner != "last" || !strings.Contains(u.label, part) || !strings.Contains(u.label, "F2 第 6 项") {
+			t.Fatal(u)
+		}
+		if i == 0 && (u.kind != "default" || u.index != -1) || i > 0 && (u.kind != "mapping" || u.index != i) {
+			t.Fatal(u)
+		}
+	}
+	rows := c.referenceChoices(uses)
+	for _, r := range rows {
+		if strings.Contains(r.label, "SENSITIVE") {
+			t.Fatal("private data in reference")
+		}
+	}
+	matches := filterMembers(rows, "west River 未选 订阅只读", nil, false)
+	if len(matches) != 1 || uses[matches[0].ordinal-1].index != 2 || !strings.Contains(matches[0].label, "映射 3") {
+		t.Fatal(matches)
+	}
+	if uses[8].owner != "e" || !strings.Contains(uses[8].label, "F2 第 5 项") {
+		t.Fatal(uses[8])
+	}
+}
