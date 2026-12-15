@@ -24,7 +24,7 @@ func TestCatalogSourceMenuWindows(t *testing.T) {
 				}
 				return 1
 			}
-			if len(items) != 6 || !strings.HasPrefix(items[4].title, "2.") || items[5].title != "重命名当前本地来源…" {
+			if len(items) != 7 || items[6].title != "新建空白本地来源…" || !strings.HasPrefix(items[4].title, "2.") || items[5].title != "重命名当前本地来源…" {
 				t.Fatal(items)
 			}
 			if steps > 2 {
@@ -225,6 +225,40 @@ func TestCatalogSourceInspectWindows(t *testing.T) {
 		}, nil)
 		if step != 7 || stale && use.kind != "" || !stale && (use.kind != "mapping" || use.owner != "b" || use.index != 0) {
 			t.Fatal(step, stale, use)
+		}
+	}
+}
+
+func TestCatalogCreateSourceWindows(t *testing.T) {
+	c := catalog{editorID: "remote", remoteEditor: true, sources: []sourceRow{{ID: "remote", Remote: true}}}
+	for _, mode := range []string{"save", "cancel", "invalid", "stale"} {
+		valid := true
+		forms, reports, saves := 0, 0, 0
+		createLocalSource(c, func() bool { return valid }, func(_ uintptr, _, hint string, f []formField, action string) bool {
+			forms++
+			if forms > 2 || !strings.Contains(hint, "第 2 项") || action != "新建并选用" || forms == 1 && f[0].Value != "" {
+				t.Fatal(mode, hint)
+			}
+			if mode == "invalid" && forms == 1 {
+				f[0].Value = "\u202e"
+				return true
+			}
+			f[0].Value = " Local "
+			valid = mode != "stale"
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.id != "remote" || e.op != "createSource" || e.index != 1 || e.name != "Local" {
+				t.Fatal(e)
+			}
+		}, func(err error) {
+			reports++
+			if err != errSourceName {
+				t.Fatal(err)
+			}
+		})
+		if forms == 0 || saves > 1 || (saves == 1) != (mode == "save" || mode == "invalid") || (reports == 1) != (mode == "invalid") {
+			t.Fatal(mode, saves, reports)
 		}
 	}
 }

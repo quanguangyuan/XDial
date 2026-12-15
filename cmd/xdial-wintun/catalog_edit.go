@@ -150,6 +150,25 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "createSource":
+		if edit.id == "" || edit.id != sources.EditingProfileID || edit.index != len(sources.Profiles) {
+			return "", errChanged
+		}
+		if !sourceNameValid(edit.name) {
+			return "", errSourceName
+		}
+		// A blank local source has no subscription, import baseline or templates.
+		// The shared direct line stays global. Append and select in a single save.
+		var rows []json.RawMessage
+		if json.Unmarshal(root["profiles"], &rows) != nil || len(rows) != edit.index {
+			return "", editInvalid
+		}
+		id := editNewID("local-")
+		profile := editObject{"profile_id": editJSON(id), "lines": json.RawMessage("[]"), "rule_sets": json.RawMessage("[]")}
+		rec := editObject{"id": editJSON(id), "name": editJSON(strings.TrimSpace(edit.name)), "profile": editJSON(profile)}
+		root["profiles"] = editJSON(append(rows, editJSON(rec)))
+		root["editingProfileID"] = editJSON(id)
+		return checkedResources(root)
 	case "renameSource":
 		if edit.id == "" || edit.id != sources.EditingProfileID || edit.index < 0 || edit.index >= len(sources.Profiles) {
 			return "", errChanged
