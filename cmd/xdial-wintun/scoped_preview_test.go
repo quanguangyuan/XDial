@@ -70,3 +70,27 @@ func TestScopedPreviewLibrary(t *testing.T) {
 		t.Fatal("lost dial guard")
 	}
 }
+
+func TestRouteMappingMovePriority(t *testing.T) {
+	p := scopedFixture()
+	p.RuleSets = append(p.RuleSets, config.RuleSet{ID: "middle", Enabled: true, Type: config.RuleSetTypeManual, CIDRs: []string{"192.0.2.0/24"}})
+	p.Scenarios[0].Bindings = []config.RuleBinding{{RuleSetID: "first", LineID: "direct"}, {RuleSetID: "middle", LineID: "one"}, {RuleSetID: "second", LineID: "one"}}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := config.NewProfileLibrary(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		body := scopedPreview(editTestProfile(t, lib), netip.MustParsePrefix("10.1.2.3/32"))
+		if !strings.Contains(body, "命中第 1 条映射 → "+want) {
+			t.Fatal(body)
+		}
+	}
+	check("直连改为阻断")
+	lib = editTestApply(t, lib, catalogEdit{op: "moveBinding", id: "active", bindingTargets: []bindingTarget{{2, "second", "one"}, {0, "first", "direct"}}})
+	check("VPN")
+}

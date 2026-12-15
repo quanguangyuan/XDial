@@ -230,10 +230,21 @@ func moveOne[T any](items []T, i int, up bool) bool {
 	if up {
 		j = i - 1
 	}
-	if i < 0 || i >= len(items) || j < 0 || j >= len(items) {
+	return moveTo(items, i, j)
+}
+
+// j is the final position, even when moving down past several entries.
+func moveTo[T any](items []T, i, j int) bool {
+	if i == j || i < 0 || i >= len(items) || j < 0 || j >= len(items) {
 		return false
 	}
-	items[i], items[j] = items[j], items[i]
+	item := items[i]
+	if i < j {
+		copy(items[i:j], items[i+1:j+1])
+	} else {
+		copy(items[j+1:i+1], items[j:i])
+	}
+	items[j] = item
 	return true
 }
 func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, error) {
@@ -254,8 +265,8 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		return "", editInvalid
 	}
 	adding := e.op == "addBinding" || e.op == "addBindings"
-	batch := e.op == "setBindings" || e.op == "removeBindings"
-	if !adding && !batch && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
+	targeted := e.op == "setBindings" || e.op == "removeBindings" || e.op == "moveBinding"
+	if !adding && !targeted && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
 		return "", errors.New("规则映射已变化")
 	}
 	if adding || e.op == "setBinding" || e.op == "setBindings" {
@@ -296,7 +307,7 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		if len(wanted) > 0 {
 			return "", errors.New("包含停用或不存在的规则，本次未添加")
 		}
-	case "setBindings", "removeBindings":
+	case "setBindings", "removeBindings", "moveBinding":
 		if len(e.bindingTargets) == 0 {
 			return "", errors.New("请先选择映射")
 		}
@@ -308,7 +319,12 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 			}
 			seen[j] = true
 		}
-		if e.op == "removeBindings" {
+		if e.op == "moveBinding" {
+			// Both endpoints are pinned to their original rule and outlet above.
+			if len(e.bindingTargets) != 2 || !moveTo(rows, e.bindingTargets[0].index, e.bindingTargets[1].index) {
+				return "", editInvalid
+			}
+		} else if e.op == "removeBindings" {
 			// Filter once by original position. A repeated rule can have multiple
 			// condition rows, and deleting earlier rows must not shift later targets.
 			kept := make([]editObject, 0, len(rows)-len(seen))

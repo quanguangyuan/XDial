@@ -320,8 +320,14 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 		b := m.bindings[i]
 		e.ruleID = b.rule
 		e.lineID = b.line
-		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}})
-		if a < 0 {
+		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}, {title: "移动到指定位置…", disabled: fixed || len(all) < 2}})
+		if a == 4 {
+			if move, ok := chooseMappingMove(c, sc, all, i, pick, mappingSearch, func(body string) bool { return message("移动映射", body, 0x134) }); ok {
+				changeOnce(move)
+			}
+			return
+		}
+		if a < 0 || a > 3 {
 			return
 		}
 		e.op = []string{"setBinding", "bindingUp", "bindingDown", "removeBinding"}[a]

@@ -572,3 +572,65 @@ func TestRouteBatchAddMappings(t *testing.T) {
 	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
 	editTestReject(t, interleavedFixture(t), add("two"))
 }
+
+func TestRouteMappingMove(t *testing.T) {
+	lib := strings.Replace(interleavedFixture(t), `"match_order":["last","one","first"],`, "", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", ruleID: "two", lineID: "free"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	move := func(rows ...bindingTarget) catalogEdit {
+		return catalogEdit{op: "moveBinding", id: "b", bindingTargets: rows}
+	}
+	a, b, d := bindingTarget{0, "one", "direct"}, bindingTarget{1, "r", "other"}, bindingTarget{2, "two", "free"}
+	for _, e := range []catalogEdit{move(), move(a), move(a, b, d), move(a, a), move(a, bindingTarget{3, "two", "free"}), move(bindingTarget{-1, "one", "direct"}, d), move(bindingTarget{0, "one", "free"}, d), move(a, bindingTarget{2, "two", "direct"}), move(a, bindingTarget{2, "one", "free"})} {
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("accepted invalid move")
+		}
+	}
+	editTestReject(t, interleavedFixture(t), move(a, b))
+	editTestReject(t, strings.Replace(lib, `"name":"Local"`, `"name":"Local","source":{}`, 1), move(a, d))
+	if _, err = c.commit(store, move(a, d), trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if text, e := store.Text(); e != nil || text != lib {
+		t.Fatal("invalid save")
+	}
+	if _, err = c.commit(store, move(a, d), trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, move(a, d), trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, text)
+	after, err := projectLibrary(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := c.mappings["b"].bindings
+	if !slices.Equal(after.mappings["b"].bindings, []bindingRow{orig[1], orig[2], orig[0]}) || after.active != c.active || after.scene("b").defaultID != c.scene("b").defaultID || after.line("free").refs != c.line("free").refs || !strings.Contains(text, `"condition_ids":["first","last"]`) {
+		t.Fatal("lost order, references or condition")
+	}
+	back := editTestApply(t, text, move(bindingTarget{2, "one", "direct"}, bindingTarget{0, "r", "other"}))
+	if got, err := projectLibrary(back); err != nil || !slices.Equal(got.mappings["b"].bindings, orig) {
+		t.Fatal("reverse move")
+	}
+}

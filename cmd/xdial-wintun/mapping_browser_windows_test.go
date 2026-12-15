@@ -214,3 +214,51 @@ func TestTrayBatchAddMappings(t *testing.T) {
 		chooseRulesForBatch(c, sc, func([]menuItem) int { t.Fatal("locked edit"); return -1 }, nil)
 	}
 }
+
+func TestTrayMappingMove(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	sc := sceneRow{id: "s"}
+	c := catalog{}
+	c.mappings = map[string]mappingRow{"s": {bindings: []bindingRow{{"r", "east", 1}, {"x", "west", 0}, {"r", "north", 1}}}}
+	tray.catalog = c
+	tray.phase = trayIdle
+	all := []memberChoice{{"r", "First", 1}, {"x", "Middle", 2}, {"r", "Last", 3}}
+	step, checks := 0, 0
+	move, ok := chooseMappingMove(c, sc, all, 0, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			if !items[3].disabled {
+				t.Fatal("same position")
+			}
+			return 1
+		}
+		if step > 3 || len(items) != 4 || !strings.Contains(items[3].title, "第 3 条") {
+			t.Fatal(items)
+		}
+		return 3
+	}, func(string) string { return "last" }, func(body string) bool {
+		checks++
+		if !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
+			t.Fatal(body)
+		}
+		return checks == 2
+	})
+	if !ok || move.op != "moveBinding" || move.id != "s" || len(move.bindingTargets) != 2 || move.bindingTargets[0] != (bindingTarget{0, "r", "east"}) || move.bindingTargets[1] != (bindingTarget{2, "r", "north"}) {
+		t.Fatal(move)
+	}
+	for _, invalidate := range []func(){func() { tray.phase = trayOnline }, func() { tray.catalog.revision[0]++ }, func() { tray.quitting = true }} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		if _, ok := chooseMappingMove(c, sc, all, 2, func([]menuItem) int { return 3 }, nil, func(body string) bool {
+			if !strings.Contains(body, "原第 1 条之前") {
+				t.Fatal(body)
+			}
+			invalidate()
+			return true
+		}); ok {
+			t.Fatal("stale confirmation")
+		}
+	}
+}
