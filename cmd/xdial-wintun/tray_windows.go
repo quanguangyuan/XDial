@@ -15,8 +15,9 @@ var shell32 = windows.NewLazySystemDLL("shell32.dll")
 const trayMessage = 0x8001
 
 var tray struct {
-	traffic    trafficMeter
-	diagnostic diagnostics
+	latencyDemo latencyJobs
+	traffic     trafficMeter
+	diagnostic  diagnostics
 	trayView
 	catalog                             catalog
 	sample                              string
@@ -97,6 +98,7 @@ func stopTray() {
 	}
 }
 func exitTray() {
+	tray.latencyDemo = latencyJobs{}
 	if tray.session.proc != 0 || tray.phase == trayStarting {
 		tray.quitting = true
 		stopTray()

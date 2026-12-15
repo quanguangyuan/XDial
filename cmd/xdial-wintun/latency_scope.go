@@ -22,7 +22,7 @@ func standaloneCandidate(l *config.Line) bool {
 
 type latencyScope struct {
 	candidates, connection, unavailable int
-	rows                                []string
+	rows, targets                       []string
 }
 
 // Supply only the group graph to the shared expander. A temporary root
@@ -92,6 +92,7 @@ func (s *latencyScope) addLine(ordinal int, l lineRow) {
 	case l.standalone:
 		status = "可单独测速"
 		s.candidates++
+		s.targets = append(s.targets, l.id)
 	default:
 		status = "不可测 · 请检查线路配置"
 		s.unavailable++

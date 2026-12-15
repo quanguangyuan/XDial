@@ -33,10 +33,15 @@ func routingMenu(groups bool) {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 项 · %s", i+1, c.line(g.id).name, len(g.members), mode)})
 		}
 		items = append(items, menuItem{title: "新建线路组…", disabled: !tray.canStart()})
+		if previewOnly() {
+			items = append(items, menuItem{title: "模拟测速任务（离线）…"})
+		}
 		i := pick(items) - 2
-		if i == len(c.groups) {
+		if i == len(c.groups)+1 && previewOnly() {
+			latencyDemoMenu(pick, memberSearch)
+		} else if i == len(c.groups) {
 			groupName(lineRow{})
-		} else if i >= 0 {
+		} else if i >= 0 && i < len(c.groups) {
 			groupMenu(c, c.groups[i])
 		}
 		return

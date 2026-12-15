@@ -68,6 +68,9 @@ func applyChange(change catalogEdit) error {
 		if e != nil {
 			return e
 		}
+		if c.revision != tray.catalog.revision {
+			tray.latencyDemo = latencyJobs{}
+		}
 		tray.sample, tray.catalog = next, c
 	} else {
 		s, e := loadStore(tray.options.dir)
@@ -367,6 +370,7 @@ func setupTray() {
 		tray.options = trayOptions{dir, target, ids[j], false}
 		resetWifi()
 		tray.sample = ""
+		tray.latencyDemo = latencyJobs{}
 		tray.trayView = trayView{}
 		refreshTray()
 		return
