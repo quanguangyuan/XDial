@@ -252,3 +252,72 @@ func TestLineBrowserFixedAcrossGroups(t *testing.T) {
 	}
 	editTestReject(t, text, e)
 }
+
+func TestGroupBrowserAutomaticGroups(t *testing.T) {
+	_, lib, _, _ := groupSlotsFixture(t)
+	lib = strings.Replace(lib, `"profiles":[`, `"groupSources":{"spare":{"profileID":"local","followsMembers":true,"sourceMembers":["q","p"]}},"profiles":[`, 1)
+	lib = strings.Replace(lib, `"groups":[`, `"groups":[{"id":"empty","type":"selector","enabled":true,"group_members":[]},{"id":"child","type":"selector","enabled":true,"group_members":["p","direct"]},{"id":"nested","type":"selector","enabled":true,"group_members":["q","child"]},`, 1)
+	lib = strings.Replace(lib, `"id":"g","name"`, `"id":"g","group_interval":"5m","name"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := c.automaticGroupOptions()
+	if len(opts.available) != 4 || len(opts.blocked) != 4 || !strings.Contains(opts.blocked[2].label, "含直连") || opts.available[0].ordinal != 4 {
+		t.Fatal(opts)
+	}
+	e, pages, ok := c.automaticGroupDraft([]string{"g", "spare", "fixed"})
+	if !ok || len(pages) != 3 || !strings.Contains(pages[0], "第 2 个成员") || !strings.Contains(pages[1], "订阅成员不变") || !strings.Contains(pages[2], "5m") || strings.Contains(strings.Join(pages, ""), "SENSITIVE") {
+		t.Fatal(pages)
+	}
+	for _, id := range []string{"empty", "auto", "child", "nested", "missing", "g"} {
+		if _, _, ok := c.automaticGroupDraft([]string{"g", id}); ok {
+			t.Fatal(id)
+		}
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	e.groupSlots["nested"] = groupSlot{0, "q", false}
+	if _, err = c.commit(store, e, trayView{}); err == nil {
+		t.Fatal("indirect direct accepted")
+	}
+	delete(e.groupSlots, "nested")
+	if data, err := store.Text(); err != nil || data != lib {
+		t.Fatal("partial write")
+	}
+	stale := editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	editTestReject(t, stale, e)
+	if _, err = c.commit(store, e, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, text)
+	after, err := projectLibrary(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, g := range after.groups {
+		_, changed := e.groupSlots[g.id]
+		if strings.Join(g.members, ",") != strings.Join(c.groups[i].members, ",") || g.automatic != (changed || c.groups[i].automatic) || changed && g.selected != "" {
+			t.Fatal(g)
+		}
+	}
+	if !after.groups[5].followed || !after.groups[7].customURL || after.groups[7].interval != "5m" || after.automatic != c.automatic || after.active != c.active {
+		t.Fatal("lost settings")
+	}
+	editTestReject(t, text, e)
+}

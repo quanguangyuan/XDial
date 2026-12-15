@@ -21,6 +21,8 @@ func routingMenu(groups bool) {
 	if groups {
 		choice := chooseGroup(c, hint, pick, groupSearch)
 		switch choice.op {
+		case "automaticGroups":
+			restoreAutomaticGroups(c, pick, groupSearch, message, changeOnce)
 		case "demo":
 			latencyDemoMenu(pick, memberSearch)
 		case "new":
@@ -293,7 +295,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.replacement != "" && !options.removal {
 		verb = "更换"
 	}
-	if options.reorder || options.replacement != "" {
+	if options.automaticGroups {
+		verb = "恢复"
+	}
+	if options.automaticGroups || options.reorder || options.replacement != "" {
 		filter = filterNumberedRows
 	}
 	for {
@@ -348,6 +353,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 				confirm = fmt.Sprintf("预览 %d 个场景默认改用 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的场景"
 			}
+		}
+		if options.automaticGroups {
+			confirm = fmt.Sprintf("预览 %d 个组恢复自动选择…", len(chosen))
+			empty = "没有匹配的线路组"
 		}
 		full := options.keepOne && len(chosen) == len(all)
 		if full {

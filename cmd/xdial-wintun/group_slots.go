@@ -18,6 +18,7 @@ type groupSlot struct {
 // Only the detached group array changes until every selected slot checks out.
 func editAcrossGroups(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
 	var groups []editObject
+	automatic := e.op == "automaticGroups"
 	removing := e.op == "removeAcrossGroups"
 	fixing := e.op == "fixAcrossGroups"
 	memberID := e.previousLineID
@@ -25,7 +26,7 @@ func editAcrossGroups(root editObject, p *config.Profile, src editSources, e cat
 		memberID = e.lineID
 	}
 	candidate := p.FindLine(e.lineID)
-	if len(e.groupSlots) == 0 || memberID == "" || (!removing && !selectable(candidate)) || json.Unmarshal(root["groups"], &groups) != nil {
+	if len(e.groupSlots) == 0 || (!automatic && (memberID == "" || (!removing && !selectable(candidate)))) || json.Unmarshal(root["groups"], &groups) != nil {
 		return "", errChanged
 	}
 	changed := 0
@@ -39,18 +40,27 @@ func editAcrossGroups(root editObject, p *config.Profile, src editSources, e cat
 			continue
 		}
 		line := p.FindLine(id)
-		if line == nil || !line.IsGroup() || (!fixing && src.followed(id)) || slot.automatic != (line.Type == config.LineTypeURLTest) {
+		if line == nil || !line.IsGroup() || (!fixing && !automatic && src.followed(id)) || slot.automatic != (line.Type == config.LineTypeURLTest) {
 			return "", errChanged
 		}
 		selected := line.GroupDefault
 		if !slot.automatic && selected == "" && len(line.GroupMembers) > 0 {
 			selected = line.GroupMembers[0]
 		}
+		if automatic {
+			if slot.automatic || selected == "" {
+				return "", errChanged
+			}
+			memberID = selected
+		}
 		if selected != slot.selected || slot.index < 0 || slot.index >= len(line.GroupMembers) || line.GroupMembers[slot.index] != memberID {
 			return "", errChanged
 		}
 		e.index = slot.index
-		if fixing {
+		if automatic {
+			group["type"] = editJSON(config.LineTypeURLTest)
+			delete(group, "group_default")
+		} else if fixing {
 			// A followed group permits local selection, never a membership rewrite.
 			if !memberType(candidate.Type) || (!slot.automatic && selected == memberID) {
 				return "", errChanged
@@ -212,6 +222,76 @@ func (c catalog) fixedGroupDraft(target memberChoice, ids []string) (catalogEdit
 		}
 		if g.followed {
 			page = append(page, "仅更改本地出口选择，订阅成员不变。")
+		}
+		pages = append(pages, strings.Join(page, "\n"))
+	}
+	if len(ids) == 0 || len(e.groupSlots) != len(ids) {
+		return catalogEdit{}, nil, false
+	}
+	return e, pages, true
+}
+
+// Traverse every branch once, including unselected members of fixed groups.
+func (c catalog) automaticGroupOptions() memberOptions {
+	parents := map[string][]string{}
+	for _, g := range c.groups {
+		for _, id := range g.members {
+			parents[id] = append(parents[id], g.id)
+		}
+	}
+	direct := []string{"direct"}
+	for _, l := range c.lines {
+		if l.kind == config.LineTypeDirect {
+			direct = append(direct, l.id)
+		}
+	}
+	blocked := membershipClosure(parents, direct...)
+	opts := memberOptions{automaticGroups: true}
+	for i, row := range c.groupChoices() {
+		g := c.groups[i]
+		switch {
+		case g.automatic:
+			row.label += " · 已自动选择"
+		case len(g.members) == 0:
+			row.label += " · 请先添加成员"
+		case blocked[g.id]:
+			row.label += " · 含直连，不能自动选择"
+		default:
+			opts.available = append(opts.available, row)
+			continue
+		}
+		opts.blocked = append(opts.blocked, row)
+	}
+	return opts
+}
+
+func (c catalog) automaticGroupDraft(ids []string) (catalogEdit, []string, bool) {
+	selected := map[string]bool{}
+	for _, id := range ids {
+		selected[id] = true
+	}
+	e := catalogEdit{op: "automaticGroups", groupSlots: map[string]groupSlot{}}
+	var pages []string
+	for _, row := range c.automaticGroupOptions().available {
+		if !selected[row.id] {
+			continue
+		}
+		g := c.groups[row.ordinal-1]
+		pos := slices.Index(g.members, g.selected)
+		if pos < 0 {
+			return catalogEdit{}, nil, false
+		}
+		e.groupSlots[g.id] = groupSlot{pos, g.selected, false}
+		prior := fmt.Sprintf("原固定出口 · 第 %d 个成员 · %s", pos+1, c.line(g.selected).label())
+		body := c.outletReview(row.ordinal, g, prior+"\n改为自动选择，清除原固定出口。")
+		var page []string
+		for _, line := range strings.Split(strings.TrimSuffix(body, "确认保存？"), "\n") {
+			if line != "" {
+				page = append(page, reviewLabel(line))
+			}
+		}
+		if g.followed {
+			page = append(page, "只改本地选择，订阅成员不变。")
 		}
 		pages = append(pages, strings.Join(page, "\n"))
 	}
