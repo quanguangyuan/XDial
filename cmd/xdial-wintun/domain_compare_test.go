@@ -121,14 +121,28 @@ func TestDomainSyntheticQUIC(t *testing.T) { domainDatagram(t, "app.example.inva
 
 // Only this test fixture adds packet sniffing. Never override the numeric
 // destination or add name resolution when testing ordering.
-func domainLabConfig(target netip.Prefix, name string, ipFirst bool) (string, error) {
-	cfg, err := compileScope(domainFixture(target, ipFirst), target, name, true)
+func domainLabConfig(target netip.Prefix, name string, ipFirst, defaultBlock bool) (string, error) {
+	p := domainFixture(target, ipFirst)
+	if defaultBlock {
+		sc := &p.Scenarios[0]
+		sc.DefaultLineID = "direct"
+		sc.Bindings = sc.Bindings[:1]
+	}
+	return checkedDomainLab(p, target, name)
+}
+
+func checkedDomainLab(p *config.Profile, target netip.Prefix, name string) (string, error) {
+	cfg, err := compileScope(p, target, name, true)
 	if err != nil {
 		return "", err
 	}
+	check, err := checkUnnamedTarget(cfg, target, len(p.ActiveScenario().Bindings))
+	if err != nil || !check.blocked {
+		return "", errScopedRules
+	}
 	var doc, route editObject
 	var rules []editObject
-	if json.Unmarshal([]byte(cfg), &doc) != nil || json.Unmarshal(doc["route"], &route) != nil || json.Unmarshal(route["rules"], &rules) != nil || len(rules) != 2 {
+	if json.Unmarshal([]byte(cfg), &doc) != nil || json.Unmarshal(doc["route"], &route) != nil || json.Unmarshal(route["rules"], &rules) != nil || len(rules) == 0 {
 		return "", errScopedRules
 	}
 	route["rules"] = editJSON(append([]editObject{{"action": editJSON("sniff"), "sniffer": editJSON([]string{"quic", "http", "tls"})}}, rules...))
@@ -211,6 +225,82 @@ func TestDomainSharedAddress(t *testing.T) {
 			if _, err := compare(bad); err != errCompareInput {
 				t.Fatal("invalid second domain accepted", err)
 			}
+		}
+	}
+}
+
+func TestDomainUnnamedTarget(t *testing.T) {
+	target := netip.MustParsePrefix("10.1.2.3/32")
+	for _, tc := range []struct {
+		label, fallback, ip string
+		invert, blocked     bool
+	}{
+		{"explicit reject", "one", "direct", false, true},
+		{"default reject", "direct", "", false, true},
+		{"default VPN", "one", "", false, false},
+		{"explicit VPN", "direct", "one", false, false},
+		{"excluded reject", "one", "direct", true, false},
+		{"excluded VPN", "direct", "one", true, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			p := domainFixture(target, false)
+			sc := &p.Scenarios[0]
+			sc.DefaultLineID = tc.fallback
+			if tc.ip == "" {
+				sc.Bindings = sc.Bindings[:1]
+			} else {
+				sc.Bindings[1].LineID = tc.ip
+				p.RuleSets[1].Invert = tc.invert
+			}
+			cfg, err := compileScope(p, target, "test", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check, err := checkUnnamedTarget(cfg, target, len(sc.Bindings))
+			if err != nil || check.blocked != tc.blocked || strings.Contains(check.message(), "未通过") == tc.blocked {
+				t.Fatal("wrong fallback", check, err)
+			}
+			lab, err := checkedDomainLab(p, target, "test")
+			if (err == nil) != tc.blocked || (lab != "") != tc.blocked {
+				t.Fatal("unexpected lab admission", err)
+			}
+			if _, err := scopedRules(p, target, "test"); err == nil {
+				t.Fatal("live domain plan allowed")
+			}
+			data, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lib, err := config.NewProfileLibrary(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := projectLibrary(lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := c.compareDomain(lib, c.active, "app.example.invalid", target.Addr().String(), "")
+			if err != nil || !strings.HasPrefix(body, check.message()) || strings.Contains(body, "example.invalid") || strings.Contains(body, "10.1.2.3") {
+				t.Fatal("incorrect F7 status", err)
+			}
+		})
+	}
+}
+
+func TestDomainUnnamedScopeMismatch(t *testing.T) {
+	target := netip.MustParsePrefix("10.1.2.3/32")
+	cfg, err := compileScope(domainFixture(target, false), target, "test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"10.1.2.4/32", "10.1.2.0/24", "192.0.2.1/32", "fd00::1/128"} {
+		if check, err := checkUnnamedTarget(cfg, netip.MustParsePrefix(bad), 2); err == nil || check.blocked {
+			t.Fatal("wrong scope accepted")
+		}
+	}
+	for _, invalid := range []string{"{}", strings.Replace(cfg, "route_address", "unexpected", 1), strings.Replace(cfg, "reject", "unexpected", 1)} {
+		if check, err := checkUnnamedTarget(invalid, target, 2); err == nil || check.blocked {
+			t.Fatal("unverified plan passed")
 		}
 	}
 }

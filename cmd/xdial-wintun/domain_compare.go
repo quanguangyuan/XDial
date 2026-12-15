@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -49,11 +50,13 @@ func (c catalog) compareDomain(lib, id, host, ip, other string) (string, error) 
 		return "", err
 	}
 	count := len(p.ActiveScenario().Bindings)
-	plain, err := matchPreview(cfg, target, count, "")
+	check, err := checkUnnamedTarget(cfg, target, count)
 	if err != nil {
 		return "", err
 	}
+	plain := check.plain
 	var body strings.Builder
+	body.WriteString(check.message() + "\n\n")
 	body.WriteString("能识别域名（如 HTTP Host、TLS SNI）\n")
 	var firstVPN bool
 	for i, name := range names {
@@ -85,4 +88,37 @@ func fallbackSummary(named, plain previewOutcome) string {
 	default:
 		return "是否识别到域名不影响此目标的出口。"
 	}
+}
+
+// Only evaluate the numeric destination of this compiled single-target plan.
+// Never treat the user's example hostname as proof the name will be present.
+type unnamedTargetCheck struct {
+	plain   previewOutcome
+	blocked bool
+}
+
+func checkUnnamedTarget(cfg string, target netip.Prefix, bindings int) (unnamedTargetCheck, error) {
+	if !target.Addr().Is4() || !target.Addr().IsPrivate() || target.Bits() != 32 {
+		return unnamedTargetCheck{}, errScopedRules
+	}
+	var doc struct {
+		Inbounds []struct {
+			Routes []string `json:"route_address"`
+		}
+	}
+	if json.Unmarshal([]byte(cfg), &doc) != nil || len(doc.Inbounds) != 1 || len(doc.Inbounds[0].Routes) != 1 || doc.Inbounds[0].Routes[0] != target.String() {
+		return unnamedTargetCheck{}, errScopedRules
+	}
+	plain, err := matchPreview(cfg, target, bindings, "")
+	if err != nil {
+		return unnamedTargetCheck{}, err
+	}
+	return unnamedTargetCheck{plain: plain, blocked: !plain.vpn}, nil
+}
+
+func (c unnamedTargetCheck) message() string {
+	if !c.blocked {
+		return "无域名阻断检查未通过。请在 F6 核对网段顺序及默认出口，确保仅凭 IP 时阻断。"
+	}
+	return "无域名阻断检查通过，仅限此 IP 的离线预测。"
 }

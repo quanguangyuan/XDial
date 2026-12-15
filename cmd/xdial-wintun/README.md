@@ -148,3 +148,9 @@ These checks exercise routing of synthetic bytes. They do not complete an applic
 F7 compares the predicted outlets, even when different rules select the same outlet. If the domain would be blocked but the address alone would use VPN, the preview warns about this change. Check the later address rules and default outlet. Missing names do not universally imply rejection. The real single-target rule mode continues to reject domain mappings before login.
 
 The in-memory tests force two reads by splitting HTTP Host and TLS SNI inside the name. They also hold the second part back until detection times out and test opaque bytes. The Windows lab repeats this with separate TCP writes or an incomplete stream left open. Its fixture has a blocking address rule. Only the two completed names should reach its echo peer. TCP write boundaries do not guarantee packet boundaries.
+
+### Checking the no-name fallback for one target
+
+F7 now starts the offline comparison with 无域名阻断检查. The check verifies that the plan captures exactly the requested private IPv4 /32. It runs the sing-box matcher on the compiled rules with no hostname. A pass means only that this address would be blocked without a name. A VPN result fails the check even if all typed examples would select VPN. Inspect F6 ordering, exclusions and the default outlet. No settings are rewritten, and live rule mode still rejects domain mappings.
+
+The synthetic domain lab requires this check to pass before enabling protocol detection. It tests an explicit IP reject and a separate scene with only a domain allow rule and a Direct default compiled to reject. The latter exercises HTTP and TLS matches, missing Host, incomplete ClientHello, opaque TCP and a QUIC suffix miss. Detection does not authenticate a website or establish that a hostname is trustworthy.

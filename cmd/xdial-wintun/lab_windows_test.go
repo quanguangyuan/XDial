@@ -43,6 +43,7 @@ func TestWintunLab(t *testing.T) {
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
 		modes := []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, streamCases...)
+		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
 		for _, mode := range append(modes, fallbackCases...) {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
@@ -89,28 +90,29 @@ func TestWintunLab(t *testing.T) {
 	var cfg string
 	blocked := mode == "rule-block" || mode == "rule-wide-first" || mode == "rule-default-block" || mode == "rule-invert-default" || mode == "rule-invert-block"
 	payload := []byte("wintun-test")
-	stream := mode == "tcp-opaque" || strings.HasPrefix(mode, "http-") || strings.HasPrefix(mode, "tls-")
+	probe, defaultBlock := strings.CutPrefix(mode, "default-")
+	stream := probe == "tcp-opaque" || strings.HasPrefix(probe, "http-") || strings.HasPrefix(probe, "tls-")
 	var parts [][]byte
 	var peer *channel.Endpoint
 	if stream {
-		_, order, _ := strings.Cut(mode, "-")
+		_, order, _ := strings.Cut(probe, "-")
 		blocked = order != "first" && order != "split"
-		parts = streamParts(t, mode)
+		parts = streamParts(t, probe)
 		payload = bytes.Join(parts, nil)
 		if !blocked {
 			peer = labStreamPeer(t, target.Addr(), payload)
 		}
-		cfg, err = domainLabConfig(target, name, order == "ip-first")
-	} else if strings.HasPrefix(mode, "domain-") {
-		blocked = mode != "domain-first"
-		if mode != "domain-absent" {
+		cfg, err = domainLabConfig(target, name, order == "ip-first", defaultBlock)
+	} else if strings.HasPrefix(probe, "domain-") {
+		blocked = probe != "domain-first"
+		if probe != "domain-absent" {
 			host := "app.example.invalid"
-			if mode == "domain-miss" {
+			if probe == "domain-miss" {
 				host = "notexample.invalid"
 			}
 			payload = domainDatagram(t, host)
 		}
-		cfg, err = domainLabConfig(target, name, mode == "domain-ip-first")
+		cfg, err = domainLabConfig(target, name, probe == "domain-ip-first", defaultBlock)
 	} else if strings.HasPrefix(mode, "rule-") {
 		cfg, err = labScenarioConfig(target, name, mode)
 	} else {
