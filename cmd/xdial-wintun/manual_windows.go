@@ -35,23 +35,14 @@ func manualMenu() {
 	if !tray.canStart() {
 		hint = "连接期间只读"
 	}
-	items := []menuItem{{title: hint, disabled: true}, {title: "新建手动规则…", disabled: c.remoteEditor || !tray.canStart()}, {}}
-	for i, r := range c.rules {
-		title := fmt.Sprintf("%d. %s · %d 处引用", i+1, r.label, r.refs)
-		if !r.editable {
-			title += " · 只读"
-		}
-		items = append(items, menuItem{title: title})
+	r, ok := chooseRule(c, "", hint, pick, ruleSearch)
+	if !ok {
+		return
 	}
-	i := pick(items)
-	if i == 1 {
+	if r.id == "" {
 		manualForm(catalogEdit{op: "manualRule", enabled: true}, 0)
 		return
 	}
-	if i < 3 {
-		return
-	}
-	r := c.rules[i-3]
 	locked := !tray.canStart() || !r.editable
 	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}}
 	switch pick(actions) {

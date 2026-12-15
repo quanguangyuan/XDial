@@ -230,13 +230,11 @@ func mappingMenu(c catalog, sc sceneRow) {
 	}
 	items := []menuItem{{title: title, disabled: true}}
 	labels := map[string]string{}
-	used := map[string]bool{}
 	for _, r := range c.rules {
 		labels[r.id] = r.label
 	}
 	for i, b := range m.bindings {
 		desc := labels[b.rule]
-		used[b.rule] = true
 		if b.conditions > 0 {
 			desc += fmt.Sprintf(" · %d 个条件", b.conditions)
 		}
@@ -264,23 +262,11 @@ func mappingMenu(c catalog, sc sceneRow) {
 			return
 		}
 	} else {
-		var choices []menuItem
-		var ids []string
-		for n, r := range c.rules {
-			if r.enabled && !used[r.id] {
-				choices = append(choices, menuItem{title: fmt.Sprintf("%d. %s", n+1, r.label)})
-				ids = append(ids, r.id)
-			}
-		}
-		if len(ids) == 0 {
-			message("暂无可用规则", "请按 F8 新建并启用手动规则，或导入包含规则的配置。", 0x40)
+		r, ok := chooseRule(c, sc.id, "添加规则映射 · "+sc.name, pick, ruleSearch)
+		if !ok {
 			return
 		}
-		j := pick(choices)
-		if j < 0 {
-			return
-		}
-		e.ruleID = ids[j]
+		e.ruleID = r.id
 	}
 	rows := c.outletChoices("")
 	if len(rows) == 0 {
