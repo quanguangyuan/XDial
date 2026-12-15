@@ -237,3 +237,49 @@ func TestLocalImportReview(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogSourceSelection(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"profiles":[`, `"profiles":[`+strings.Replace(editRemote, `"id":"remote"`, `"id":"remote","name":"Local"`, 1)+",", 1)
+	before, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := before.sourceChoices()
+	if len(rows) != 2 || rows[0].ordinal != 1 || !strings.Contains(rows[0].label, "订阅") || strings.Contains(fmt.Sprint(rows), "SENSITIVE") || len(filterNumberedRows(rows, "#2 local", nil, false)) != 1 {
+		t.Fatal("invalid source summary")
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	s, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil || s.Save(lib) != nil {
+		t.Fatal("create")
+	}
+	change := catalogEdit{op: "selectSource", id: "remote", index: 0}
+	for _, bad := range []catalogEdit{{op: "selectSource", id: "remote", index: 1}, {op: "selectSource", id: "local", index: 1}, {op: "selectSource", id: "missing"}} {
+		editTestReject(t, lib, bad)
+	}
+	if _, err := before.commit(s, change, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal("online edit")
+	}
+	after, err := before.commit(s, change, trayView{})
+	if err != nil || !after.remoteEditor || after.editorID != "remote" || after.active != before.active || after.automatic != before.automatic {
+		t.Fatal("editor switch", err)
+	}
+	reopened, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := reopened.Text()
+	if err != nil || after.checkSnapshot(text) != nil {
+		t.Fatal("reopen")
+	}
+	editTestPreserved(t, text)
+	editTestReject(t, text, catalogEdit{op: "vpn", name: "Test", server: "test.invalid", enabled: true})
+	if _, err := before.commit(reopened, change, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale edit")
+	}
+	restored, err := after.commit(reopened, catalogEdit{op: "selectSource", id: "local", index: 1}, trayView{})
+	if err != nil || restored.remoteEditor || restored.editorID != "local" || restored.active != before.active || restored.automatic != before.automatic {
+		t.Fatal("restore", err)
+	}
+}

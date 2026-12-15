@@ -143,6 +143,13 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "selectSource":
+		if edit.id == "" || edit.id == sources.EditingProfileID || edit.index < 0 || edit.index >= len(sources.Profiles) || sources.Profiles[edit.index].ID != edit.id {
+			return "", errChanged
+		}
+		// Change only the editor. Keep opaque library and record extensions.
+		root["editingProfileID"] = editJSON(edit.id)
+		return checkedResources(root)
 	case "sceneUp", "sceneDown":
 		return moveScene(root, &p, sources, edit)
 	case "copyScene":

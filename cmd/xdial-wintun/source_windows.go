@@ -1,0 +1,60 @@
+package main
+
+import "fmt"
+
+func sourceMenu() {
+	if tray.menu || tray.previewLocked || previewOnly() || !tray.canStart() {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false }()
+	chooseSource(tray.catalog, pick, func(query string) string {
+		return numberedSearch(query, "搜索配置来源", "名称、本地或订阅")
+	}, func(body string) bool { return message("切换编辑来源", body, 0x134) }, changeOnce)
+}
+
+func chooseSource(c catalog, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, dir := tray.phase, tray.options.dir
+	current := func() bool {
+		return !tray.quitting && !tray.previewLocked && dir != "" && tray.options.dir == dir && tray.canStart() && phase == tray.phase && c.revision == tray.catalog.revision
+	}
+	all := c.sourceChoices()
+	query := ""
+	for current() {
+		rows := filterNumberedRows(all, query, nil, false)
+		items := []menuItem{{title: "勾选表示当前编辑来源 · 不切换场景", disabled: true}, {title: "搜索来源…"}, {title: "清除搜索", disabled: query == ""}}
+		start := len(items)
+		for _, row := range rows {
+			same := row.id == c.editorID
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", row.ordinal, row.label), checked: same, disabled: same})
+		}
+		if len(rows) == 0 {
+			items = append(items, menuItem{title: "没有匹配的来源", disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled {
+			return
+		}
+		switch i {
+		case 1:
+			query = search(query)
+			continue
+		case 2:
+			query = ""
+			continue
+		}
+		row := rows[i-start]
+		note := "新增线路和规则将保存到该本地来源。"
+		if c.sources[row.ordinal-1].Remote {
+			note = "订阅来源只读。新增线路或规则前请切回本地来源。"
+		}
+		body := fmt.Sprintf("当前编辑来源　%s\n切换到第 %d 项　%s\n\n%s\n保留当前场景和自动选择，不联网。确认切换？", c.editor, row.ordinal, row.label, note)
+		if !confirm(body) {
+			continue
+		}
+		if current() {
+			save(catalogEdit{op: "selectSource", index: row.ordinal - 1, id: row.id})
+		}
+		return
+	}
+}

@@ -283,6 +283,7 @@ func trayMenu() {
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
+			add(20, "配置来源…")
 			add(11, "导入本地配置…")
 		}
 	}
@@ -295,6 +296,8 @@ func trayMenu() {
 	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
 	tray.menu = false
 	switch choice {
+	case 20:
+		sourceMenu()
 	case 19:
 		startOrStop(true)
 	case 7:

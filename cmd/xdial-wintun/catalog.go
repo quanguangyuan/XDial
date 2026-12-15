@@ -27,7 +27,15 @@ type sceneRow struct {
 	id, name, defaultID, vpnID string
 	bindings                   int
 }
+type sourceRow struct {
+	ID, Name     string
+	Lines, Rules int
+	Remote       bool
+}
+
 type catalog struct {
+	sources            []sourceRow
+	editorID           string
 	automatic, hasWifi bool
 	routingCatalog
 	lineUses     map[string][]lineUse
@@ -103,22 +111,19 @@ func projectLibrary(lib string) (catalog, error) {
 		return catalog{}, errLibrary
 	}
 	summary, e := config.ProfileLibrarySummary(lib)
-	type source struct {
-		ID, Name string
-		Remote   bool
-	}
 	var doc struct {
 		Editing string `json:"editing_id"`
-		Sources []source
+		Sources []sourceRow
 	}
 	if e != nil || json.Unmarshal([]byte(summary), &doc) != nil {
 		return catalog{}, errLibrary
 	}
-	owners := map[string]source{}
-	for _, v := range doc.Sources {
+	owners := map[string]sourceRow{}
+	for i, v := range doc.Sources {
+		doc.Sources[i].Name = safeLabel(v.Name)
 		owners[v.ID] = v
 	}
-	c := catalog{active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
+	c := catalog{sources: doc.Sources, editorID: doc.Editing, active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
 	var src editSources
 	if json.Unmarshal([]byte(lib), &src) != nil {
 		return catalog{}, errLibrary
@@ -330,4 +335,16 @@ func (c catalog) reviewLocalImport(store *windowsdesktop.Store, name string, raw
 		return c, errors.New("保存失败，原配置未替换")
 	}
 	return updated, nil
+}
+
+func (c catalog) sourceChoices() []memberChoice {
+	rows := make([]memberChoice, 0, len(c.sources))
+	for i, s := range c.sources {
+		kind := "本地"
+		if s.Remote {
+			kind = "订阅 · 只读"
+		}
+		rows = append(rows, memberChoice{s.ID, fmt.Sprintf("%s · %s · 线路 %d · 规则集 %d", s.Name, kind, s.Lines, s.Rules), i + 1})
+	}
+	return rows
 }
