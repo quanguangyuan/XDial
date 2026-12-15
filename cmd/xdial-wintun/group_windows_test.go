@@ -556,3 +556,75 @@ func TestGroupBrowserSelectionCopyWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserSceneOutletWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	for _, mode := range []string{"save", "locked", "empty", "cancel", "stale", "online", "quit", "sample", "same", "remote", "subscription"} {
+		c := groupBrowserFixture(t)
+		g := c.groups[2]
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		blocked := mode == "empty" || mode == "locked"
+		switch mode {
+		case "empty":
+			g = c.groups[0]
+		case "locked":
+			tray.phase = trayOnline
+		case "same":
+			c.scenes[1].defaultID = g.id
+		case "remote":
+			c.mappings["b"] = mappingRow{remote: true}
+		case "subscription":
+			c.scenes[1].subscriptionDefault = true
+		}
+		tray.catalog = c
+		restricted := mode == "same" || mode == "remote" || mode == "subscription"
+		step, checks, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				if items[15].disabled != blocked || !strings.Contains(items[15].title, "场景默认出口") {
+					t.Fatal(mode)
+				}
+				return 15
+			}
+			if step != 2 || !strings.Contains(items[0].title, "F3 第") || items[5].disabled != restricted {
+				t.Fatal(mode)
+			}
+			return 5
+		}, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "F5 第 3 组") || !strings.Contains(body, "River") || !strings.Contains(body, "F2 第 2 项") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "test"
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.id != "b" || e.lineID != "g" || e.op != "defaultOutlet" || e.previousLineID != "direct" {
+				t.Fatal(mode)
+			}
+		})
+		wantChecks, wantSaves := 1, 0
+		if blocked || restricted {
+			wantChecks = 0
+		}
+		if mode == "save" {
+			wantSaves = 1
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}

@@ -41,7 +41,7 @@ func groupName(l lineRow) {
 	}
 }
 func groupMenu(c catalog, g groupRow, focus int) lineUse {
-	return browseGroup(c, g, focus, pick, func(body string) bool { return message("切换线路组出口", body, 0x134) }, changeOnce)
+	return browseGroup(c, g, focus, pick, func(body string) bool { return message("保存前核对 · 线路组", body, 0x134) }, changeOnce)
 }
 
 func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, confirmOutlet func(string) bool, save func(catalogEdit)) (next lineUse) {
@@ -56,6 +56,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 	if choices.containsDirect {
 		autoTitle += " · 组内含直连，无法启用"
 	}
+	target, canBind := c.groupOutletChoice(g.id)
 	title := groupTitle(c.line(g.id)) + " · 未测速"
 	if g.followed {
 		title += " · 订阅成员只读"
@@ -86,7 +87,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)},
 			{title: "复制线路组…", disabled: fixed},
 			{title: "复制成员到其他组…", disabled: locked || len(all) == 0 || len(c.groups) < 2},
-			{title: "选取成员另存为新组…", disabled: fixed || len(all) == 0}, {},
+			{title: "选取成员另存为新组…", disabled: fixed || len(all) == 0},
+			{title: "设为场景默认出口…", disabled: locked || !canBind}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -125,6 +127,9 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
+		case 15:
+			setSceneOutlet(c, target, pick, sceneSearch, confirmOutlet, save)
+			return
 		case 14:
 			showGroupSelection(c, g, pick, memberSearch, func(body string) bool { return message("核对新组成员", body, 0x134) }, actionForm, applyChange, showError)
 			return

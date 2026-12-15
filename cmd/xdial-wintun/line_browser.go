@@ -117,6 +117,17 @@ func (c catalog) sceneOutletChange(sceneID, lineID string) (catalogEdit, string,
 	}
 	e := catalogEdit{op: "defaultOutlet", id: sc.id, previousLineID: sc.defaultID, lineID: lineID}
 	body := fmt.Sprintf("F2 第 %d 项 · %s\n原默认出口　%s\n新默认出口　%s\n保留 %d 条规则映射和自动选择设置。", sceneNumber, c.sceneLabel(sc), label(sc.defaultID), label(lineID), sc.bindings)
+	for i, g := range c.groups {
+		if g.id != lineID {
+			continue
+		}
+		mode := "自动选择 · 未测速"
+		if !g.automatic {
+			mode = "固定出口 · " + label(g.selected)
+		}
+		body += fmt.Sprintf("\nF5 第 %d 组 · %d 个成员 · %s\n场景引用整个组，后续组内选线会影响该场景。", i+1, len(g.members), mode)
+		break
+	}
 	return e, body, true
 }
 

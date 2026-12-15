@@ -197,3 +197,14 @@ func (c catalog) groupSelectionNote(g groupRow, ids []string) string {
 	}
 	return "未选原固定出口，新组使用首个所选成员 · " + c.line(ids[0]).label()
 }
+
+// F5 shows group numbers, but the shared scene editor expects the full F3
+// ordinal. Resolve by stable ID, including groups with identical names.
+func (c catalog) groupOutletChoice(id string) (memberChoice, bool) {
+	for i, l := range c.lines {
+		if l.id == id && l.canStartScene() && (l.kind == config.LineTypeSelector || l.kind == config.LineTypeURLTest) {
+			return memberChoice{id, l.label(), i + 1}, true
+		}
+	}
+	return memberChoice{}, false
+}

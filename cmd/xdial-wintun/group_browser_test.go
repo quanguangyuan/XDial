@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -244,5 +245,60 @@ func TestGroupBrowserCopyMembers(t *testing.T) {
 	opts, _ := c.copyChoices(src, c.groups[2], 3)
 	if len(opts.available) != 1 || opts.available[0].ordinal != 4 || len(opts.blocked) != 3 {
 		t.Fatal("self or indirect direct", opts)
+	}
+}
+
+func TestGroupBrowserSceneOutlet(t *testing.T) {
+	lib := editTestApply(t, interleavedFixture(t), catalogEdit{op: "defaultOutlet", id: "b", lineID: "free", previousLineID: "direct"})
+	for _, automatic := range []bool{false, true} {
+		data := lib
+		mode := "固定出口 · F3"
+		if automatic {
+			data = editTestApply(t, data, catalogEdit{op: "chooseMember", id: "g"})
+			mode = "自动选择 · 未测速"
+		}
+		c, err := projectLibrary(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, ok := c.groupOutletChoice("g")
+		if !ok || c.lines[target.ordinal-1].id != "g" {
+			t.Fatal("original number")
+		}
+		e, body, ok := c.sceneOutletChange("b", target.id)
+		if !ok || !strings.Contains(body, mode) || !strings.Contains(body, "F5 第 1 组") || !strings.Contains(body, "F2 第 2 项") || strings.Contains(body, "SENSITIVE") {
+			t.Fatal(body)
+		}
+		if preview, ok := c.vpnPreview(e); !ok || !strings.Contains(preview, "保存后无可拨 VPN") {
+			t.Fatal(preview)
+		}
+		out := editTestApply(t, data, e)
+		editTestPreserved(t, out)
+		after, err := projectLibrary(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.scene("b").defaultID != "g" || after.scene("b").vpnID != "" || after.active != c.active || after.automatic != c.automatic || !after.mappings["b"].interleaved || !slices.Equal(after.mappings["b"].bindings, c.mappings["b"].bindings) || after.groups[0].automatic != automatic || after.groups[0].selected != c.groups[0].selected || after.line("g").refs != c.line("g").refs+1 {
+			t.Fatal("unexpected changes")
+		}
+		if _, _, ok := after.sceneOutletChange("b", "g"); ok {
+			t.Fatal("redundant change")
+		}
+		c.lines[target.ordinal-1].enabled = false
+		if _, ok := c.groupOutletChoice("g"); ok {
+			t.Fatal("disabled group")
+		}
+	}
+	c := groupBrowserFixture(t)
+	for _, id := range []string{"p", "draft", "missing"} {
+		if _, ok := c.groupOutletChoice(id); ok {
+			t.Fatal(id)
+		}
+	}
+	for _, id := range []string{"g", "auto"} {
+		r, ok := c.groupOutletChoice(id)
+		if !ok || c.lines[r.ordinal-1].id != id {
+			t.Fatal("duplicate name")
+		}
 	}
 }
