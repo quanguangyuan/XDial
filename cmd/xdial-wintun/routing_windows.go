@@ -303,10 +303,12 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.intervalLabel != "" {
 		verb = "设置"
 	}
-	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.reorderTotal > 0 || options.replacement != "" {
+	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.replacement != "" {
 		filter = filterNumberedRows
 	}
-	if options.sceneFilter != nil {
+	if options.reorderFilter != nil {
+		filter = options.reorderFilter
+	} else if options.sceneFilter != nil {
 		filter = options.sceneFilter
 	}
 	for {
@@ -360,6 +362,8 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			} else if options.groupReplacement {
 				confirm = fmt.Sprintf("预览 %d 个组替换为 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的线路组"
+			} else if options.reorderFilter != nil {
+				filter = options.reorderFilter
 			} else if options.sceneFilter != nil {
 				confirm = fmt.Sprintf("预览 %d 个场景默认改用 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的场景"
@@ -475,7 +479,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
 	}
 	if i == len(all)+5 {
-		if edit, ok := chooseMappingReorder(c, sc, all, scope, pick, mappingSearch, func(body string) bool { return message("批量调整映射顺序", body, 0x134) }); ok {
+		if edit, ok := chooseMappingReorder(c, sc, all, scope, pick, mappingFilterSearch, func(body string) bool { return message("批量调整映射顺序", body, 0x134) }); ok {
 			changeOnce(edit)
 		}
 		return
@@ -512,7 +516,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 			return inspectMapping(c, sc, i, pick, referenceSearch)
 		}
 		if a == 4 {
-			if move, ok := chooseMappingMove(c, sc, all, i, pick, mappingSearch, func(body string) bool { return message("移动映射", body, 0x134) }); ok {
+			if move, ok := chooseMappingMove(c, sc, all, i, pick, mappingFilterSearch, func(body string) bool { return message("移动映射", body, 0x134) }); ok {
 				changeOnce(move)
 			}
 			return

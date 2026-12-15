@@ -4,7 +4,7 @@ import "fmt"
 
 // F5 and F6 use the original ordinal even after filtering. A declined
 // confirmation returns to the same search without saving a partial edit.
-func chooseMovePosition(c catalog, all []memberChoice, from int, title, note string, menu func([]menuItem) int, search func(string) string, confirm func(int, string) bool) int {
+func chooseMovePosition(c catalog, all []memberChoice, from int, title, note string, filter memberFilter, menu func([]menuItem) int, search func(string) string, confirm func(int, string) bool) int {
 	if len(all) < 2 || from < 0 || from >= len(all) {
 		return -1
 	}
@@ -14,7 +14,7 @@ func chooseMovePosition(c catalog, all []memberChoice, from int, title, note str
 	}
 	query := ""
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := filter(all, query, nil, false)
 		items := []menuItem{
 			{title: fmt.Sprintf("第 %d 条 · %s · 选择移动后的编号", from+1, all[from].label), disabled: true},
 			{title: fmt.Sprintf("搜索目标位置…（%d/%d）", len(rows), len(all))},

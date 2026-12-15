@@ -933,3 +933,62 @@ func TestMappingBrowserScopedReorderWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserPositionFiltersWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	sc := c.scene("a")
+	m := c.mappings[sc.id]
+	m.remote = false
+	c.mappings[sc.id] = m
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	all := c.mappingChoices(sc.id, nil)
+	step := 0
+	move, ok := chooseMappingMove(c, sc, all, 0, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if len(items) != 4 || !strings.Contains(items[3].title, "第 3 条") {
+			t.Fatal(items)
+		}
+		return 3
+	}, func(string) string { return "规则=#1 出口=#2" }, func(string) bool { return true })
+	if !ok || len(move.bindingTargets) != 2 || move.bindingTargets[1].index != 2 {
+		t.Fatal(move)
+	}
+	step = 0
+	edit, ok := chooseMappingReorder(c, sc, all, all, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			if len(items) != 9 {
+				t.Fatal(items)
+			}
+			return 3
+		case 3:
+			return 0
+		case 4:
+			return 1
+		case 5:
+			if len(items) != 6 || !strings.Contains(items[5].title, "原第 2 项之前") {
+				t.Fatal(items)
+			}
+			return 5
+		}
+		return -1
+	}, func(string) string {
+		if step == 1 {
+			return "规则=#1"
+		}
+		return "出口=#2"
+	}, func(string) bool { return true })
+	if !ok || len(edit.bindingTargets) != 3 || edit.bindingTargets[1].index != 2 || edit.bindingTargets[2].index != 1 {
+		t.Fatal(edit)
+	}
+}

@@ -22,12 +22,14 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 	return seen
 }
 
+type memberFilter func([]memberChoice, string, map[string]bool, bool) []memberChoice
+
 type memberOptions struct {
 	intervalLabel              string
 	fixGroups, automaticGroups bool
 	replacement                string
 	groupReplacement           bool
-	sceneFilter                func([]memberChoice, string, map[string]bool, bool) []memberChoice
+	sceneFilter, reorderFilter memberFilter
 	transfer                   bool
 	reorderTotal               int
 	createGroup, appendGroup   bool

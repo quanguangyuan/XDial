@@ -13,10 +13,6 @@ func mappingFilterSearch(query string) string {
 	return query
 }
 
-func mappingSearch(query string) string {
-	return numberedSearch(query, "搜索已有映射", "规则、线路、协议或来源")
-}
-
 func numberedMemberSearch(query string) string {
 	return numberedSearch(query, "搜索组内成员", "名称、协议或来源")
 }
@@ -107,7 +103,7 @@ func chooseMappingMove(c catalog, sc sceneRow, all []memberChoice, from int, men
 	}
 	target := func(j int) bindingTarget { b := m.bindings[j]; return bindingTarget{j, b.rule, b.line} }
 	var move catalogEdit
-	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "", menu, search, func(j int, body string) bool {
+	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "", c.mappingPositionFilter(sc.id, all), menu, search, func(j int, body string) bool {
 		move = catalogEdit{op: "moveBinding", id: sc.id, bindingTargets: []bindingTarget{target(from), target(j)}}
 		preview, ok := c.vpnPreview(move)
 		return ok && confirm(body+"\n"+mappingMoveReview(all, from, j)+"\n\n"+preview)
@@ -290,7 +286,7 @@ func chooseMappingReorder(c catalog, sc sceneRow, all, scope []memberChoice, men
 	if len(movable) == 0 {
 		return catalogEdit{}, false
 	}
-	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, movable, menu, search, confirm, func(ids, next []string, _ memberChoice) (catalogEdit, string, bool) {
+	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, movable, c.mappingPositionFilter(sc.id, all), menu, search, confirm, func(ids, next []string, _ memberChoice) (catalogEdit, string, bool) {
 		e := catalogEdit{op: "reorderBindings", id: sc.id}
 		for _, key := range next {
 			e.bindingTargets = append(e.bindingTargets, targets[key])

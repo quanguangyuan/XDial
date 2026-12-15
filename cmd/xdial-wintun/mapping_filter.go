@@ -64,3 +64,18 @@ func mappingReorderScope(all, keyed, scope []memberChoice) []memberChoice {
 	}
 	return movable
 }
+
+// Reordering keys rows by original position. Evaluate fields on the saved
+// bindings and intersect by ordinal so repeated rule IDs stay independent.
+func (c catalog) mappingPositionFilter(sceneID string, original []memberChoice) memberFilter {
+	return func(rows []memberChoice, query string, chosen map[string]bool, only bool) []memberChoice {
+		if !strings.Contains(query, "=") {
+			return filterNumberedRows(rows, query, chosen, only)
+		}
+		wanted := map[int]bool{}
+		for _, row := range c.filterMappings(sceneID, original, query) {
+			wanted[row.ordinal] = true
+		}
+		return matchingRows(rows, nil, wanted, chosen, only)
+	}
+}

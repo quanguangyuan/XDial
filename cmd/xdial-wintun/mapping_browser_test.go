@@ -287,3 +287,23 @@ func TestMappingBrowserReorderScope(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserPositionFilters(t *testing.T) {
+	c := ruleUseFixture()
+	all := c.mappingChoices("a", nil)
+	filter := c.mappingPositionFilter("a", all)
+	keyed := []memberChoice{{"1", "A", 1}, {"2", "B", 2}, {"3", "C", 3}}
+	got := filter(keyed, "规则=#1 条件=有", map[string]bool{"3": true}, true)
+	if len(got) != 1 || got[0] != keyed[2] {
+		t.Fatal(got)
+	}
+	if got := filter(keyed[:2], "规则=#1 出口=#2", nil, false); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if got := filter(all, "#2,3 出口=#2 条件=无", nil, false); len(got) != 1 || got[0] != all[1] {
+		t.Fatal(got)
+	}
+	if got := filter(keyed, "#0 条件=有", nil, false); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
