@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -55,7 +56,7 @@ func previewLabel(name string) string {
 	}
 	return string(r)
 }
-func (c catalog) scenarioPlan(lib, id string) (string, error) {
+func (c catalog) scenarioPlan(lib, id string, target netip.Prefix) (string, error) {
 	if err := c.checkSnapshot(lib); err != nil {
 		return "", err
 	}
@@ -71,6 +72,14 @@ func (c catalog) scenarioPlan(lib, id string) (string, error) {
 	if id == "" || p.ActiveScenario() == nil {
 		return "", errScenario
 	}
+	scope := scopedPreview(p, target)
+	full, err := fullPlan(p)
+	if err != nil {
+		return scope + "\n\n完整场景 · " + errScenario.Error(), nil
+	}
+	return scope + "\n\n完整场景 · " + full, nil
+}
+func fullPlan(p *config.Profile) (string, error) {
 	plan, err := config.BuildConnectionPlan(p)
 	if err != nil {
 		return "", errScenario
@@ -143,6 +152,6 @@ func (c catalog) scenarioPlan(lib, id string) (string, error) {
 	}
 	section("路由出口顺序", doc.Route.Rules, false)
 	section("DNS 解析顺序", doc.DNS.Rules, true)
-	b.WriteString("\n仅预览编译结果。托盘按网段连接仅限单个目标，直连会被阻断，不接管系统 DNS。")
+	b.WriteString("\n仅离线预览，不切换场景或接管系统 DNS。")
 	return b.String(), nil
 }

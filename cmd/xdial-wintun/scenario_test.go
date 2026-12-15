@@ -20,7 +20,7 @@ func TestScenarioPreview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := c.scenarioPlan(lib, id)
+		body, err := c.scenarioPlan(lib, id, netip.Prefix{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,24 +51,30 @@ func TestScenarioPreview(t *testing.T) {
 		t.Fatal(body)
 	}
 	c, _ := projectLibrary(lib)
-	if _, err = c.scenarioPlan(lib+" ", "office"); !errors.Is(err, errChanged) {
+	if _, err = c.scenarioPlan(lib+" ", "office", netip.Prefix{}); !errors.Is(err, errChanged) {
 		t.Fatal("stale preview")
 	}
-	if _, err = c.scenarioPlan(lib, "missing"); !errors.Is(err, errScenario) {
+	if _, err = c.scenarioPlan(lib, "missing", netip.Prefix{}); !errors.Is(err, errScenario) {
 		t.Fatal("missing scene")
 	}
 }
 
-// The lab sends exactly the same UDP echo in either case. For a hit only the
-// explicit rule can reach VPN. For a miss only the default can reach VPN.
-// Exercise the same direct-to-reject policy as the tray.
-func labScenarioConfig(target netip.Prefix, name string, hit, block bool) (string, error) {
+// Overlap fixtures differ only in F6 ordering. The narrow rule uses VPN,
+// the covering network blocks. The default block has no matching rule.
+func labScenarioConfig(target netip.Prefix, name, mode string) (string, error) {
 	cidr, ruleLine, final := "192.0.2.0/24", "direct", "vpn"
-	if hit {
+	switch mode {
+	case "rule-hit":
 		cidr, ruleLine, final = target.String(), "vpn", "direct"
-	}
-	if block {
+	case "rule-miss":
+	case "rule-block":
 		cidr = target.String()
+	case "rule-default-block":
+		ruleLine, final = "vpn", "direct"
+	case "rule-wide-first", "rule-host-first":
+		cidr = netip.PrefixFrom(target.Addr(), 24).Masked().String()
+	default:
+		return "", errScenario
 	}
 	// Exercise the same resource creation and mapping path as F8 and F6.
 	lib, err := config.NewProfileLibrary(`{"lines":[{"id":"vpn","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"}],"scenarios":[{"id":"capture","default_line_id":"` + final + `"}],"active_scenario_id":"capture"}`)
@@ -87,6 +93,32 @@ func labScenarioConfig(target netip.Prefix, name string, hit, block bool) (strin
 	if err != nil {
 		return "", err
 	}
+	if mode == "rule-wide-first" || mode == "rule-host-first" {
+		lib, err = editLibrary(lib, catalogEdit{op: "manualRule", name: "Host", networks: target.String(), enabled: true})
+		if err != nil {
+			return "", err
+		}
+		after, e := projectLibrary(lib)
+		if e != nil || len(after.rules) != 2 {
+			return "", errScenario
+		}
+		var hostID string
+		for _, r := range after.rules {
+			if r.id != c.rules[0].id {
+				hostID = r.id
+			}
+		}
+		lib, err = editLibrary(lib, catalogEdit{op: "addBinding", id: "capture", ruleID: hostID, lineID: "vpn"})
+		if err != nil {
+			return "", err
+		}
+		if mode == "rule-host-first" {
+			lib, err = editLibrary(lib, catalogEdit{op: "bindingUp", id: "capture", index: 1, ruleID: hostID})
+			if err != nil {
+				return "", err
+			}
+		}
+	}
 	raw, err := config.ProfileLibraryRuntime(lib)
 	if err != nil {
 		return "", err
@@ -99,10 +131,10 @@ func labScenarioConfig(target netip.Prefix, name string, hit, block bool) (strin
 }
 func TestLabScenarioScope(t *testing.T) {
 	target := netip.MustParsePrefix("10.253.255.241/32")
-	for _, hit := range []bool{true, false} {
-		cfg, err := labScenarioConfig(target, "test", hit, false)
+	for _, mode := range []string{"rule-hit", "rule-miss", "rule-block", "rule-default-block", "rule-wide-first", "rule-host-first"} {
+		cfg, err := labScenarioConfig(target, "test", mode)
 		if err != nil {
-			t.Fatal(hit, err)
+			t.Fatal(mode, err)
 		}
 		if !strings.Contains(cfg, `"route_address":["10.253.255.241/32"]`) || !strings.Contains(cfg, `"dns_mode":"disabled"`) || strings.Count(cfg, `"action":"reject"`) != 1 || strings.Contains(cfg, `"outbound":"direct"`) {
 			t.Fatal("lab isolation")

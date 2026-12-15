@@ -13,34 +13,64 @@ import (
 
 var errScopedRules = errors.New("按网段连接需要至少一条启用的普通 IPv4 网段规则。出口仅限同一条 VPN 和直连（阻断），不支持组、域名及复合规则。")
 
+// Both the dial and F7 receive the first failing condition without raw values.
+type scopeIssue string
+
+func (e scopeIssue) Error() string { return string(e) }
+func (e scopeIssue) Unwrap() error { return errScopedRules }
+
 // Compile only the active scene's validated local address conditions. Never
 // pass credentials, unrelated profiles or remote resources to the packet plan.
 // The shared compiler orders rules and sing-box performs all matching.
 func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, error) {
-	if p == nil || target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
+	if p == nil {
 		return "", errScopedRules
 	}
 	sc, line := p.ActiveScenario(), p.ActiveVPNLine()
-	if sc == nil || sc.ID != p.ActiveScenarioID || len(sc.Bindings) == 0 || len(sc.MatchOrder) != 0 || sc.DefaultSubscriptionID != "" || line == nil || line.ID == "" || line.ID == "direct" || line.AllowInsecure {
-		return "", errScopedRules
+	if sc == nil || sc.ID != p.ActiveScenarioID {
+		return "", scopeIssue("场景不存在，请刷新配置库。")
+	}
+	if len(sc.Bindings) == 0 {
+		return "", scopeIssue("请先在 F6 绑定至少一条 IPv4 网段规则。")
+	}
+	if len(sc.MatchOrder) != 0 || sc.DefaultSubscriptionID != "" {
+		return "", scopeIssue("暂不支持交错顺序或订阅默认出口。")
+	}
+	if line == nil || line.ID == "" || line.ID == "direct" || line.AllowInsecure || line.VPNServer == "" {
+		return "", scopeIssue("场景需要一条已启用且校验证书的 VPN 线路。")
 	}
 	valid := func(id string) bool { return id == line.ID || id == "direct" }
 	if !valid(sc.DefaultLineID) {
-		return "", errScopedRules
+		return "", scopeIssue("默认出口仅支持同一条 VPN 或直连（阻断）。")
 	}
 	isolated := &config.Profile{ActiveScenarioID: sc.ID, Scenarios: []config.Scenario{{ID: sc.ID, Name: "Capture", DefaultLineID: sc.DefaultLineID, Bindings: slices.Clone(sc.Bindings)}}, Lines: []config.Line{{ID: line.ID, Name: "Selected VPN", Type: config.LineTypeVPN, Enabled: true, VPNServer: "vpn.example.invalid"}}}
-	for _, b := range sc.Bindings {
+	for i, b := range sc.Bindings {
+		issue := func(reason string) error { return scopeIssue(fmt.Sprintf("第 %d 条映射%s", i+1, reason)) }
 		r := p.FindRuleSet(b.RuleSetID)
-		if !valid(b.LineID) || b.SubscriptionID != "" || len(b.ConditionIDs) > 0 || !simpleManual(r) || !r.Enabled || r.ID == "" || isolated.FindRuleSet(r.ID) != nil || len(r.Domains) != 0 || len(r.CIDRs) == 0 {
-			return "", errScopedRules
+		switch {
+		case !valid(b.LineID) || b.SubscriptionID != "":
+			return "", issue("的出口不支持，仅可使用同一条 VPN 或直连（阻断）。")
+		case r == nil || !r.Enabled || r.ID == "":
+			return "", issue("引用了缺失或停用的规则。")
+		case isolated.FindRuleSet(r.ID) != nil:
+			return "", issue("重复绑定了同一条规则。")
+		case len(b.ConditionIDs) > 0 || !simpleManual(r):
+			return "", issue("需要普通手动规则，不支持订阅或复合条件。")
+		case len(r.Domains) != 0:
+			return "", issue("含域名，单目标模式仅支持 IPv4 网段。")
+		case len(r.CIDRs) == 0:
+			return "", issue("没有 IPv4 网段。")
 		}
 		for _, block := range r.CIDRs {
 			prefix, err := netip.ParsePrefix(block)
 			if err != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() {
-				return "", errScopedRules
+				return "", issue("含无效网段或 IPv6，请改用 IPv4 网络地址。")
 			}
 		}
 		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, CIDRs: slices.Clone(r.CIDRs)})
+	}
+	if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
+		return "", scopeIssue("请在 F4 设置单个私网 IPv4 目标后再预览。")
 	}
 	plan, err := config.BuildConnectionPlan(isolated)
 	if err != nil || len(plan.Warnings) > 0 {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func TestManualRuleLifecycle(t *testing.T) {
 	if e != nil || draft.domains != change.domains || draft.name != "New" || !draft.enabled || strings.Contains(fmt.Sprint(c), "one.invalid") {
 		t.Fatal("draft or projection")
 	}
-	body, e := c.scenarioPlan(next, "direct-scene")
+	body, e := c.scenarioPlan(next, "direct-scene", netip.Prefix{})
 	if e != nil || !strings.Contains(body, "域名后缀 → VPN DNS") {
 		t.Fatal(body, e)
 	}
@@ -105,7 +106,7 @@ func TestManualRuleLifecycle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	body, e = c.scenarioPlan(next, "direct-scene")
+	body, e = c.scenarioPlan(next, "direct-scene", netip.Prefix{})
 	if e != nil || !strings.Contains(body, "网段 → VPN") || strings.Contains(body, "域名后缀 → VPN DNS") {
 		t.Fatal(body, e)
 	}

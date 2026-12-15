@@ -119,3 +119,9 @@ The disposable Windows lab checks echo after 30 seconds idle, injected path loss
 With a saved library, verified private /32 and uplink, choose 按场景网段连接（直连阻断） from the disconnected tray menu for one session. Ordinary dial clicks keep the VPN-only behavior. This opt-in mode accepts enabled manual IPv4 CIDRs in the active scenario and a single certificate-verifying VPN. Direct becomes reject, including the default. Domain, application, compound, group, multiple VPN and unsupported rules stop launch before the credential prompt. The scope never expands to the matched network. F2 shows the active scope while connected. Disconnect before switching scenes.
 
 The tray and worker independently compile the same in-memory projection with core/config and bind the compiled policy and target to the session handoff. Only sing-box matches packets. No system DNS change, proxy fallback or live rules reload occurs. F7 continues to show the full offline preview. The Windows loopback lab exercises a VPN rule hit, a miss to the VPN default and a matched Direct rule blocked with the tunnel still up.
+
+## F7 destination prediction
+
+F7 shows the single-host prediction separately from the full offline scenario. Set a private IPv4 host in F4. Choose any scene in F7 without changing the active scene. The preview uses the same restricted compiler as the tray worker and evaluates the generated address conditions with sing-box in order. It identifies the first matching F6 mapping or the default outcome. Direct becomes reject in this mode, including the default. The ordinary dial remains VPN-only.
+
+A failed eligibility check identifies the first unsupported condition. No probe, DNS request, login or profile write occurs. The prediction cannot establish live reachability. The Windows lab compares a covering network and a host rule in both orders and checks an unmatched destination with a blocked default.

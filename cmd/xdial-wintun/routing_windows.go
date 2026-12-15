@@ -232,10 +232,10 @@ func showScenarioPlan() {
 		showError(err)
 		return
 	}
-	body, err := c.scenarioPlan(lib, c.scenes[i].id)
+	body, err := c.scenarioPlan(lib, c.scenes[i].id, tray.options.target)
 	if err != nil {
 		showError(err)
 		return
 	}
-	message("分流预览 · 未应用", body, 0x40)
+	message("分流预览 · 离线计算", body, 0x40)
 }
