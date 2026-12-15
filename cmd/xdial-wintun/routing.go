@@ -39,11 +39,7 @@ type bindingRow struct {
 	conditions int
 }
 
-func (c *catalog) projectRouting(lib string, p *config.Profile) error {
-	var src editSources
-	if err := json.Unmarshal([]byte(lib), &src); err != nil {
-		return errLibrary
-	}
+func (c *catalog) projectRouting(src editSources, p *config.Profile) {
 	c.automatic = src.RuntimeMetadata.Automatic
 	c.lineUses = lineReferences(p, src.Profiles)
 	sourceNames := map[string]string{}
@@ -91,7 +87,6 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 		}
 		c.mappings[sc.ID] = row
 	}
-	return nil
 }
 func (s editSources) remote(id string) bool {
 	return slices.ContainsFunc(s.Profiles, func(r editRecord) bool { return r.ID == id && r.Source != nil })

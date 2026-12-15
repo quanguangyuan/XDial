@@ -18,34 +18,19 @@ func routingMenu(groups bool) {
 	} else if previewOnly() {
 		hint = "临时示例 · 退出即丢弃，不执行分流或测速"
 	}
-	items := []menuItem{{title: hint, disabled: true}, {}}
 	if groups {
-		for i, g := range c.groups {
-			mode := c.line(g.selected).name
-			if g.automatic {
-				mode = "自动选择"
-			} else if mode == "" {
-				mode = "待添加成员"
-			}
-			if g.followed {
-				mode += " · 订阅"
-			}
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 项 · %s", i+1, c.line(g.id).name, len(g.members), mode)})
-		}
-		items = append(items, menuItem{title: "新建线路组…", disabled: !tray.canStart()})
-		if previewOnly() {
-			items = append(items, menuItem{title: "模拟测速任务（离线）…"})
-		}
-		i := pick(items) - 2
-		if i == len(c.groups)+1 && previewOnly() {
+		choice := chooseGroup(c, hint, pick, groupSearch)
+		switch choice.op {
+		case "demo":
 			latencyDemoMenu(pick, memberSearch)
-		} else if i == len(c.groups) {
+		case "new":
 			groupName(lineRow{})
-		} else if i >= 0 && i < len(c.groups) {
-			groupMenu(c, c.groups[i])
+		case "open":
+			groupMenu(c, choice.group)
 		}
 		return
 	}
+	items := []menuItem{{title: hint, disabled: true}, {}}
 	for i, s := range c.scenes {
 		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
 	}
@@ -65,7 +50,7 @@ func groupName(l lineRow) {
 func groupMenu(c catalog, g groupRow) {
 	locked := !tray.canStart()
 	fixed := locked || g.followed
-	title := c.line(g.id).name + " · 未测速"
+	title := groupTitle(c.line(g.id)) + " · 未测速"
 	if g.followed {
 		title += " · 订阅成员只读"
 	}
@@ -106,7 +91,7 @@ func groupMenu(c catalog, g groupRow) {
 			groupName(c.line(g.id))
 			return
 		case 5:
-			if !message("删除线路组", "删除“"+c.line(g.id).name+"”？成员线路将保留。", 0x134) {
+			if !message("删除线路组", "删除“"+groupTitle(c.line(g.id))+"”？成员线路将保留。", 0x134) {
 				return
 			}
 			e.op = "removeGroup"

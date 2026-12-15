@@ -1,0 +1,40 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func groupBrowserFixture(t *testing.T) catalog {
+	t.Helper()
+	lib := strings.Replace(routeFixture(t), `"profiles":[`, `"groupSources":{"g":{"profileID":"local","followsMembers":true,"sourceMembers":["p","q"]}},"profiles":[`, 1)
+	lib = strings.Replace(lib, `"name":"Local"`, `"name":"North","source":{"url":"https://source.invalid/SENSITIVE"}`, 1)
+	lib = strings.Replace(lib, `"id":"p","type"`, `"id":"p","name":"River","type"`, 1)
+	lib = strings.Replace(lib, `"groups":[`, `"groups":[{"id":"draft","name":"group","enabled":true,"type":"selector","group_members":[]},{"id":"auto","name":"group","enabled":true,"type":"urltest","group_members":["q"]},`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.groups) != 3 {
+		t.Fatal("projection", err)
+	}
+	return c
+}
+
+func TestGroupBrowser(t *testing.T) {
+	c := groupBrowserFixture(t)
+	rows := c.groupChoices()
+	if strings.Contains(fmt.Sprint(rows), "SENSITIVE") || c.line("draft").source != "" || c.line("g").source != "North" || !c.groups[2].followed {
+		t.Fatal("source projection")
+	}
+	for query, want := range map[string]string{"GROUP north 订阅": "g", "固定 rIVer": "g", "自动选择": "auto", "空组": "draft"} {
+		got := filterMembers(rows, query, nil, false)
+		if len(got) != 1 || got[0].id != want || c.groups[got[0].ordinal-1].id != want {
+			t.Fatalf("%s: %v", query, got)
+		}
+	}
+	for _, choices := range [][]memberChoice{c.lineChoices(), c.outletChoices(""), c.memberChoices(c.groups[0])} {
+		hits := filterMembers(choices, "group north", nil, false)
+		if len(hits) != 1 || hits[0].id != "g" {
+			t.Fatal(hits)
+		}
+	}
+}

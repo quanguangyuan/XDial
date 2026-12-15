@@ -1,0 +1,39 @@
+package main
+
+import "fmt"
+
+func groupTitle(l lineRow) string {
+	title := l.name
+	if l.source != "" {
+		title += " · 来源 " + l.source
+	}
+	if !l.enabled {
+		title += " · 已停用"
+	}
+	return title
+}
+
+func (c catalog) groupChoices() []memberChoice {
+	lines := make(map[string]lineRow, len(c.lines))
+	for _, l := range c.lines {
+		lines[l.id] = l
+	}
+	rows := make([]memberChoice, 0, len(c.groups))
+	for i, g := range c.groups {
+		mode := "固定出口未指定"
+		switch {
+		case len(g.members) == 0:
+			mode = "空组 · 待添加成员"
+		case g.automatic:
+			mode = "自动选择"
+		case lines[g.selected].id != "":
+			mode = "固定 · " + lines[g.selected].label()
+		}
+		title := groupTitle(lines[g.id])
+		if g.followed {
+			title += " · 订阅成员只读"
+		}
+		rows = append(rows, memberChoice{g.id, fmt.Sprintf("%s · %d 项 · %s", title, len(g.members), mode), i + 1})
+	}
+	return rows
+}

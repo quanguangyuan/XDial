@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type groupChoice struct {
+	op    string
+	group groupRow
+}
+
+func groupSearch(query string) string {
+	fields := []formField{{Label: "组名称、来源、固定出口或状态", Value: query}}
+	if actionForm(tray.hwnd, "搜索线路组", "用空格分隔关键词。搜索不会更改出口。", fields, "搜索") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
+func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(string) string) groupChoice {
+	all := c.groupChoices()
+	query := ""
+	preview, editable := previewOnly(), tray.canStart()
+	current := func() bool {
+		return !tray.quitting && c.revision == tray.catalog.revision && previewOnly() == preview && tray.canStart() == editable
+	}
+	for current() {
+		rows := filterMembers(all, query, nil, false)
+		items := []menuItem{{title: hint, disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}, {title: "新建线路组…", disabled: !editable}}
+		if preview {
+			items = append(items, menuItem{title: "模拟测速任务（离线）…"})
+		}
+		items = append(items, menuItem{})
+		start := len(items)
+		for _, r := range rows {
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label)})
+		}
+		if len(rows) == 0 {
+			items = append(items, menuItem{title: "没有匹配的线路组", disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
+			break
+		}
+		if i >= start {
+			return groupChoice{"open", c.groups[rows[i-start].ordinal-1]}
+		}
+		switch i {
+		case 1:
+			query = search(query)
+		case 2:
+			query = ""
+		case 3:
+			return groupChoice{op: "new"}
+		case 4:
+			return groupChoice{op: "demo"}
+		}
+	}
+	return groupChoice{}
+}

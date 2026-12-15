@@ -117,9 +117,11 @@ func projectLibrary(lib string) (catalog, error) {
 		owners[v.ID] = v
 	}
 	c := catalog{active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
-	if err := c.projectRouting(lib, p); err != nil {
+	var src editSources
+	if json.Unmarshal([]byte(lib), &src) != nil {
 		return catalog{}, errLibrary
 	}
+	c.projectRouting(src, p)
 	for _, sc := range p.Scenarios {
 		row := sceneRow{id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
 		// Match the same selection order as the worker, including VPN bindings.
@@ -133,7 +135,12 @@ func projectLibrary(lib string) (catalog, error) {
 	}
 	for _, l := range p.Lines {
 		row := lineRow{standalone: standaloneCandidate(&l), id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: len(c.lineUses[l.ID])}
-		if owner, ok := owners[l.IdentityProfileID]; ok {
+		ownerID := l.IdentityProfileID
+		// Global groups use the library source link, never the editing profile.
+		if l.IsGroup() {
+			ownerID = src.GroupSources[l.ID].ProfileID
+		}
+		if owner, ok := owners[ownerID]; ok && ownerID != "" {
 			row.source = safeLabel(owner.Name)
 			row.remote = owner.Remote
 		}
