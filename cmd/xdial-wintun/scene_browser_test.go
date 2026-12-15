@@ -68,3 +68,59 @@ func TestSceneBrowserRouting(t *testing.T) {
 	}
 	editTestReject(t, remote, edit)
 }
+
+func TestSceneBrowserRemoval(t *testing.T) {
+	lib, _ := routingSceneFixture(t)
+	lib = editTestApply(t, lib, catalogEdit{op: "activation", id: "a", ssids: "Keep", regions: "JP"})
+	lib = editTestApply(t, lib, catalogEdit{op: "activation", id: "b", ssids: "PrivateOne\nPrivateTwo", regions: "US,*"})
+	lib = strings.Replace(lib, "PrivateOne", " Keep ", 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok := c.sceneRemovalSummary("b")
+	if !ok || strings.Contains(body, "PrivateTwo") || strings.Contains(body, "Keep") || strings.Contains(body, "US") || strings.Contains(body, ".invalid") {
+		t.Fatal("unsafe confirmation")
+	}
+	for _, want := range []string{"F2 第 2 项", "West", "1 条规则映射", "2 个不同的 Wi-Fi", "2 条地区条件", "兜底", "重复", "保留共享规则"} {
+		if !strings.Contains(body, want) {
+			t.Fatal(want, body)
+		}
+	}
+	for _, id := range []string{"a", "missing", ""} {
+		if _, ok := c.sceneRemovalSummary(id); ok {
+			t.Fatal("invalid deletion")
+		}
+	}
+	e := catalogEdit{op: "removeScene", id: "b"}
+	out := editTestApply(t, lib, e)
+	after, err := projectLibrary(out)
+	if err != nil || after.active != "a" || !after.automatic || len(after.scenes) != 1 || after.scene("a").activation != (activationSummary{wifi: 1, regions: 1}) || len(after.rules) != len(c.rules) || len(after.lines) != len(c.lines) {
+		t.Fatal("unrelated resources changed", err)
+	}
+	policy, err := after.policy(out)
+	if err != nil || len(policy.regions) != 1 || policy.regions["JP"] != "a" {
+		t.Fatal("region cleanup")
+	}
+	for _, tc := range []struct{ ssid, country, want string }{{"Keep", "", "a"}, {"", "JP", "a"}, {"PrivateTwo", "US", ""}, {"", "GB", ""}} {
+		pick, err := policy.pick(tc.ssid, tc.country)
+		if err != nil || pick.ID != tc.want {
+			t.Fatal("unexpected selection after removal", err)
+		}
+	}
+	m := c.mappings["b"]
+	m.remote = true
+	c.mappings["b"] = m
+	if _, ok := c.sceneRemovalSummary("b"); ok {
+		t.Fatal("subscription deletion")
+	}
+	invalid := strings.Replace(lib, `"JP":"a"`, `"JP":42`, 1)
+	bad, err := projectLibrary(invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := bad.sceneRemovalSummary("b"); ok {
+		t.Fatal("invalid region table accepted")
+	}
+	editTestReject(t, invalid, e)
+}

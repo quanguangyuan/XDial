@@ -114,7 +114,7 @@ func TestAutomaticSelection(t *testing.T) {
 func TestAutomaticSummary(t *testing.T) {
 	lib := autoFixture(t)
 	c, err := projectLibrary(lib)
-	if err != nil || c.scene("office").activation != (activationSummary{wifi: 2, regions: 2}) || c.scene("direct-scene").activation != (activationSummary{wifi: 1, regions: 1}) {
+	if err != nil || c.scene("office").activation != (activationSummary{wifi: 2, regions: 2}) || c.scene("direct-scene").activation != (activationSummary{wifi: 1, regions: 1, regionFallback: true}) {
 		t.Fatal("counts", err)
 	}
 	lib = strings.Replace(lib, "Guest, East", " Home ", 1)

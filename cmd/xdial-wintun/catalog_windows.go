@@ -207,9 +207,7 @@ func catalogMenu(lines bool) {
 			}
 		}
 	case "remove":
-		if message("删除场景", "确定删除场景“"+c.sceneLabel(choice.scene)+"”及其中的绑定？线路将保留。", 0x134) && c.revision == tray.catalog.revision && tray.canStart() {
-			changeOnce(catalogEdit{op: "removeScene", id: choice.scene.id})
-		}
+		reviewSceneRemoval(c, choice.scene.id, func(body string) bool { return message("删除场景", body, 0x134) }, changeOnce)
 	}
 }
 func showVPNForm(l lineRow) {

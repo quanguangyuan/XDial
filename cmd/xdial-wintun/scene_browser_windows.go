@@ -169,3 +169,21 @@ func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuIt
 	}
 	return sceneChoice{}
 }
+
+func reviewSceneRemoval(c catalog, id string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
+	}
+	if !current() {
+		return
+	}
+	if c.scene(id).activation.invalidRegions {
+		message("无法删除场景", "地区表无效，无法核对将移除的条件。配置未更改。", 0x30)
+		return
+	}
+	text, ok := c.sceneRemovalSummary(id)
+	if ok && confirm(text) && current() {
+		save(catalogEdit{op: "removeScene", id: id})
+	}
+}

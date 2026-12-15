@@ -10,8 +10,8 @@ import (
 
 // Retain counts only. SSIDs and region codes never become tray labels.
 type activationSummary struct {
-	wifi, regions, conflicts int
-	invalidRegions           bool
+	wifi, regions, conflicts       int
+	invalidRegions, regionFallback bool
 }
 
 func activationSummaries(scenes []config.Scenario, raw json.RawMessage) map[string]activationSummary {
@@ -31,7 +31,7 @@ func activationSummaries(scenes []config.Scenario, raw json.RawMessage) map[stri
 	}
 	out := make(map[string]activationSummary, len(scenes))
 	for _, s := range scenes {
-		summary := activationSummary{regions: counts[s.ID], invalidRegions: err != nil}
+		summary := activationSummary{regions: counts[s.ID], invalidRegions: err != nil, regionFallback: regions["*"] == s.ID && s.ID != ""}
 		seen := map[string]bool{}
 		for _, name := range s.MatchSSIDs {
 			key := strings.TrimSpace(name)

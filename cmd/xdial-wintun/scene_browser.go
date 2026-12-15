@@ -45,3 +45,28 @@ func (c catalog) sceneAllowed(op, id string) bool {
 	}
 	return false
 }
+
+// Use the full F2 ordinal, even when a search hides other scenes with the same name.
+func (c catalog) sceneRemovalSummary(id string) (string, bool) {
+	if !c.sceneAllowed("remove", id) {
+		return "", false
+	}
+	for i, sc := range c.scenes {
+		if sc.id != id {
+			continue
+		}
+		a := sc.activation
+		if a.invalidRegions {
+			return "", false
+		}
+		text := fmt.Sprintf("删除 F2 第 %d 项“%s”？\n\n同时移除 %d 条规则映射、%d 个不同的 Wi-Fi 名称和 %d 条地区条件。", i+1, c.sceneLabel(sc), sc.bindings, a.wifi, a.regions)
+		if a.regionFallback {
+			text += "\n其中包含未单独指定地区的兜底条件。"
+		}
+		if a.conflicts > 0 {
+			text += fmt.Sprintf("\n有 %d 个 Wi-Fi 名称重复，删除后自动匹配结果可能改变。", a.conflicts)
+		}
+		return text + "\n\n保留共享规则、线路组和线路。其他场景及其条件、当前选择和自动选择设置不变。", true
+	}
+	return "", false
+}

@@ -266,3 +266,42 @@ func TestTrayNewScenePreview(t *testing.T) {
 		}
 	}
 }
+
+func TestTraySceneRemoval(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	_, c := routingSceneFixture(t)
+	for _, mode := range []string{"cancel", "stale", "online", "quit", "save"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		checks, saves := 0, 0
+		reviewSceneRemoval(c, "b", func(body string) bool {
+			checks++
+			if !strings.Contains(body, "F2 第 2 项") || !strings.Contains(body, "West") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "removeScene" || e.id != "b" {
+				t.Fatal("wrong scene")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if checks != 1 || saves != want {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}
