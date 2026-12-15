@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// IP_UNICAST_IF is an IPv4 interface index in network byte order on Windows.
+// Winsock sets IP_UNICAST_IF in network byte order and reads it in host order.
 const ipUnicastIF = 31
 
 func uplinkSource(nic *net.Interface) (netip.Addr, error) {
@@ -50,12 +50,12 @@ func bindUplink(nic *net.Interface, source netip.Addr) func(int) error {
 			return errors.New("uplink source changed")
 		}
 		h := syscall.Handle(fd)
-		want := bits.ReverseBytes32(uint32(nic.Index))
-		if err := syscall.SetsockoptInt(h, syscall.IPPROTO_IP, ipUnicastIF, int(want)); err != nil {
+		wireIndex := bits.ReverseBytes32(uint32(nic.Index))
+		if err := syscall.SetsockoptInt(h, syscall.IPPROTO_IP, ipUnicastIF, int(wireIndex)); err != nil {
 			return errors.New("uplink selection failed")
 		}
 		got, err := syscall.GetsockoptInt(h, syscall.IPPROTO_IP, ipUnicastIF)
-		if err != nil || uint32(got) != want {
+		if err != nil || got != nic.Index {
 			return errors.New("uplink readback failed")
 		}
 		return nil
