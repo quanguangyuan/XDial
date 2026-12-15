@@ -110,4 +110,18 @@ func TestFormModal(t *testing.T) {
 			t.Fatal("modal state not restored")
 		}
 	}
+
+	multi := []formField{{Label: "域名", Value: "one.invalid", Multiline: true}}
+	onFormInit = func(hwnd uintptr) {
+		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formFirst)
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ctrl, ^uintptr(15))
+		if style&0x1044 != 0x1044 {
+			t.Error("multiline style")
+		}
+		user32.NewProc("SetDlgItemTextW").Call(hwnd, formFirst, uintptr(unsafe.Pointer(wide("one.invalid\r\ntwo.invalid"))))
+		formProc(hwnd, 0x111, formSave, 0)
+	}
+	if !editForm(owner, "规则", "", multi) || multi[0].Value != "one.invalid\r\ntwo.invalid" {
+		t.Fatal("multiline round trip")
+	}
 }

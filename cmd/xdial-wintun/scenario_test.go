@@ -69,14 +69,31 @@ func labScenarioConfig(target netip.Prefix, name string, hit bool) (string, erro
 	if hit {
 		cidr, ruleLine, final = target.String(), "vpn", "direct"
 	}
-	p := &config.Profile{Lines: []config.Line{{ID: "direct", Type: config.LineTypeDirect, Enabled: true}, {ID: "lab", Type: config.LineTypeVPN, Enabled: true, VPNServer: "vpn.example.invalid"}}, RuleSets: []config.RuleSet{{ID: "hosts", Type: config.RuleSetTypeManual, Enabled: true, CIDRs: []string{cidr}}}, ActiveScenarioID: "capture"}
-	lineID := func(tag string) string {
-		if tag == "vpn" {
-			return "lab"
-		}
-		return tag
+	// Exercise the same resource creation and mapping path as F8 and F6.
+	lib, err := config.NewProfileLibrary(`{"lines":[{"id":"vpn","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"}],"scenarios":[{"id":"capture","default_line_id":"` + final + `"}],"active_scenario_id":"capture"}`)
+	if err != nil {
+		return "", err
 	}
-	p.Scenarios = []config.Scenario{{ID: "capture", DefaultLineID: lineID(final), Bindings: []config.RuleBinding{{RuleSetID: "hosts", LineID: lineID(ruleLine)}}}}
+	lib, err = editLibrary(lib, catalogEdit{op: "manualRule", name: "Lab", networks: cidr, enabled: true})
+	if err != nil {
+		return "", err
+	}
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.rules) != 1 {
+		return "", errScenario
+	}
+	lib, err = editLibrary(lib, catalogEdit{op: "addBinding", id: "capture", ruleID: c.rules[0].id, lineID: ruleLine})
+	if err != nil {
+		return "", err
+	}
+	raw, err := config.ProfileLibraryRuntime(lib)
+	if err != nil {
+		return "", err
+	}
+	p, err := config.ParseProfile([]byte(raw))
+	if err != nil {
+		return "", err
+	}
 	if _, err := config.BuildConnectionPlan(p); err != nil {
 		return "", err
 	}

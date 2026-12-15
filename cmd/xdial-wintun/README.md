@@ -70,6 +70,10 @@ Use F6 to inspect any scenario without activating it. Add an enabled rule from t
 
 F7 opens a read-only compilation preview for any saved scenario. It runs the shared plan and packet configuration compilers in memory. It shows the default outbound and resolver, the first six outbound rules and the first six DNS decisions, and counts any remaining entries. It does not change the active scenario, download resources, initiate DNS requests, activate the plan or test a connection. The preview does not establish reachability or show which path a live packet took. Unsupported scenarios can fail compilation even when single-target dialing is available.
 
+F8 manages local manual rules while disconnected. Type domain suffixes and IPv4 or IPv6 addresses or networks on separate lines, or separate entries with commas. Internationalized names are converted to ASCII, host addresses become /32 or /128, and duplicates are removed. Enter network addresses without host bits. Wildcards, URLs and ports are rejected. Editing updates the owning source in place. Referenced rules cannot be disabled or deleted. Use the reference list to open the relevant scene mappings without switching scenes. Subscription, grouped, inverted, no-resolve and other advanced rules are read-only.
+
+Create a rule in F8, bind it to an outlet in F6, then use F7 to inspect the compiled preview. A saved rule alone does not route traffic. The lab builds both CIDR scenarios through the same editor and mapping functions, using only synthetic resources.
+
 The scenario summary presents saved bindings. The single-target worker uses the first enabled VPN binding or the default VPN if no binding selects a VPN. It does not execute the full scenario or switch live sessions. Selecting Direct alone does not enable VPN connection.
 
 For a live test use a trusted local executable, trusted profile directory and the same test host restrictions as above. Start the tray without elevation. Replace the example values with the verified absolute local directory, authorized unused private host route and current uplink index.

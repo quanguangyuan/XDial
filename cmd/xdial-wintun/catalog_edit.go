@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	domains, networks            string
 	op, id, name, server, lineID string
 	enabled                      bool
 	ruleID                       string
@@ -116,7 +117,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		json.Unmarshal([]byte(runtime), &draft) != nil || json.Unmarshal([]byte(runtime), &p) != nil {
 		return "", editInvalid
 	}
-	if edit.op == "scene" || edit.op == "vpn" || edit.op == "group" {
+	if edit.op == "scene" || edit.op == "vpn" || edit.op == "group" || edit.op == "manualRule" {
 		if !utf8.ValidString(edit.name) || strings.IndexFunc(edit.name, unicode.IsControl) >= 0 {
 			return "", errors.New("名称含无效字符")
 		}
@@ -127,6 +128,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "manualRule", "removeRule":
+		return editManualRule(root, &p, sources, edit)
 	case "group", "removeGroup", "addMember", "removeMember", "memberUp", "memberDown", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "select", "scene", "removeScene", "addBinding", "setBinding", "removeBinding", "bindingUp", "bindingDown":

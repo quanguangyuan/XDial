@@ -172,7 +172,7 @@ func mappingMenu(c catalog, sc sceneRow) {
 			}
 		}
 		if len(ids) == 0 {
-			message("暂无可用规则", "请先导入含启用规则的配置，或修改已有映射。", 0x40)
+			message("暂无可用规则", "请按 F8 新建并启用手动规则，或导入包含规则的配置。", 0x40)
 			return
 		}
 		j := pick(choices)
@@ -227,18 +227,10 @@ func showScenarioPlan() {
 	if i < 0 {
 		return
 	}
-	lib := tray.sample
-	if !previewOnly() {
-		store, err := loadStore(tray.options.dir)
-		if err != nil {
-			showError(errLibrary)
-			return
-		}
-		lib, err = store.Text()
-		if err != nil {
-			showError(errLibrary)
-			return
-		}
+	lib, err := currentLibrary()
+	if err != nil {
+		showError(err)
+		return
 	}
 	body, err := c.scenarioPlan(lib, c.scenes[i].id)
 	if err != nil {

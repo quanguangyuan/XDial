@@ -21,6 +21,8 @@ type groupRow struct {
 	automatic, followed, referenced bool
 }
 type ruleRow struct {
+	editable  bool
+	refs      int
 	id, label string
 	enabled   bool
 }
@@ -39,9 +41,12 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 		return errLibrary
 	}
 	names := map[string]string{}
+	local := map[string]bool{}
+	refs := ruleReferences(p)
 	for _, r := range src.Profiles {
 		for _, rule := range r.Profile.Rules {
 			names[rule.ID] = safeLabel(r.Name)
+			local[rule.ID] = r.Source == nil
 		}
 	}
 	for _, r := range p.RuleSets {
@@ -49,7 +54,7 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 		if !r.Enabled {
 			label += " · 已停用"
 		}
-		c.rules = append(c.rules, ruleRow{r.ID, label, r.Enabled})
+		c.rules = append(c.rules, ruleRow{id: r.ID, label: label, enabled: r.Enabled, refs: refs[r.ID], editable: local[r.ID] && simpleManual(&r)})
 	}
 	for _, l := range p.Lines {
 		if !l.IsGroup() {

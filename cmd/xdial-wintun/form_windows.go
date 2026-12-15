@@ -8,11 +8,12 @@ import (
 )
 
 type formField struct {
-	Label    string
-	Value    string
-	Choices  []string
-	Selected int
-	ReadOnly bool
+	Label     string
+	Value     string
+	Choices   []string
+	Selected  int
+	ReadOnly  bool
+	Multiline bool
 }
 
 const (
@@ -92,10 +93,16 @@ func formTemplate(title, hint string, fields []formField) []uint16 {
 		id := uint16(formFirst + i)
 		if len(f.Choices) == 0 {
 			style := uint32(0x00800080 | tab) // WS_BORDER | ES_AUTOHSCROLL
+			height := uint16(15)
+			if f.Multiline {
+				style = 0x00a01044 | tab // WS_BORDER | WS_VSCROLL | ES_WANTRETURN | ES_AUTOVSCROLL | ES_MULTILINE
+				height = 42
+			}
 			if f.ReadOnly {
 				style = style&^tab | 0x800 // ES_READONLY, skip in tab order
 			}
-			item(0x81, id, style, margin, y, inner, 15, f.Value)
+			item(0x81, id, style, margin, y, inner, height, f.Value)
+			y += height - 15
 		} else {
 			style := uint32(0x00200003 | tab) // WS_VSCROLL | CBS_DROPDOWNLIST
 			if f.ReadOnly {
