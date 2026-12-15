@@ -55,15 +55,15 @@ func TestTrayLineBrowser(t *testing.T) {
 		t.Fatal(step)
 	}
 	l := c.line("free")
-	if lineActions(l, false)[6].disabled {
+	if lineActions(l, false)[7].disabled {
 		t.Fatal("unused VPN blocked")
 	}
 	l.refs = 1
-	if !lineActions(l, false)[6].disabled {
+	if !lineActions(l, false)[7].disabled {
 		t.Fatal("referenced VPN deletable")
 	}
 	l.remote = true
-	if len(lineActions(l, false)) != 5 || lineActions(l, false)[2].disabled {
+	if len(lineActions(l, false)) != 6 || lineActions(l, false)[2].disabled {
 		t.Fatal("editable subscription")
 	}
 	browseLines(c, false, func([]menuItem) int { tray.catalog.revision[0] ^= 1; return 1 }, func(string) string { t.Fatal("stale selection"); return "" }, nil)
@@ -307,6 +307,76 @@ func TestTrayLineMappings(t *testing.T) {
 		}
 		if saves != want || step != 5 {
 			t.Fatal(mode, saves, step)
+		}
+	}
+}
+
+func TestTrayReplaceLineMappings(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(interleavedFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filterMembers(c.lineChoices(), "direct", nil, false)[0]
+	for _, mode := range []string{"save", "cancel", "stale", "online"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		step, checks, saves := 0, 0, 0
+		replaceLineMappings(c, target, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if !items[4].disabled || items[5].disabled || !strings.Contains(items[5].title, "可更换 1 条") {
+					t.Fatal(items)
+				}
+				return 5
+			case 2:
+				if len(items) != 10 || !strings.HasPrefix(items[9].title, "2.") {
+					t.Fatal(items)
+				}
+				return 5
+			case 3:
+				return 1
+			case 4:
+				if !items[4].checked || !items[9].checked {
+					t.Fatal("lost selection")
+				}
+				if mode == "cancel" {
+					return 7
+				}
+				return 1
+			}
+			t.Fatal("extra menu")
+			return -1
+		}, nil, nil, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "1 条映射将改用") || !strings.Contains(body, "保存后无可拨 VPN") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "online" {
+				tray.phase = trayOnline
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "setBindings" || e.lineID != "direct" || len(e.bindingTargets) != 1 || e.bindingTargets[0].index != 1 {
+				t.Fatal("wrong save")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if step != 4 || saves != want {
+			t.Fatal(mode, step, saves)
 		}
 	}
 }

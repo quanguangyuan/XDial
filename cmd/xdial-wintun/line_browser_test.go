@@ -192,3 +192,40 @@ func TestLineBrowserMappingDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserReplaceInterleaved(t *testing.T) {
+	lib := interleavedFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := c.mappingChoices("b", map[string]string{"one": "First", "r": "Second"})
+	target := filterMembers(c.lineChoices(), "direct", nil, false)[0]
+	visible := c.differentMappings("b", target.id, all)
+	if len(visible) != 1 || visible[0].ordinal != 2 {
+		t.Fatal("wrong numbering")
+	}
+	first, second := bindingTarget{0, "one", "direct"}, bindingTarget{1, "r", "other"}
+	e, body, ok := c.replacementDraft("b", all, target, []bindingTarget{first, second})
+	if !ok || len(e.bindingTargets) != 1 || e.bindingTargets[0] != second || !strings.Contains(body, "2. Second") || strings.Contains(body, "First") {
+		t.Fatal(body)
+	}
+	next := editTestApply(t, lib, e)
+	editTestPreserved(t, next)
+	editTestReject(t, next, e)
+	after, err := projectLibrary(next)
+	if err != nil || after.active != c.active || !after.automatic || !after.mappings["b"].interleaved || len(after.differentMappings("b", target.id, all)) != 0 || !strings.Contains(next, `"match_order":["last","one","first"]`) || !strings.Contains(next, `"condition_ids":["first","last"]`) {
+		t.Fatal("interleaved order or conditions changed")
+	}
+	for _, bad := range []bindingTarget{first, {1, "r", "direct"}, {2, "r", "other"}} {
+		if _, _, ok := c.replacementDraft("b", all, target, []bindingTarget{bad}); ok {
+			t.Fatal("stale or unchanged")
+		}
+	}
+	m := c.mappings["b"]
+	m.remote = true
+	c.mappings["b"] = m
+	if _, _, ok := c.replacementDraft("b", all, target, []bindingTarget{second}); ok {
+		t.Fatal("subscription edit")
+	}
+}

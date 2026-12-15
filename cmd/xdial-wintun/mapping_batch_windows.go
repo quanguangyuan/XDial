@@ -10,6 +10,10 @@ func chooseBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 }
 
 func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool) []bindingTarget {
+	return reviewBindingBatch(c, sc, all, menu, search, confirmRemoval, "", nil)
+}
+
+func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool, outlet string, review func([]bindingTarget) bool) []bindingTarget {
 	m := c.mappings[sc.id]
 	removing := confirmRemoval != nil
 	if m.remote || removing && m.interleaved || len(all) != len(m.bindings) {
@@ -22,6 +26,14 @@ func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]me
 	title, action := "批量更换出口", "为已选 %d 条映射选择出口…"
 	if removing {
 		title, action = "批量移除映射", "核对并移除 %d 条映射…"
+	}
+	if outlet != "" {
+		action = "预览更换 %d 条映射…"
+		title = "改用 " + c.line(outlet).label()
+		all = c.differentMappings(sc.id, outlet, all)
+		if len(all) == 0 {
+			return nil
+		}
 	}
 	selected := map[int]bool{}
 	query, only := "", false
@@ -65,6 +77,15 @@ func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]me
 					return nil
 				}
 				if !confirmRemoval(mappingRemovalSummary(c.sceneLabel(sc), all, targets) + "\n\n" + preview) {
+					only, query = true, ""
+					continue
+				}
+				if !current() {
+					return nil
+				}
+			}
+			if review != nil {
+				if !review(targets) {
 					only, query = true, ""
 					continue
 				}
@@ -121,26 +142,12 @@ func replaceMappingOutlets(c catalog, sc sceneRow, all []memberChoice) {
 		return
 	}
 	target := outlets[j]
-	var changes []bindingTarget
-	var lines strings.Builder
-	for _, b := range targets {
-		if b.line == target.id {
-			continue
-		}
-		changes = append(changes, b)
-		if len(changes) <= 8 {
-			fmt.Fprintf(&lines, "\n%d. %s", b.index+1, all[b.index].label)
-		}
-	}
-	if len(changes) == 0 {
+	e, body, ok := c.replacementDraft(sc.id, all, target, targets)
+	if !ok {
 		message("批量更换出口", "已选映射均使用此出口，未修改配置。", 0x40)
 		return
 	}
-	if len(changes) > 8 {
-		fmt.Fprintf(&lines, "\n另有 %d 条", len(changes)-8)
-	}
-	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, target.label, len(targets)-len(changes), lines.String())
-	confirmOutlet(c, catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: changes}, body)
+	confirmOutlet(c, e, body)
 }
 
 func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTarget) string {

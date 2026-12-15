@@ -100,3 +100,53 @@ func (c catalog) mappingBatchDraft(sceneID string, target memberChoice, ids []st
 	body.WriteString("\n\n已有映射优先，默认出口不变。")
 	return catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ordered, lineID: l.id}, body.String(), true
 }
+
+// Keep the saved ordinals, including repeated rules and hidden unchanged rows.
+func (c catalog) differentMappings(sceneID, outlet string, all []memberChoice) []memberChoice {
+	m := c.mappings[sceneID]
+	var rows []memberChoice
+	if m.remote || len(all) != len(m.bindings) {
+		return nil
+	}
+	for j, b := range m.bindings {
+		if b.line != outlet {
+			rows = append(rows, all[j])
+		}
+	}
+	return rows
+}
+
+func (c catalog) replacementDraft(sceneID string, all []memberChoice, target memberChoice, targets []bindingTarget) (catalogEdit, string, bool) {
+	sc := c.scene(sceneID)
+	m := c.mappings[sceneID]
+	if sc.id == "" || m.remote || len(all) != len(m.bindings) || target.ordinal < 1 || target.ordinal > len(c.lines) {
+		return catalogEdit{}, "", false
+	}
+	l := c.lines[target.ordinal-1]
+	if l.id != target.id || !l.canStartScene() {
+		return catalogEdit{}, "", false
+	}
+	scene := c.sceneLabel(sc)
+	var changes []bindingTarget
+	var lines strings.Builder
+	for _, b := range targets {
+		if b.index < 0 || b.index >= len(m.bindings) || m.bindings[b.index].rule != b.rule || m.bindings[b.index].line != b.line {
+			return catalogEdit{}, "", false
+		}
+		if b.line == target.id {
+			continue
+		}
+		changes = append(changes, b)
+		if len(changes) <= 8 {
+			fmt.Fprintf(&lines, "\n%d. %s", b.index+1, all[b.index].label)
+		}
+	}
+	if len(changes) == 0 {
+		return catalogEdit{}, "", false
+	}
+	if len(changes) > 8 {
+		fmt.Fprintf(&lines, "\n另有 %d 条", len(changes)-8)
+	}
+	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, l.label(), len(targets)-len(changes), lines.String())
+	return catalogEdit{op: "setBindings", id: sceneID, lineID: target.id, bindingTargets: changes}, body, true
+}

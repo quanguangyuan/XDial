@@ -150,6 +150,15 @@ func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem
 				switch {
 				case c.mappings[sc.id].remote:
 					item.disabled = true
+				case op == "setBindings":
+					n := 0
+					for _, b := range c.mappings[sc.id].bindings {
+						if b.line != outletID {
+							n++
+						}
+					}
+					item.disabled = n == 0
+					item.title += fmt.Sprintf(" · 可更换 %d 条", n)
 				case op == "addBindings":
 					if c.mappings[sc.id].interleaved {
 						item.disabled = true
