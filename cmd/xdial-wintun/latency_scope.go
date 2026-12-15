@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -67,21 +68,7 @@ func (c catalog) latencyScope(rows []memberChoice) latencyScope {
 			continue
 		}
 		delete(targets, l.id)
-		status := "不可测"
-		switch {
-		case !l.enabled || l.emptyGroup:
-			result.unavailable++
-		case l.kind == config.LineTypeVPN || l.kind == config.LineTypeTailscale:
-			status = "需连接"
-			result.connection++
-		case l.standalone:
-			status = "可单独测速"
-			result.candidates++
-		default:
-			status = "不可测 · 请检查线路配置"
-			result.unavailable++
-		}
-		result.rows = append(result.rows, fmt.Sprintf("%d. %s · %s", i+1, l.label(), status))
+		result.addLine(i+1, l)
 	}
 	result.unavailable += len(targets)
 	for range targets {
@@ -92,4 +79,89 @@ func (c catalog) latencyScope(rows []memberChoice) latencyScope {
 
 func (s latencyScope) summary() string {
 	return fmt.Sprintf("可单独测速 %d · 需连接 %d · 不可测 %d", s.candidates, s.connection, s.unavailable)
+}
+
+func (s *latencyScope) addLine(ordinal int, l lineRow) {
+	status := "不可测"
+	switch {
+	case !l.enabled || l.emptyGroup:
+		s.unavailable++
+	case l.kind == config.LineTypeVPN || l.kind == config.LineTypeTailscale:
+		status = "需连接"
+		s.connection++
+	case l.standalone:
+		status = "可单独测速"
+		s.candidates++
+	default:
+		status = "不可测 · 请检查线路配置"
+		s.unavailable++
+	}
+	s.rows = append(s.rows, fmt.Sprintf("%d. %s · %s", ordinal, l.label(), status))
+}
+
+// A single row follows only the saved selection. No runtime recommendations
+// are available to this offline projection, even when a tunnel is active.
+type latencyExit struct {
+	path   []string
+	scope  latencyScope
+	reason string
+}
+
+func (c catalog) latencyExit(id string) latencyExit {
+	var result latencyExit
+	seen := map[string]bool{}
+	for {
+		if seen[id] {
+			result.reason = "线路组存在循环引用。"
+			return result
+		}
+		seen[id] = true
+		index := slices.IndexFunc(c.lines, func(l lineRow) bool { return l.id == id })
+		if id == "" || index < 0 {
+			result.reason = "找不到所选线路。"
+			return result
+		}
+		l := c.lines[index]
+		if l.kind != config.LineTypeSelector && l.kind != config.LineTypeURLTest {
+			result.scope.addLine(index+1, l)
+			return result
+		}
+		result.path = append(result.path, fmt.Sprintf("%d. %s", index+1, l.label()))
+		if !l.enabled {
+			result.reason = "线路组已停用。"
+			return result
+		}
+		i := slices.IndexFunc(c.groups, func(g groupRow) bool { return g.id == id })
+		if i < 0 {
+			result.reason = "缺少线路组配置。"
+			return result
+		}
+		g := c.groups[i]
+		if len(g.members) == 0 {
+			result.reason = "空组，请先添加成员。"
+			return result
+		}
+		if g.automatic || l.kind == config.LineTypeURLTest {
+			result.reason = "自动组暂无可用的优选结果。可在 F5 查看整组测速范围。"
+			return result
+		}
+		if g.selected == "" || !slices.Contains(g.members, g.selected) {
+			result.reason = "所选线路不在组内。"
+			return result
+		}
+		id = g.selected
+	}
+}
+
+func (e latencyExit) description() string {
+	lines := []string{"按已保存的配置预览，未测速，未核实运行中的出口。"}
+	if len(e.path) > 0 {
+		lines = append(lines, "", strings.Join(e.path, "\n↓\n"))
+	}
+	if e.reason != "" {
+		lines = append(lines, "", e.reason)
+	} else {
+		lines = append(lines, "", "单条目标", strings.Join(e.scope.rows, "\n"))
+	}
+	return strings.Join(lines, "\n")
 }

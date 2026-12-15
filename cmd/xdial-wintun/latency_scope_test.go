@@ -73,3 +73,67 @@ func TestRouteLatencyProjection(t *testing.T) {
 		t.Fatal("wrong capabilities")
 	}
 }
+
+func TestRouteLatencySingleExit(t *testing.T) {
+	lib := routeFixture(t)
+	read := func() catalog {
+		t.Helper()
+		c, err := projectLibrary(lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := read()
+	// The shared projection selects the first member for an implicit selector.
+	if g := c.latencyExit("g"); len(g.scope.rows) != 1 || !strings.Contains(g.scope.rows[0], "trojan") {
+		t.Fatal("implicit selection", g)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "memberUp", id: "g", lineID: "q"})
+	if g := read().latencyExit("g"); len(g.scope.rows) != 1 || !strings.Contains(g.scope.rows[0], "trojan") {
+		t.Fatal("reordering changed selection")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	lib = editTestApply(t, lib, catalogEdit{op: "group", name: "Outer"})
+	outer := read().groups[1].id
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: outer, lineID: "g"})
+	c = read()
+	one := c.latencyExit(outer)
+	if len(one.path) != 2 || len(one.scope.rows) != 1 || !strings.Contains(one.scope.rows[0], "vmess") || one.scope.unavailable != 1 {
+		t.Fatal("nested selection", one)
+	}
+	if full := c.latencyScope([]memberChoice{{id: outer}}); len(full.rows) != 2 {
+		t.Fatal("group scope changed")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+	c = read()
+	auto := c.latencyExit(outer)
+	if len(auto.scope.rows) != 0 || !strings.Contains(auto.reason, "优选结果") || len(auto.path) != 2 {
+		t.Fatal("automatic group inferred a member")
+	}
+	for _, body := range []string{one.description(), auto.description(), c.latencyExit("free").description()} {
+		if strings.Contains(body, "SENSITIVE") || strings.Contains(body, "one.invalid") || !strings.Contains(body, "未测速") {
+			t.Fatal("unsafe preview")
+		}
+	}
+	if c.latencyExit("free").scope.connection != 1 || c.latencyExit("direct").scope.candidates != 1 || c.latencyExit("off").scope.unavailable != 1 {
+		t.Fatal("single line classification")
+	}
+}
+
+func TestRouteLatencySingleInvalid(t *testing.T) {
+	c := catalog{lines: []lineRow{{id: "g", kind: config.LineTypeSelector, enabled: true}, {id: "a", kind: config.LineTypeURLTest, enabled: true}, {id: "d", kind: config.LineTypeSelector}, {id: "outside", kind: config.LineTypeDirect, enabled: true, standalone: true}}}
+	for _, g := range []groupRow{
+		{id: "g"},
+		{id: "g", members: []string{"g"}, selected: "g"},
+		{id: "g", members: []string{"missing"}, selected: "missing"},
+		{id: "g", members: []string{"missing"}, selected: "outside"},
+		{id: "a", members: []string{"outside"}, selected: "outside", automatic: true},
+		{id: "d", members: []string{"outside"}, selected: "outside"},
+	} {
+		c.groups = []groupRow{g}
+		if got := c.latencyExit(g.id); got.reason == "" || len(got.scope.rows) != 0 {
+			t.Fatal("invalid selection allowed", got)
+		}
+	}
+}

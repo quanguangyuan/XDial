@@ -40,3 +40,24 @@ func TestRouteMemberMenu(t *testing.T) {
 		t.Fatal("cancel")
 	}
 }
+
+func TestRouteMemberPreviewReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		locked, followed, enabled bool
+		disabled                  []bool
+	}{
+		{true, false, true, []bool{true, true, true, true, false}},
+		{false, true, true, []bool{false, true, true, true, false}},
+		{false, false, false, []bool{true, false, false, false, false}},
+	} {
+		items := groupMemberActions(tc.locked, tc.followed, tc.enabled, 1, 3)
+		if len(items) != len(tc.disabled) {
+			t.Fatal("missing preview action")
+		}
+		for i, item := range items {
+			if item.disabled != tc.disabled[i] {
+				t.Fatal("unexpected edit permission", i)
+			}
+		}
+	}
+}

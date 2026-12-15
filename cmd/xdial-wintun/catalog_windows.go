@@ -180,11 +180,13 @@ func catalogMenu(lines bool) {
 		}
 		l := c.lines[i]
 		if l.kind != "vpn" || l.remote {
-			message("线路信息", fmt.Sprintf("%s\n引用次数　%d\n此类线路仅供查看。", l.label(), l.refs), 0x40)
+			message("线路信息", fmt.Sprintf("引用次数　%d\n\n%s", l.refs, c.latencyExit(l.id).description()), 0x40)
 			return
 		}
-		action := pick([]menuItem{{title: "编辑 VPN 线路…"}, {title: "删除线路…", disabled: l.refs > 0 || l.protected}})
-		if action == 0 {
+		action := pick([]menuItem{{title: "编辑 VPN 线路…"}, {title: "删除线路…", disabled: l.refs > 0 || l.protected}, {title: "单条出口预览…"}})
+		if action == 2 {
+			message("单条出口预览", c.latencyExit(l.id).description(), 0x40)
+		} else if action == 0 {
 			showVPNForm(l)
 		} else if action == 1 && message("删除线路", "确定删除未使用的线路“"+l.name+"”？", 0x134) {
 			changeOnce(catalogEdit{op: "removeVPN", id: l.id})

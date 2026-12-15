@@ -80,11 +80,12 @@ func groupMenu(c catalog, g groupRow) {
 			{title: "删除线路组…", disabled: fixed || g.referenced},
 			{title: "测速参数…", disabled: locked},
 			{title: "整组测速范围（仅预览）…"},
-			{title: "当前列表测速范围（仅预览）…"}, {},
+			{title: "当前列表测速范围（仅预览）…"},
+			{title: "本组单条出口预览…"}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id, disabled: locked})
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id})
 		}
 		i := pick(items)
 		e := catalogEdit{id: g.id, op: "chooseMember"}
@@ -113,6 +114,9 @@ func groupMenu(c catalog, g groupRow) {
 		case 8:
 			showLatencyScope("当前列表", c.latencyScope(visible))
 			continue
+		case 9:
+			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
+			continue
 		default:
 			if i < start {
 				return
@@ -120,7 +124,11 @@ func groupMenu(c catalog, g groupRow) {
 			v := visible[i-start]
 			j := v.ordinal - 1
 			e.lineID = v.id
-			action := pick([]menuItem{{title: "设为固定出口", disabled: !c.line(e.lineID).enabled}, {title: "上移", disabled: fixed || j == 0}, {title: "下移", disabled: fixed || j == len(g.members)-1}, {title: "从组中移除…", disabled: fixed}})
+			action := pick(groupMemberActions(locked, g.followed, c.line(e.lineID).enabled, j, len(g.members)))
+			if action == 4 {
+				message("成员单条出口预览", c.latencyExit(v.id).description(), 0x40)
+				continue
+			}
 			if action < 0 {
 				return
 			}
@@ -395,4 +403,15 @@ func showLatencyScope(label string, s latencyScope) {
 		items = append(items, menuItem{title: row, disabled: true})
 	}
 	pick(items)
+}
+
+func groupMemberActions(locked, followed, enabled bool, index, count int) []menuItem {
+	fixed := locked || followed
+	return []menuItem{
+		{title: "设为固定出口", disabled: locked || !enabled},
+		{title: "上移", disabled: fixed || index == 0},
+		{title: "下移", disabled: fixed || index == count-1},
+		{title: "从组中移除…", disabled: fixed},
+		{title: "单条出口预览…"},
+	}
 }
