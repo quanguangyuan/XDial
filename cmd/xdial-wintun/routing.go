@@ -1,0 +1,248 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+// Keep the projection limited to labels, references and editing constraints.
+// In particular neither a rule URL nor a test URL belongs in menu state.
+type routingCatalog struct {
+	groups   []groupRow
+	rules    []ruleRow
+	mappings map[string]mappingRow
+}
+type groupRow struct {
+	id, selected                    string
+	members                         []string
+	automatic, followed, referenced bool
+}
+type ruleRow struct {
+	id, label string
+	enabled   bool
+}
+type mappingRow struct {
+	bindings            []bindingRow
+	remote, interleaved bool
+}
+type bindingRow struct {
+	rule, line string
+	conditions int
+}
+
+func (c *catalog) projectRouting(lib string, p *config.Profile) error {
+	var src editSources
+	if err := json.Unmarshal([]byte(lib), &src); err != nil {
+		return errLibrary
+	}
+	names := map[string]string{}
+	for _, r := range src.Profiles {
+		for _, rule := range r.Profile.Rules {
+			names[rule.ID] = safeLabel(r.Name)
+		}
+	}
+	for _, r := range p.RuleSets {
+		label := safeLabel(r.Name) + " · " + names[r.ID]
+		if !r.Enabled {
+			label += " · 已停用"
+		}
+		c.rules = append(c.rules, ruleRow{r.ID, label, r.Enabled})
+	}
+	for _, l := range p.Lines {
+		if !l.IsGroup() {
+			continue
+		}
+		chosen := l.GroupDefault
+		if l.Type == config.LineTypeSelector && chosen == "" && len(l.GroupMembers) > 0 {
+			chosen = l.GroupMembers[0]
+		}
+		c.groups = append(c.groups, groupRow{id: l.ID, selected: chosen, members: l.GroupMembers, automatic: l.Type == config.LineTypeURLTest, followed: src.followed(l.ID), referenced: editReferenced(p, src.Profiles, l.ID)})
+	}
+	c.mappings = map[string]mappingRow{}
+	for _, sc := range p.Scenarios {
+		row := mappingRow{remote: src.remote(src.ScenarioSources[sc.ID]), interleaved: len(sc.MatchOrder) > 0}
+		for _, b := range sc.Bindings {
+			row.bindings = append(row.bindings, bindingRow{b.RuleSetID, b.LineID, len(b.ConditionIDs)})
+		}
+		c.mappings[sc.ID] = row
+	}
+	return nil
+}
+func (s editSources) remote(id string) bool {
+	return slices.ContainsFunc(s.Profiles, func(r editRecord) bool { return r.ID == id && r.Source != nil })
+}
+func (s editSources) followed(id string) bool {
+	g := s.GroupSources[id]
+	return g.FollowsMembers || s.remote(g.ProfileID)
+}
+
+// Groups and scenarios are global schema-3 resources. Patch just the owned
+// fields, then let the shared core validate the entire dependency graph.
+func checkedResources(root editObject) (string, error) {
+	out := string(editJSON(root))
+	if _, err := config.ProfileLibraryRuntime(out); err != nil {
+		return "", errors.New("配置无效，请检查组嵌套、自动组中的直连或规则引用")
+	}
+	return out, nil
+}
+func selectable(line *config.Line) bool {
+	return line != nil && line.Enabled && (!line.IsGroup() || len(line.GroupMembers) > 0)
+}
+func memberType(kind config.LineType) bool {
+	return kind != config.LineTypeVPN && kind != config.LineTypeTailscale
+}
+func updateGroup(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
+	var groups []editObject
+	if raw := root["groups"]; raw != nil && json.Unmarshal(raw, &groups) != nil {
+		return "", editInvalid
+	}
+	if e.op == "group" && e.id == "" {
+		groups = append(groups, editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "type": editJSON(config.LineTypeSelector), "enabled": editJSON(true), "group_members": editJSON([]string{})})
+		root["groups"] = editJSON(groups)
+		return checkedResources(root)
+	}
+	line := p.FindLine(e.id)
+	i := slices.IndexFunc(groups, func(g editObject) bool { var id string; return json.Unmarshal(g["id"], &id) == nil && id == e.id })
+	if !line.IsGroup() || i < 0 {
+		return "", errors.New("线路组不存在")
+	}
+	if src.followed(e.id) && e.op != "chooseMember" {
+		return "", errors.New("订阅组仅允许选择出口")
+	}
+	group := groups[i]
+	members := line.GroupMembers
+	j := slices.Index(members, e.lineID)
+	candidate := p.FindLine(e.lineID)
+	switch e.op {
+	case "group":
+		group["name"] = editJSON(e.name)
+	case "removeGroup":
+		if editReferenced(p, src.Profiles, e.id) {
+			return "", errors.New("线路组仍被引用")
+		}
+		groups = slices.Delete(groups, i, i+1)
+		if _, ok := src.GroupSources[e.id]; ok {
+			var ownership editObject
+			if json.Unmarshal(root["groupSources"], &ownership) != nil {
+				return "", editInvalid
+			}
+			delete(ownership, e.id)
+			root["groupSources"] = editJSON(ownership)
+		}
+	case "chooseMember":
+		if e.lineID == "" {
+			if len(members) == 0 {
+				return "", errors.New("请先添加组成员")
+			}
+			group["type"] = editJSON(config.LineTypeURLTest)
+			delete(group, "group_default")
+		} else {
+			if j < 0 || !selectable(candidate) {
+				return "", errors.New("请选择启用的组成员")
+			}
+			group["type"] = editJSON(config.LineTypeSelector)
+			group["group_default"] = editJSON(e.lineID)
+		}
+	case "addMember":
+		if j >= 0 || e.lineID == e.id || !selectable(candidate) || !memberType(candidate.Type) {
+			return "", errors.New("不能添加此成员")
+		}
+		group["group_members"] = editJSON(append(members, e.lineID))
+	case "memberUp", "memberDown", "removeMember":
+		if j < 0 {
+			return "", errors.New("成员不存在")
+		}
+		// An implicit first member is a selection too. Pin it before reordering.
+		selected := line.GroupDefault
+		if selected == "" && line.Type == config.LineTypeSelector {
+			selected = members[0]
+		}
+		if e.op == "removeMember" {
+			if selected == e.lineID && len(members) > 1 {
+				return "", errors.New("请先选择其他成员")
+			}
+			if len(members) == 1 && editReferenced(p, src.Profiles, e.id) {
+				return "", errors.New("使用中的组不能移除最后一项")
+			}
+			members = slices.Delete(members, j, j+1)
+			if len(members) == 0 {
+				delete(group, "group_default")
+				group["type"] = editJSON(config.LineTypeSelector)
+			}
+		} else {
+			if !moveOne(members, j, e.op == "memberUp") {
+				return "", errors.New("无法移动此成员")
+			}
+			if selected != "" {
+				group["group_default"] = editJSON(selected)
+			}
+		}
+		group["group_members"] = editJSON(members)
+	default:
+		return "", editInvalid
+	}
+	root["groups"] = editJSON(groups)
+	return checkedResources(root)
+}
+func moveOne[T any](items []T, i int, up bool) bool {
+	j := i + 1
+	if up {
+		j = i - 1
+	}
+	if i < 0 || i >= len(items) || j < 0 || j >= len(items) {
+		return false
+	}
+	items[i], items[j] = items[j], items[i]
+	return true
+}
+func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, error) {
+	var scenes []editObject
+	i := slices.IndexFunc(p.Scenarios, func(s config.Scenario) bool { return s.ID == e.id })
+	if i < 0 || json.Unmarshal(root["scenarios"], &scenes) != nil || i >= len(scenes) {
+		return "", editInvalid
+	}
+	sc := p.Scenarios[i]
+	if len(sc.MatchOrder) > 0 && e.op != "setBinding" {
+		return "", errors.New("交错匹配顺序仅允许更换出口")
+	}
+	var rows []editObject
+	if raw := scenes[i]["bindings"]; raw != nil && json.Unmarshal(raw, &rows) != nil {
+		return "", editInvalid
+	}
+	if len(rows) != len(sc.Bindings) {
+		return "", editInvalid
+	}
+	if e.op != "addBinding" && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
+		return "", errors.New("规则映射已变化")
+	}
+	if e.op == "addBinding" || e.op == "setBinding" {
+		target := p.FindLine(e.lineID)
+		if !selectable(target) {
+			return "", errors.New("请选择已启用的线路或非空组")
+		}
+	}
+	switch e.op {
+	case "addBinding":
+		r := p.FindRuleSet(e.ruleID)
+		if r == nil || !r.Enabled || slices.ContainsFunc(sc.Bindings, func(b config.RuleBinding) bool { return b.RuleSetID == e.ruleID }) {
+			return "", errors.New("请选择尚未绑定的启用规则")
+		}
+		rows = append(rows, editObject{"rule_set_id": editJSON(e.ruleID), "line_id": editJSON(e.lineID)})
+	case "setBinding":
+		rows[e.index]["line_id"] = editJSON(e.lineID)
+	case "removeBinding":
+		rows = slices.Delete(rows, e.index, e.index+1)
+	case "bindingUp", "bindingDown":
+		if !moveOne(rows, e.index, e.op == "bindingUp") {
+			return "", errors.New("无法移动此映射")
+		}
+	default:
+		return "", editInvalid
+	}
+	scenes[i]["bindings"] = editJSON(rows)
+	root["scenarios"] = editJSON(scenes)
+	return checkedResources(root)
+}

@@ -18,6 +18,8 @@ import (
 type catalogEdit struct {
 	op, id, name, server, lineID string
 	enabled                      bool
+	ruleID                       string
+	index                        int
 }
 
 // validVPNServer accepts ASCII hostnames and canonical dotted IPv4 only.
@@ -66,6 +68,10 @@ func validVPNServer(s string) bool {
 type editObject map[string]json.RawMessage
 
 type editRecord struct {
+	Name    string
+	Profile struct {
+		Rules []struct{ ID string } `json:"rule_sets"`
+	}
 	ID     string `json:"id"`
 	Source *struct {
 		FetchLineID string `json:"fetchLineID"`
@@ -73,6 +79,10 @@ type editRecord struct {
 }
 
 type editSources struct {
+	GroupSources map[string]struct {
+		ProfileID      string
+		FollowsMembers bool
+	}
 	EditingProfileID string            `json:"editingProfileID"`
 	Profiles         []editRecord      `json:"profiles"`
 	ScenarioSources  map[string]string `json:"scenarioSources"`
@@ -106,7 +116,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		json.Unmarshal([]byte(runtime), &draft) != nil || json.Unmarshal([]byte(runtime), &p) != nil {
 		return "", editInvalid
 	}
-	if edit.op == "scene" || edit.op == "vpn" {
+	if edit.op == "scene" || edit.op == "vpn" || edit.op == "group" {
 		if !utf8.ValidString(edit.name) || strings.IndexFunc(edit.name, unicode.IsControl) >= 0 {
 			return "", errors.New("名称含无效字符")
 		}
@@ -117,13 +127,16 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
-	case "select", "scene", "removeScene":
+	case "group", "removeGroup", "addMember", "removeMember", "memberUp", "memberDown", "chooseMember":
+		return updateGroup(root, &p, sources, edit)
+	case "select", "scene", "removeScene", "addBinding", "setBinding", "removeBinding", "bindingUp", "bindingDown":
 		if edit.op == "select" {
 			apply = config.ApplyProfileLibrarySelection
-		} else if edit.id != "" && slices.ContainsFunc(sources.Profiles, func(r editRecord) bool {
-			return r.ID == sources.ScenarioSources[edit.id] && r.Source != nil
-		}) {
+		} else if edit.id != "" && sources.remote(sources.ScenarioSources[edit.id]) {
 			return "", errors.New("订阅场景不可修改")
+		}
+		if edit.op != "select" && edit.op != "scene" && edit.op != "removeScene" {
+			return updateMapping(root, &p, edit)
 		}
 		if err := editScene(draft, &p, edit); err != nil {
 			return "", err
@@ -201,7 +214,7 @@ func editScene(draft editObject, p *config.Profile, edit catalogEdit) error {
 		}
 		scenes = slices.Delete(scenes, i, i+1)
 	} else {
-		if line := p.FindLine(edit.lineID); line == nil || !line.Enabled {
+		if line := p.FindLine(edit.lineID); !selectable(line) {
 			return errors.New("请选择已启用的默认线路")
 		}
 		if creating {

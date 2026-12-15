@@ -243,7 +243,7 @@ func showSceneForm(sc sceneRow) {
 	var choices, ids []string
 	selected := -1
 	for _, l := range tray.catalog.lines {
-		if !l.enabled && l.id != sc.defaultID {
+		if (!l.enabled || l.emptyGroup) && l.id != sc.defaultID {
 			continue
 		}
 		if l.id == sc.defaultID || sc.id == "" && l.id == tray.catalog.selected().id {

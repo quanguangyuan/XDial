@@ -203,6 +203,8 @@ func trayMenu() {
 	}
 	add(7, "选择场景…")
 	add(8, "管理线路…")
+	add(12, "线路组…　F5")
+	add(13, "场景规则映射…　F6")
 	if !tray.previewLocked && tray.canStart() {
 		add(9, "打开配置库与连接设置…")
 		if !previewOnly() {
@@ -224,6 +226,8 @@ func trayMenu() {
 		catalogMenu(true)
 	case 9:
 		setupTray()
+	case 12, 13:
+		routingMenu(choice == 12)
 	case 11:
 		importLocal()
 	case 10:
@@ -289,6 +293,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		case 0x72:
 			catalogMenu(true)
+		case 0x74, 0x75:
+			routingMenu(w == 0x74)
 		case 0x73:
 			setupTray()
 		case 0x5d:

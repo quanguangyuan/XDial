@@ -1,0 +1,147 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/windowsdesktop"
+)
+
+func routeFixture(t *testing.T) string {
+	t.Helper()
+	lib := strings.Replace(editFixture, `"lines":[`, `"lines":[{"id":"p","type":"trojan","enabled":true},{"id":"q","type":"vmess","enabled":true},`, 1)
+	lib = strings.Replace(lib, `"rule_sets":[`, `"rule_sets":[{"id":"one","enabled":true,"type":"manual"},{"id":"two","enabled":true,"type":"url","url":"https://test.invalid/SENSITIVE"},`, 1)
+	lib = strings.Replace(lib, `"scenarios":[`, `"groups":[{"id":"g","name":"group","type":"selector","enabled":true,"group_members":["p","q"],"group_url":"https://test.invalid/SENSITIVE","more":9007199254740993}],"scenarios":[`, 1)
+	editTestProfile(t, lib)
+	return lib
+}
+func TestRouteGroupSelection(t *testing.T) {
+	lib := routeFixture(t)
+	for _, id := range []string{"free", "off", "other", "p", "g", "missing"} {
+		editTestReject(t, lib, catalogEdit{op: "addMember", id: "g", lineID: id})
+	}
+	editTestReject(t, lib, catalogEdit{op: "removeMember", id: "g", lineID: "p"})
+	lib = editTestApply(t, lib, catalogEdit{op: "memberUp", id: "g", lineID: "q"})
+	g := editTestProfile(t, lib).FindLine("g")
+	if g.GroupDefault != "p" || !slices.Equal(g.GroupMembers, []string{"q", "p"}) {
+		t.Fatal("implicit selection changed")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+	if editTestProfile(t, lib).FindLine("g").Type != config.LineTypeURLTest {
+		t.Fatal("automatic not saved")
+	}
+	editTestReject(t, lib, catalogEdit{op: "addMember", id: "g", lineID: "direct"})
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	lib = editTestApply(t, lib, catalogEdit{op: "removeMember", id: "g", lineID: "p"})
+	lib = editTestApply(t, lib, catalogEdit{op: "group", name: "Next"})
+	c, e := projectLibrary(lib)
+	if e != nil || len(c.groups) != 2 || c.groups[0].selected != "q" || strings.Contains(fmt.Sprint(c), "SENSITIVE") {
+		t.Fatal("projection")
+	}
+	id := c.groups[1].id
+	for _, e := range []catalogEdit{{op: "scene", name: "Empty", lineID: id}, {op: "addBinding", id: "a", ruleID: "one", lineID: id}, {op: "addMember", id: "g", lineID: id}, {op: "chooseMember", id: id}} {
+		editTestReject(t, lib, e)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "group", id: id, name: "Nested"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: id, lineID: "g"})
+	editTestReject(t, lib, catalogEdit{op: "addMember", id: "g", lineID: id})
+	editTestReject(t, lib, catalogEdit{op: "removeGroup", id: "g"})
+	editTestReject(t, lib, catalogEdit{op: "removeMember", id: "g", lineID: "q"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: "g", lineID: "direct"})
+	editTestReject(t, lib, catalogEdit{op: "chooseMember", id: id})
+	lib = editTestApply(t, lib, catalogEdit{op: "removeGroup", id: id})
+	if !strings.Contains(lib, `"more":9007199254740993`) || !strings.Contains(lib, `"group_url":"https://test.invalid/SENSITIVE"`) {
+		t.Fatal("lost group fields")
+	}
+	editTestPreserved(t, lib)
+}
+func TestRouteSubscriptionOwnership(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"profiles":[`, `"groupSources":{"g":{"profileID":"local","followsMembers":true,"sourceMembers":["p","q"]}},"profiles":[`, 1)
+	lib = strings.Replace(lib, `"name":"Local"`, `"name":"Local","source":{}`, 1)
+	for _, e := range []catalogEdit{{op: "memberDown", id: "g", lineID: "p"}, {op: "addMember", id: "g", lineID: "direct"}, {op: "removeGroup", id: "g"}, {op: "group", id: "g", name: "changed"}, {op: "setBinding", id: "b", ruleID: "r", lineID: "direct"}, {op: "addBinding", id: "a", ruleID: "one", lineID: "g"}} {
+		editTestReject(t, lib, e)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	c, err := projectLibrary(lib)
+	if err != nil || !c.groups[0].followed || c.groups[0].selected != "q" || !c.mappings["b"].remote || !strings.Contains(lib, `"sourceMembers":["p","q"]`) {
+		t.Fatal("subscription metadata")
+	}
+}
+func TestRouteMappingCommit(t *testing.T) {
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := routeFixture(t)
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "g"}
+	if _, err = c.commit(store, first, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal("online mutation")
+	}
+	before := c
+	for _, e := range []catalogEdit{first, {op: "addBinding", id: "a", ruleID: "two", lineID: "free"}, {op: "bindingUp", id: "a", index: 1, ruleID: "two"}} {
+		c, err = c.commit(store, e, trayView{})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = before.commit(store, first, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale mutation")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := projectLibrary(next)
+	if err != nil || got.active != "a" || got.selected().id != "free" || got.mappings["a"].bindings[0].rule != "two" || !got.groups[0].referenced {
+		t.Fatal("reopen")
+	}
+	for _, e := range []catalogEdit{first, {op: "removeGroup", id: "g"}, {op: "addBinding", id: "a", ruleID: "r", lineID: "free"}, {op: "setBinding", id: "a", ruleID: "two", lineID: "off"}, {op: "removeBinding", id: "a", ruleID: "one"}, {op: "bindingDown", id: "a", index: 1, ruleID: "one"}} {
+		editTestReject(t, next, e)
+	}
+	next = editTestApply(t, next, catalogEdit{op: "removeBinding", id: "a", ruleID: "two"})
+	if editTestProfile(t, next).ActiveVPNLine() != nil {
+		t.Fatal("stale VPN")
+	}
+	editTestPreserved(t, next)
+}
+func TestRouteMappingInterleaved(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"id":"r","type":"manual","enabled":false`, `"id":"r","type":"group","enabled":true,"conditions":[{"id":"first","type":"manual"},{"id":"last","type":"manual"}]`, 1)
+	lib = strings.Replace(lib, `"bindings":[`, `"match_order":["last","one","first"],"bindings":[{"rule_set_id":"one","line_id":"direct"},`, 1)
+	lib = strings.Replace(lib, `"futureBinding":true`, `"condition_ids":["first","last"],"futureBinding":true`, 1)
+	for _, op := range []string{"removeBinding", "bindingUp", "addBinding"} {
+		editTestReject(t, lib, catalogEdit{op: op, id: "b", index: 1, ruleID: "r", lineID: "g"})
+	}
+	next := editTestApply(t, lib, catalogEdit{op: "setBinding", id: "b", index: 1, ruleID: "r", lineID: "g"})
+	editTestPreserved(t, next)
+	p := editTestProfile(t, next)
+	if !slices.Equal(p.Scenarios[1].Bindings[1].ConditionIDs, []string{"first", "last"}) {
+		t.Fatal("condition selection lost")
+	}
+	expanded, err := config.ExpandRuleSetGroups(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"last", "one", "first"} {
+		b := expanded.Scenarios[1].Bindings[i]
+		if b.RuleSetID != id || (b.LineID == "g") != (i != 1) {
+			t.Fatal("interleaved mapping changed")
+		}
+	}
+}

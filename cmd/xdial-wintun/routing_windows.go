@@ -1,0 +1,209 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+)
+
+func routingMenu(groups bool) {
+	if tray.menu || formDraft != nil {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false; refreshTray() }()
+	c := tray.catalog
+	hint := "仅保存配置 · 单目标模式不执行规则分流或测速"
+	if !tray.canStart() {
+		hint = "连接期间只读 · 单目标模式不执行规则分流或测速"
+	} else if previewOnly() {
+		hint = "临时示例 · 退出即丢弃，不执行分流或测速"
+	}
+	items := []menuItem{{title: hint, disabled: true}, {}}
+	if groups {
+		for i, g := range c.groups {
+			mode := c.line(g.selected).name
+			if g.automatic {
+				mode = "自动选择"
+			} else if mode == "" {
+				mode = "待添加成员"
+			}
+			if g.followed {
+				mode += " · 订阅"
+			}
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 项 · %s", i+1, c.line(g.id).name, len(g.members), mode)})
+		}
+		items = append(items, menuItem{title: "新建线路组…", disabled: !tray.canStart()})
+		i := pick(items) - 2
+		if i == len(c.groups) {
+			groupName(lineRow{})
+		} else if i >= 0 {
+			groupMenu(c, c.groups[i])
+		}
+		return
+	}
+	for i, s := range c.scenes {
+		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
+	}
+	if len(c.scenes) == 0 {
+		items = append(items, menuItem{title: "请先用 F2 新建场景", disabled: true})
+	}
+	if i := pick(items) - 2; i >= 0 {
+		mappingMenu(c, c.scenes[i])
+	}
+}
+func groupName(l lineRow) {
+	fields := []formField{{Label: "组名称", Value: l.name}}
+	if editForm(tray.hwnd, "线路组设置", "用 F5 添加成员和选择出口。VPN 和 Tailscale 请直接绑定到场景。", fields) {
+		changeOnce(catalogEdit{op: "group", id: l.id, name: fields[0].Value})
+	}
+}
+func groupMenu(c catalog, g groupRow) {
+	locked := !tray.canStart()
+	fixed := locked || g.followed
+	title := c.line(g.id).name + " · 未测速"
+	if g.followed {
+		title += " · 订阅成员只读"
+	}
+	items := []menuItem{{title: title, disabled: true}, {title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0}}
+	for i, id := range g.members {
+		items = append(items, menuItem{title: fmt.Sprintf("%d. %s", i+1, c.line(id).label()), checked: !g.automatic && g.selected == id, disabled: locked})
+	}
+	items = append(items, menuItem{}, menuItem{title: "添加成员…", disabled: fixed}, menuItem{title: "重命名…", disabled: fixed}, menuItem{title: "删除线路组…", disabled: fixed || g.referenced})
+	i := pick(items)
+	if i < 0 {
+		return
+	}
+	e := catalogEdit{id: g.id, op: "chooseMember"}
+	switch {
+	case i == 1:
+	case i < len(g.members)+2:
+		j := i - 2
+		e.lineID = g.members[j]
+		action := pick([]menuItem{{title: "设为固定出口", disabled: !c.line(e.lineID).enabled}, {title: "上移", disabled: fixed || j == 0}, {title: "下移", disabled: fixed || j == len(g.members)-1}, {title: "从组中移除…", disabled: fixed}})
+		if action < 0 {
+			return
+		}
+		e.op = []string{"chooseMember", "memberUp", "memberDown", "removeMember"}[action]
+		if action == 3 && !message("移除成员", "从组中移除“"+c.line(e.lineID).name+"”？原线路将保留。", 0x134) {
+			return
+		}
+	case i == len(g.members)+3:
+		var choices []menuItem
+		var ids []string
+		for n, l := range c.lines {
+			if l.enabled && !l.emptyGroup && l.id != g.id && memberType(l.kind) && !slices.Contains(g.members, l.id) {
+				choices = append(choices, menuItem{title: fmt.Sprintf("%d. %s", n+1, l.label())})
+				ids = append(ids, l.id)
+			}
+		}
+		if len(ids) == 0 {
+			message("暂无可用成员", "可添加已启用的代理线路、直连或子组。VPN 和 Tailscale 请直接绑定到场景。", 0x40)
+			return
+		}
+		j := pick(choices)
+		if j < 0 {
+			return
+		}
+		e.op = "addMember"
+		e.lineID = ids[j]
+	case i == len(g.members)+4:
+		groupName(c.line(g.id))
+		return
+	default:
+		if !message("删除线路组", "删除“"+c.line(g.id).name+"”？成员线路将保留。", 0x134) {
+			return
+		}
+		e.op = "removeGroup"
+	}
+	changeOnce(e)
+}
+func mappingMenu(c catalog, sc sceneRow) {
+	m := c.mappings[sc.id]
+	locked := m.remote || !tray.canStart()
+	fixed := locked || m.interleaved
+	title := sc.name + " · 默认 " + c.line(sc.defaultID).name
+	if locked {
+		title += " · 只读"
+	} else if m.interleaved {
+		title += " · 交错匹配，仅可换出口"
+	}
+	items := []menuItem{{title: title, disabled: true}}
+	labels := map[string]string{}
+	used := map[string]bool{}
+	for _, r := range c.rules {
+		labels[r.id] = r.label
+	}
+	for i, b := range m.bindings {
+		desc := labels[b.rule]
+		used[b.rule] = true
+		if b.conditions > 0 {
+			desc += fmt.Sprintf(" · %d 个条件", b.conditions)
+		}
+		items = append(items, menuItem{title: fmt.Sprintf("%d. %s → %s", i+1, desc, c.line(b.line).label()), disabled: locked})
+	}
+	items = append(items, menuItem{}, menuItem{title: "添加规则映射…", disabled: fixed})
+	i := pick(items) - 1
+	if i < 0 {
+		return
+	}
+	e := catalogEdit{id: sc.id, index: i, op: "addBinding"}
+	if i < len(m.bindings) {
+		b := m.bindings[i]
+		e.ruleID = b.rule
+		e.lineID = b.line
+		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}})
+		if a < 0 {
+			return
+		}
+		e.op = []string{"setBinding", "bindingUp", "bindingDown", "removeBinding"}[a]
+		if a != 0 {
+			if message("修改映射", "更改“"+sc.name+"”的映射可能改变下次单目标拨号使用的 VPN。确认"+[]string{"", "上移", "下移", "移除"}[a]+"“"+labels[b.rule]+"”？", 0x134) {
+				changeOnce(e)
+			}
+			return
+		}
+	} else {
+		var choices []menuItem
+		var ids []string
+		for n, r := range c.rules {
+			if r.enabled && !used[r.id] {
+				choices = append(choices, menuItem{title: fmt.Sprintf("%d. %s", n+1, r.label)})
+				ids = append(ids, r.id)
+			}
+		}
+		if len(ids) == 0 {
+			message("暂无可用规则", "请先导入含启用规则的配置，或修改已有映射。", 0x40)
+			return
+		}
+		j := pick(choices)
+		if j < 0 {
+			return
+		}
+		e.ruleID = ids[j]
+	}
+	var choices, ids []string
+	selected := -1
+	for n, l := range c.lines {
+		if !l.enabled || l.emptyGroup {
+			continue
+		}
+		if l.id == e.lineID {
+			selected = len(ids)
+		}
+		choices = append(choices, fmt.Sprintf("%d. %s", n+1, l.label()))
+		ids = append(ids, l.id)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	fields := []formField{{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, {Label: "出口", Choices: choices, Selected: selected}}
+	if editForm(tray.hwnd, "场景规则映射 · "+sc.name, "仅保存映射。下次单目标拨号优先使用绑定中的第一条启用 VPN，不执行完整分流。", fields) {
+		j := fields[1].Selected
+		if j < 0 || j >= len(ids) {
+			message("未保存", "请先选择出口。", 0x30)
+			return
+		}
+		e.lineID = ids[j]
+		changeOnce(e)
+	}
+}

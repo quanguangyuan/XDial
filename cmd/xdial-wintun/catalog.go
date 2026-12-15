@@ -15,16 +15,17 @@ import (
 // Retain only the display fields in the tray. Neither the profile nor the
 // account fields belong in menu state, errors or the child command line.
 type lineRow struct {
-	id, name, source, server             string
-	kind                                 config.LineType
-	enabled, insecure, protected, remote bool
-	refs                                 int
+	id, name, source, server                         string
+	kind                                             config.LineType
+	enabled, insecure, protected, remote, emptyGroup bool
+	refs                                             int
 }
 type sceneRow struct {
 	id, name, defaultID, vpnID string
 	bindings                   int
 }
 type catalog struct {
+	routingCatalog
 	lines        []lineRow
 	scenes       []sceneRow
 	active       string
@@ -60,6 +61,8 @@ func (l lineRow) label() string {
 	}
 	if !l.enabled {
 		state += " · 已停用"
+	} else if l.emptyGroup {
+		state += " · 空组"
 	} else if l.insecure {
 		state += " · 证书不安全"
 	}
@@ -111,6 +114,9 @@ func projectLibrary(lib string) (catalog, error) {
 		owners[v.ID] = v
 	}
 	c := catalog{active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
+	if err := c.projectRouting(lib, p); err != nil {
+		return catalog{}, errLibrary
+	}
 	refs := map[string]int{}
 	for _, sc := range p.Scenarios {
 		row := sceneRow{id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
@@ -136,7 +142,7 @@ func projectLibrary(lib string) (catalog, error) {
 		refs[r.EffectiveFetchLineID()]++
 	}
 	for _, l := range p.Lines {
-		row := lineRow{id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
+		row := lineRow{id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
 		if owner, ok := owners[l.IdentityProfileID]; ok {
 			row.source = safeLabel(owner.Name)
 			row.remote = owner.Remote
@@ -193,8 +199,12 @@ func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view tr
 
 func sampleLibrary() (string, error) {
 	return config.NewProfileLibrary(`{
- "lines":[{"id":"example-vpn","name":"示例 VPN","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"}],
- "scenarios":[{"id":"office","name":"办公网络","default_line_id":"example-vpn"},{"id":"direct-scene","name":"本地直连","default_line_id":"direct"}],
+ "lines":[{"id":"example-vpn","name":"示例 VPN","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"},
+ {"id":"sample-a","name":"示例线路 A","type":"trojan","enabled":true},
+ {"id":"sample-b","name":"示例线路 B","type":"trojan","enabled":true}],
+ "rule_sets":[{"id":"sites","name":"示例域名","type":"manual","enabled":true,"domains":["example.invalid"]},
+ {"id":"hosts","name":"示例网段","type":"manual","enabled":true,"cidrs":["192.0.2.0/24"]}],
+ "scenarios":[{"id":"office","name":"办公网络","default_line_id":"example-vpn","bindings":[{"rule_set_id":"sites","line_id":"direct"}]},{"id":"direct-scene","name":"本地直连","default_line_id":"direct"}],
  "active_scenario_id":"office"}`)
 }
 

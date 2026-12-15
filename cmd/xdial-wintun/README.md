@@ -64,6 +64,10 @@ Click the scenario row (F2) to select, create, rename or change the default line
 
 Use the bottom row (F4) to open a trusted local library directory or confirm creation in an existing empty directory. Leave the target blank and choose management only for offline use. For a connection, supply the authorized private host address and uplink. The path, address and index are session settings. From the tray menu, import a trusted local JSON document after checking the source summary. Imports with VPN credentials are refused. An edit based on a stale library requires a refresh.
 
+Use F5 to create or rename a line group, add members, reorder them, choose a fixed member or select automatic mode. Removing a group keeps its lines. Empty groups are drafts. A referenced group cannot be deleted. Subscription members are read-only, but the selected outlet can be overridden. VPN and Tailscale must be bound directly to a scenario. Automatic groups cannot include Direct, even inside a subgroup. Automatic mode saves a URLTest policy without starting a latency test.
+
+Use F6 to inspect any scenario without activating it. Add an enabled rule from the library, change the destination, move a binding or remove it while keeping the shared rule. Imported interleaved match orders allow destination changes only. Subscription scenarios are read-only. Both menus allow inspection during a connection. In the sample, create a group with the two sample proxy lines and map the sample network to it. This exercises the editor entirely in memory.
+
 The scenario summary presents saved bindings. The single-target worker uses the first enabled VPN binding or the default VPN if no binding selects a VPN. It does not execute the full scenario or switch live sessions. Selecting Direct alone does not enable VPN connection.
 
 For a live test use a trusted local executable, trusted profile directory and the same test host restrictions as above. Start the tray without elevation. Replace the example values with the verified absolute local directory, authorized unused private host route and current uplink index.
