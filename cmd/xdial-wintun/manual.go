@@ -22,10 +22,23 @@ func ruleReferences(p *config.Profile) map[string]int {
 	return refs
 }
 
-// Imported compound/inverted rules have semantics the simple editor cannot
-// express. Do not flatten them or replace their private conditions.
+// Only a nonempty list of canonical IPv4 networks can be inverted here.
+// Imported domain, mixed and compound exclusions must remain read-only.
+func canExclude(domains, blocks []string) bool {
+	if len(domains) != 0 || len(blocks) == 0 {
+		return false
+	}
+	for _, block := range blocks {
+		p, err := netip.ParsePrefix(block)
+		if err != nil || !p.Addr().Is4() || p != p.Masked() {
+			return false
+		}
+	}
+	return true
+}
+
 func simpleManual(r *config.RuleSet) bool {
-	return r != nil && r.Type == config.RuleSetTypeManual && !r.Invert && !r.NoResolve && len(r.NativeRule) == 0 && len(r.Conditions) == 0 && len(r.Applications) == 0 && len(r.Processes) == 0 && r.URL == ""
+	return r != nil && r.Type == config.RuleSetTypeManual && (!r.Invert || canExclude(r.Domains, r.CIDRs)) && !r.NoResolve && len(r.NativeRule) == 0 && len(r.Conditions) == 0 && len(r.Applications) == 0 && len(r.Processes) == 0 && r.URL == ""
 }
 
 func manualTokens(text string, network bool) ([]string, error) {
@@ -124,6 +137,14 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 			return "", errors.New("请至少填写一个域名或网段")
 		}
 		r := rules[j]
+		if e.invert {
+			if !canExclude(domains, blocks) {
+				return "", errors.New("排除模式仅支持 IPv4 地址或网段，请移除域名和 IPv6 条目。")
+			}
+			r["invert"] = editJSON(true)
+		} else {
+			delete(r, "invert")
+		}
 		r["name"] = editJSON(e.name)
 		r["enabled"] = editJSON(e.enabled)
 		for key, values := range map[string][]string{"domains": domains, "cidrs": blocks} {
@@ -159,5 +180,5 @@ func (c catalog) manualDraft(lib, id string) (catalogEdit, error) {
 	if !simpleManual(r) || !slices.ContainsFunc(c.rules, func(row ruleRow) bool { return row.id == id && row.editable }) {
 		return catalogEdit{}, editInvalid
 	}
-	return catalogEdit{op: "manualRule", id: id, name: r.Name, enabled: r.Enabled, domains: strings.Join(r.Domains, "\r\n"), networks: strings.Join(r.CIDRs, "\r\n")}, nil
+	return catalogEdit{op: "manualRule", id: id, name: r.Name, enabled: r.Enabled, invert: r.Invert, domains: strings.Join(r.Domains, "\r\n"), networks: strings.Join(r.CIDRs, "\r\n")}, nil
 }

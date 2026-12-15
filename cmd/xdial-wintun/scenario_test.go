@@ -63,7 +63,16 @@ func TestScenarioPreview(t *testing.T) {
 // the covering network blocks. The default block has no matching rule.
 func labScenarioConfig(target netip.Prefix, name, mode string) (string, error) {
 	cidr, ruleLine, final := "192.0.2.0/24", "direct", "vpn"
+	invert := strings.HasPrefix(mode, "rule-invert-")
 	switch mode {
+	case "rule-invert-vpn", "rule-invert-default":
+		ruleLine, final = "vpn", "direct"
+		if mode == "rule-invert-default" {
+			cidr += "\n" + target.String()
+		}
+	case "rule-invert-next":
+		cidr += "\n" + netip.PrefixFrom(target.Addr(), 24).Masked().String()
+	case "rule-invert-block":
 	case "rule-hit":
 		cidr, ruleLine, final = target.String(), "vpn", "direct"
 	case "rule-miss":
@@ -81,7 +90,7 @@ func labScenarioConfig(target netip.Prefix, name, mode string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lib, err = editLibrary(lib, catalogEdit{op: "manualRule", name: "Lab", networks: cidr, enabled: true})
+	lib, err = editLibrary(lib, catalogEdit{op: "manualRule", name: "Lab", networks: cidr, enabled: true, invert: invert})
 	if err != nil {
 		return "", err
 	}
@@ -93,7 +102,7 @@ func labScenarioConfig(target netip.Prefix, name, mode string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mode == "rule-wide-first" || mode == "rule-host-first" {
+	if mode == "rule-wide-first" || mode == "rule-host-first" || mode == "rule-invert-next" || mode == "rule-invert-block" {
 		lib, err = editLibrary(lib, catalogEdit{op: "manualRule", name: "Host", networks: target.String(), enabled: true})
 		if err != nil {
 			return "", err

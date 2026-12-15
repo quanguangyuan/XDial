@@ -67,7 +67,7 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 				return "", issue("含无效网段或 IPv6，请改用 IPv4 网络地址。")
 			}
 		}
-		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, CIDRs: slices.Clone(r.CIDRs)})
+		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, Invert: r.Invert, CIDRs: slices.Clone(r.CIDRs)})
 	}
 	if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
 		return "", scopeIssue("请在 F4 设置单个私网 IPv4 目标后再预览。")
@@ -95,12 +95,21 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 			}
 			return "", errScopedRules
 		}
-		if len(row) != 2 || len(policy) >= len(sc.Bindings) {
+		if len(policy) >= len(sc.Bindings) {
 			return "", errScopedRules
 		}
 		b := sc.Bindings[len(policy)]
+		expected := p.FindRuleSet(b.RuleSetID)
+		// A missing or spurious inversion bit would reverse the chosen outlet.
+		if expected.Invert {
+			if len(row) != 3 || string(row["invert"]) != "true" {
+				return "", errScopedRules
+			}
+		} else if len(row) != 2 {
+			return "", errScopedRules
+		}
 		var blocks []string
-		if json.Unmarshal(row["ip_cidr"], &blocks) != nil || !slices.Equal(blocks, p.FindRuleSet(b.RuleSetID).CIDRs) {
+		if json.Unmarshal(row["ip_cidr"], &blocks) != nil || !slices.Equal(blocks, expected.CIDRs) {
 			return "", errScopedRules
 		}
 		if b.LineID == "direct" && string(row["outbound"]) == "\"direct\"" {

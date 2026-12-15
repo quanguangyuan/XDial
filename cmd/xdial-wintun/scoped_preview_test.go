@@ -17,6 +17,10 @@ func TestScopedPreviewLab(t *testing.T) {
 		n    int
 		want string
 	}{
+		{"rule-invert-vpn", 1, "命中第 1 条映射（排除范围外） → VPN"},
+		{"rule-invert-default", 1, "第 1 条排除该目标，继续匹配\n未命中映射 → 默认直连改为阻断"},
+		{"rule-invert-next", 2, "第 1 条排除该目标，继续匹配\n命中第 2 条映射 → VPN"},
+		{"rule-invert-block", 2, "命中第 1 条映射（排除范围外） → 直连改为阻断"},
 		{"rule-hit", 1, "命中第 1 条映射 → VPN"},
 		{"rule-miss", 1, "未命中映射 → 默认 VPN"},
 		{"rule-block", 1, "命中第 1 条映射 → 直连改为阻断"},

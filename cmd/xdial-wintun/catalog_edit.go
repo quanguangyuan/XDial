@@ -19,7 +19,7 @@ type catalogEdit struct {
 	ssids, regions               string
 	domains, networks            string
 	op, id, name, server, lineID string
-	enabled                      bool
+	enabled, invert              bool
 	ruleID                       string
 	index                        int
 }

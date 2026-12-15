@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -83,7 +83,7 @@ func TestWintunLab(t *testing.T) {
 	name := "XDial-" + rand.Text()[:10]
 	mode := os.Getenv("XDIAL_LAB_CHILD")
 	var cfg string
-	blocked := mode == "rule-block" || mode == "rule-wide-first" || mode == "rule-default-block"
+	blocked := mode == "rule-block" || mode == "rule-wide-first" || mode == "rule-default-block" || mode == "rule-invert-default" || mode == "rule-invert-block"
 	if strings.HasPrefix(mode, "rule-") {
 		cfg, err = labScenarioConfig(target, name, mode)
 	} else {

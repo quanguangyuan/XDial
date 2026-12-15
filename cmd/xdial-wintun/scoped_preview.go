@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/kafeifei/xdial/core/config"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/route/rule"
 )
 
@@ -36,6 +38,7 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 			Final string
 			Rules []struct {
 				Action, Outbound string
+				Invert           bool
 				CIDRs            []string `json:"ip_cidr"`
 			}
 		}
@@ -43,30 +46,44 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 	if json.Unmarshal([]byte(cfg), &doc) != nil || doc.Route.Final != "vpn" || bindings < 1 || len(doc.Route.Rules) < bindings || len(doc.Route.Rules) > bindings+1 {
 		return "", errScopedRules
 	}
-	var metadata adapter.InboundContext
-	metadata.Destination.Addr = target.Addr()
+	excluded := 0
+	result := func(text string) string {
+		if excluded > 0 {
+			return fmt.Sprintf("第 %d 条排除该目标，继续匹配\n%s", excluded, text)
+		}
+		return text
+	}
 	for i, row := range doc.Route.Rules {
 		if len(row.CIDRs) == 0 {
 			return "", errScopedRules
 		}
-		item, err := rule.NewIPCIDRItem(false, row.CIDRs)
+		var metadata adapter.InboundContext
+		metadata.Destination.Addr = target.Addr()
+		item, err := rule.NewDefaultHeadlessRule(context.Background(), option.DefaultHeadlessRule{IPCIDR: row.CIDRs, Invert: row.Invert})
 		if err != nil {
 			return "", errScopedRules
 		}
 		if !item.Match(&metadata) {
+			if row.Invert && excluded == 0 {
+				excluded = i + 1
+			}
 			continue
 		}
 		if i == bindings && row.Action == "reject" && row.Outbound == "" {
-			return "未命中映射 → 默认直连改为阻断", nil
+			return result("未命中映射 → 默认直连改为阻断"), nil
 		}
 		if i >= bindings {
 			return "", errScopedRules
 		}
+		label := fmt.Sprintf("命中第 %d 条映射", i+1)
+		if row.Invert {
+			label += "（排除范围外）"
+		}
 		switch {
 		case row.Action == "reject" && row.Outbound == "":
-			return fmt.Sprintf("命中第 %d 条映射 → 直连改为阻断", i+1), nil
+			return result(label + " → 直连改为阻断"), nil
 		case row.Action == "" && row.Outbound == "vpn":
-			return fmt.Sprintf("命中第 %d 条映射 → VPN", i+1), nil
+			return result(label + " → VPN"), nil
 		default:
 			return "", errScopedRules
 		}
@@ -74,5 +91,5 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 	if len(doc.Route.Rules) != bindings {
 		return "", errScopedRules
 	}
-	return "未命中映射 → 默认 VPN", nil
+	return result("未命中映射 → 默认 VPN"), nil
 }

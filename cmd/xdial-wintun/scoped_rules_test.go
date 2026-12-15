@@ -68,7 +68,10 @@ func TestScopedRefuseUnsupported(t *testing.T) {
 		func(p *config.Profile) { p.RuleSets[0].Domains = []string{"example.invalid"} },
 		func(p *config.Profile) { p.RuleSets[0].Enabled = false },
 		func(p *config.Profile) { p.RuleSets[0].CIDRs = []string{"::/0"} },
-		func(p *config.Profile) { p.RuleSets[0].Invert = true },
+		func(p *config.Profile) {
+			p.RuleSets[0].Invert = true
+			p.RuleSets[0].Domains = []string{"unsupported.invalid"}
+		},
 		func(p *config.Profile) { p.Scenarios[0].Bindings = nil },
 		func(p *config.Profile) { p.Scenarios[0].Bindings[0].LineID = "group" },
 		func(p *config.Profile) { p.Scenarios[0].Bindings[0].SubscriptionID = "remote" },

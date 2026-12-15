@@ -52,6 +52,9 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 	}
 	for _, r := range p.RuleSets {
 		label := safeLabel(r.Name) + " · " + names[r.ID]
+		if r.Invert {
+			label = "排除 · " + label
+		}
 		if !r.Enabled {
 			label += " · 已停用"
 		}

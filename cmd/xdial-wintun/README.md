@@ -125,3 +125,9 @@ The tray and worker independently compile the same in-memory projection with cor
 F7 shows the single-host prediction separately from the full offline scenario. Set a private IPv4 host in F4. Choose any scene in F7 without changing the active scene. The preview uses the same restricted compiler as the tray worker and evaluates the generated address conditions with sing-box in order. It identifies the first matching F6 mapping or the default outcome. Direct becomes reject in this mode, including the default. The ordinary dial remains VPN-only.
 
 A failed eligibility check identifies the first unsupported condition. No probe, DNS request, login or profile write occurs. The prediction cannot establish live reachability. The Windows lab compares a covering network and a host rule in both orders and checks an unmatched destination with a blocked default.
+
+## IPv4 exclusions
+
+In F8 choose 排除所列 IPv4 网段 for a local manual rule containing only IPv4 hosts or networks. This inverts the entire list. A destination inside any listed network skips this binding and continues in F6 order, falling back to the scene default when no binding matches. Outside all listed networks the binding applies. Exclusion alone never selects an outbound. In single-host network mode Direct remains blocked. The ordinary dial is unchanged.
+
+F7 uses the sing-box headless matcher with the compiled inversion flag. It shows the first exclusion skipped and the resulting mapping or default. Mixed, domain, IPv6 and compound exclusions stay read-only and cannot be used in this mode. The Windows lab verifies VPN and reject outcomes on both sides of exclusions, including a later host rule.
