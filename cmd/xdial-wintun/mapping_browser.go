@@ -188,3 +188,23 @@ func mappingMoveReview(all []memberChoice, from, to int) string {
 	}
 	return mappingCrossings(all, order, map[int]bool{from: true})
 }
+
+// Reuse the same position and old-outlet checks as batch replacement, even
+// for one row. Repeated rules may have distinct condition subsets.
+func (c catalog) singleOutletDraft(original catalogEdit, all []memberChoice, target memberChoice) (catalogEdit, string, bool) {
+	if original.lineID == target.id {
+		return catalogEdit{}, "", false
+	}
+	switch original.op {
+	case "defaultOutlet":
+		if c.scene(original.id).defaultID == original.lineID {
+			return c.sceneOutletChange(original.id, target.id)
+		}
+	case "setBinding":
+		row := bindingTarget{original.index, original.ruleID, original.lineID}
+		return c.replacementDraft(original.id, all, target, []bindingTarget{row})
+	case "addBinding":
+		return c.mappingBatchDraft(original.id, target, []string{original.ruleID})
+	}
+	return catalogEdit{}, "", false
+}

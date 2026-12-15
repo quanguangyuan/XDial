@@ -425,7 +425,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	if i == len(all)+4 {
-		return defaultOutletMenu(c, sc, pick, actionForm, func(e catalogEdit) { confirmOutlet(c, e, "新默认出口 · "+c.line(e.lineID).label()) })
+		return defaultOutletMenu(c, sc, pick, actionForm, message, changeOnce)
 	}
 	if locked {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
@@ -488,27 +488,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		}
 		e.ruleID = r.id
 	}
-	rows := c.outletChoices("")
-	if len(rows) == 0 {
-		message("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
-		return
-	}
-	fields := outletFields(formField{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, "出口", rows, e.lineID, false)
-	if actionForm(tray.hwnd, "场景规则映射 · "+scene, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields, "下一步") {
-		if c.revision != tray.catalog.revision {
-			showError(errChanged)
-			return
-		}
-		j := fields[2].Selected
-		if j < 0 || j >= len(rows) {
-			return
-		}
-		if e.op == "setBinding" && e.lineID == rows[j].id {
-			return
-		}
-		e.lineID = rows[j].id
-		confirmOutlet(c, e, labels[e.ruleID]+" → "+rows[j].label)
-	}
+	editSingleOutlet(c, e, all, labels[e.ruleID], actionForm, message, changeOnce)
 	return
 }
 

@@ -144,7 +144,7 @@ func inspectReadOnlyMapping(c catalog, sc sceneRow, index int, menu func([]menuI
 	return lineUse{}
 }
 
-func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit)) lineUse {
+func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) lineUse {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && c.revision == tray.catalog.revision && phase == tray.phase && sample == previewOnly()
@@ -170,18 +170,77 @@ func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form f
 	if i != 2 || locked {
 		return lineUse{}
 	}
+	editSingleOutlet(c, catalogEdit{op: "defaultOutlet", id: sc.id, lineID: sc.defaultID}, nil, "", form, notify, save)
+	return lineUse{}
+}
+
+// Keep the original outlet separate from the draft. A rejected preview must
+// never become the baseline for the next comparison.
+func editSingleOutlet(c catalog, original catalogEdit, all []memberChoice, rule string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
+	sc := c.scene(original.id)
+	m, exists := c.mappings[original.id]
+	if !current() || !exists || sc.id == "" || m.remote {
+		return
+	}
+	title := "场景规则映射 · " + c.sceneLabel(sc)
+	hint := "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。"
+	first := formField{Label: "规则", Value: rule, ReadOnly: true}
+	switch original.op {
+	case "defaultOutlet":
+		if sc.subscriptionDefault || sc.defaultID != original.lineID {
+			return
+		}
+		title = c.sceneLabel(sc) + " · 默认出口"
+		hint = "仅更换默认出口，保留规则顺序和自动场景。单目标拨号仍优先使用映射中的 VPN。"
+		first.Label, first.Value = "当前默认出口", c.line(sc.defaultID).label()
+	case "setBinding":
+		i := original.index
+		if i < 0 || i >= len(m.bindings) || len(all) != len(m.bindings) || m.bindings[i].rule != original.ruleID || m.bindings[i].line != original.lineID {
+			return
+		}
+		first.Label, first.Value = fmt.Sprintf("第 %d 条映射", i+1), all[i].label
+	case "addBinding":
+		if m.interleaved {
+			return
+		}
+	default:
+		return
+	}
 	rows := c.outletChoices("")
 	if len(rows) == 0 {
-		return lineUse{}
+		notify("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
+		return
 	}
-	fields := outletFields(formField{Label: "当前默认出口", Value: c.line(sc.defaultID).label(), ReadOnly: true}, "新默认出口", rows, sc.defaultID, false)
-	if form(tray.hwnd, title, "仅更换默认出口，保留规则顺序和自动场景。单目标拨号仍优先使用映射中的 VPN。", fields, "下一步") && current() {
+	fields := outletFields(first, "出口", rows, original.lineID, false)
+	for current() && form(tray.hwnd, title, hint, fields, "下一步") && current() {
 		j := fields[2].Selected
-		if j >= 0 && j < len(rows) && rows[j].id != sc.defaultID {
-			save(catalogEdit{op: "defaultOutlet", id: sc.id, previousLineID: sc.defaultID, lineID: rows[j].id})
+		if j < 0 || j >= len(rows) {
+			return
+		}
+		target := rows[j]
+		if target.id == original.lineID {
+			notify(title, "出口未改变。请选择其他出口或取消。", 0x40)
+			continue
+		}
+		e, body, ok := c.singleOutletDraft(original, all, target)
+		if !ok {
+			return
+		}
+		preview, ok := c.vpnPreview(e)
+		if !ok {
+			return
+		}
+		if notify(title, body+"\n\n选“否”返回原表单改选。\n"+preview, 0x134) {
+			if current() {
+				save(e)
+			}
+			return
 		}
 	}
-	return lineUse{}
 }
 
 func reviewOutlet(c catalog, e catalogEdit, body string, confirm func(string) bool, save func(catalogEdit)) {

@@ -147,3 +147,48 @@ func TestMappingBrowserOriginalPosition(t *testing.T) {
 		t.Fatal("unrelated picker changed", got)
 	}
 }
+
+func TestMappingBrowserSingleOutletDraft(t *testing.T) {
+	for _, tc := range []struct {
+		lib      string
+		original catalogEdit
+		target   string
+		want     string
+	}{
+		{routeFixture(t), catalogEdit{op: "addBinding", id: "a", ruleID: "one"}, "free", "映射 1"},
+		{routeFixture(t), catalogEdit{op: "defaultOutlet", id: "a", lineID: "direct"}, "free", "原默认出口"},
+		{interleavedFixture(t), catalogEdit{op: "setBinding", id: "b", index: 1, ruleID: "r", lineID: "other"}, "direct", "2. Second"},
+	} {
+		c, err := projectLibrary(tc.lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := tc.original
+		all := c.mappingChoices(original.id, map[string]string{"one": "First", "r": "Second"})
+		var target memberChoice
+		for _, o := range c.outletChoices("") {
+			if o.id == tc.target {
+				target = o
+			}
+		}
+		e, body, ok := c.singleOutletDraft(original, all, target)
+		if !ok || !strings.Contains(body, tc.want) || strings.Contains(body, ".invalid") {
+			t.Fatal(body)
+		}
+		vpn, ok := c.proposedVPN(e)
+		if !ok {
+			t.Fatal(e)
+		}
+		next := editTestApply(t, tc.lib, e)
+		after, err := projectLibrary(next)
+		if err != nil || after.scene(original.id).vpnID != vpn || after.active != c.active {
+			t.Fatal("preview mismatch", err)
+		}
+		if _, _, ok := after.singleOutletDraft(original, all, target); ok {
+			t.Fatal("stale or duplicate edit")
+		}
+		if e.op == "setBindings" && (!after.mappings[original.id].interleaved || !strings.Contains(next, `"condition_ids":["first","last"]`)) {
+			t.Fatal("lost match order or conditions")
+		}
+	}
+}

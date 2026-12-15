@@ -374,7 +374,7 @@ func TestTrayDefaultOutlet(t *testing.T) {
 			}
 		}
 		return false
-	}, func(e catalogEdit) { got = e })
+	}, func(_ string, body string, _ uintptr) bool { return strings.Contains(body, "原默认出口") }, func(e catalogEdit) { got = e })
 	if got.op != "defaultOutlet" || got.id != "a" || got.previousLineID != "g" || got.lineID != "free" {
 		t.Fatal(got)
 	}
@@ -390,7 +390,7 @@ func TestTrayDefaultOutlet(t *testing.T) {
 				t.Fatal(items)
 			}
 			return 2
-		}, nil, nil)
+		}, nil, nil, nil)
 	}
 	step := 0
 	use := defaultOutletMenu(c, sc, func(items []menuItem) int {
@@ -402,12 +402,12 @@ func TestTrayDefaultOutlet(t *testing.T) {
 			t.Fatal(items)
 		}
 		return len(items) - 1
-	}, nil, nil)
+	}, nil, nil, nil)
 	if use.kind != "group" || use.owner != "parent" {
 		t.Fatal(use)
 	}
 	tray.phase = trayIdle
-	defaultOutletMenu(c, sc, func([]menuItem) int { return 2 }, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil)
+	defaultOutletMenu(c, sc, func([]menuItem) int { return 2 }, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil, nil)
 }
 
 func TestTrayVPNPreview(t *testing.T) {
@@ -657,6 +657,76 @@ func TestMappingBrowserBatchDraftWindows(t *testing.T) {
 			})
 			if mode == "save" && (saves != 1 || previews != 2) || mode != "save" && saves != 0 || mode == "revision" && previews != 0 {
 				t.Fatal(mode, adding, saves, previews)
+			}
+		}
+	}
+}
+
+func TestMappingBrowserSingleOutletWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleBrowserFixture()
+	c.scenes = []sceneRow{{id: "a", defaultID: "old"}}
+	c.lines = []lineRow{{id: "old", name: "Old", enabled: true}, {id: "new", name: "New", enabled: true}, {id: "last", name: "Last", enabled: true}}
+	c.mappings["a"] = mappingRow{bindings: []bindingRow{{"east", "old", 1}, {"east", "old", 2}}}
+	all := c.mappingChoices("a", map[string]string{"east": "East"})
+	for _, original := range []catalogEdit{{op: "defaultOutlet", id: "a", lineID: "old"}, {op: "setBinding", id: "a", ruleID: "east", index: 1, lineID: "old"}, {op: "addBinding", id: "a", ruleID: "west"}} {
+		for _, mode := range []string{"save", "cancel", "revision", "phase", "quit", "sample"} {
+			tray.catalog = c
+			tray.phase = trayIdle
+			tray.quitting = false
+			tray.options.dir = ""
+			prompts, previews, saves, unchanged := 0, 0, 0, 0
+			form := func(_ uintptr, _, _ string, fields []formField, _ string) bool {
+				prompts++
+				if prompts > 3 {
+					t.Fatal("unexpected prompt")
+				}
+				if prompts == 1 && original.lineID != "" {
+					if fields[2].Selected != 0 {
+						t.Fatal("missing original")
+					}
+					return true
+				}
+				if previews == 0 {
+					fields[1].Value = "New"
+					fields[2].Selected = 1
+					if mode == "revision" {
+						tray.catalog.revision[0]++
+					}
+					return true
+				}
+				if fields[1].Value != "New" || fields[2].Selected != 1 {
+					t.Fatal("lost draft")
+				}
+				fields[1].Value = ""
+				fields[2].Selected = 2
+				return mode != "cancel"
+			}
+			notify := func(_, body string, flags uintptr) bool {
+				if flags == 0x40 {
+					unchanged++
+					return false
+				}
+				previews++
+				switch mode {
+				case "phase":
+					tray.phase = trayFailed
+				case "sample":
+					tray.options.dir = "synthetic"
+				case "quit":
+					tray.quitting = true
+				}
+				return previews == 2 || mode != "save" && mode != "cancel"
+			}
+			editSingleOutlet(c, original, all, "West", form, notify, func(e catalogEdit) {
+				saves++
+				if e.lineID != "last" || original.op == "setBinding" && (len(e.bindingTargets) != 1 || e.bindingTargets[0].index != 1) {
+					t.Fatal(e)
+				}
+			})
+			if mode == "save" && saves != 1 || mode != "save" && saves != 0 || mode == "revision" && previews != 0 || original.lineID != "" && unchanged != 1 {
+				t.Fatal(mode, original.op, previews, saves, unchanged)
 			}
 		}
 	}
