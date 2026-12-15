@@ -206,6 +206,14 @@ func run() error {
 	if err != nil || nic.Flags&net.FlagUp == 0 {
 		return errors.New("underlay unavailable")
 	}
+	readPath := gatewayPath(gateway, uint32(*uplink))
+	var original networkPath
+	if !*once && !*probe {
+		original = readPath()
+		if !original.valid() {
+			return errPreflight
+		}
+	}
 	var control func(int) error
 	if *uplink != 0 {
 		control, err = probeUplink(ctx, nic, host, line.VPNServer, gateway)
@@ -266,6 +274,11 @@ func run() error {
 		}
 		return errors.New("verification route unavailable")
 	}
+	if !*once {
+		if current := readPath(); !current.valid() || current != original {
+			return errPreflight
+		}
+	}
 	client := newClientControlled(target, name, control)
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if child && (session.stopped() || windows.SetEvent(session.starting) != nil) {
@@ -284,23 +297,18 @@ func run() error {
 		return errors.New("connection failed during " + client.StartupStage())
 	}
 	if child {
-		return session.supervise(ctx, client, name, target)
+		return session.supervise(ctx, client, name, target, original, readPath)
 	}
 	if *once {
 		return verifyAndStop(ctx, client, name, target)
 	}
 	fmt.Println("VPN and Wintun started. Press Ctrl+C to disconnect.")
-	var lost bool
-	select {
-	case <-ctx.Done():
-	case <-client.ForegroundSessionClosed():
-		lost = true
-	}
+	result := watchConnection(ctx, client.ForegroundSessionClosed(), name, target, original, readPath, nil)
 	if client.Stop() != nil {
 		return errors.New("cleanup failed")
 	}
-	if lost {
-		return errors.New("VPN session closed by transport")
+	if result != nil {
+		return result
 	}
 	fmt.Println("disconnected")
 	return nil

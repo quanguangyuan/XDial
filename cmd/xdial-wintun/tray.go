@@ -22,6 +22,8 @@ const (
 	exitCleanup
 	exitRoute
 	exitPreflight
+	exitOffline
+	exitMoved
 )
 
 type trayView struct {
@@ -68,6 +70,10 @@ func (v *trayView) finish(code uint32) {
 		v.detail = "请检查网卡与路由"
 	case exitRoute:
 		v.detail = "目标路由不可用"
+	case exitOffline:
+		v.detail = "网络未恢复，手动重连"
+	case exitMoved:
+		v.detail = "出口已变化，手动重连"
 	case exitPreflight:
 		v.detail = "请检查网络和证书"
 	}

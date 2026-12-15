@@ -25,8 +25,12 @@ func switchInterface(target netip.Prefix) string {
 	}
 	return nic.Name
 }
+func (s traySession) rechecking() bool {
+	r, e := windows.WaitForSingleObject(s.checking, 0)
+	return e != nil || r != uint32(windows.WAIT_TIMEOUT)
+}
 func (s traySession) readyToSelect() bool {
-	if s.proc == 0 || s.ready == 0 || s.stop == 0 || s.stopped() {
+	if s.proc == 0 || s.ready == 0 || s.stop == 0 || s.stopped() || s.rechecking() {
 		return false
 	}
 	r, e := windows.WaitForSingleObject(s.ready, 0)

@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse", "tray-peer-close", "traffic"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -236,7 +236,7 @@ func TestWintunLab(t *testing.T) {
 			t.Fatal("unverified timed stop")
 		}
 		t.Log("five-second session ended and verified adapter and route removal")
-	} else if mode := os.Getenv("XDIAL_LAB_CHILD"); mode == "tray-stop" || mode == "tray-exit" || mode == "tray-peer-close" {
+	} else if strings.HasPrefix(mode, "tray-") || mode == "steady" || mode == "outage" || mode == "uplink-change" || mode == "resume" || mode == "transient" {
 		// Simulate the lifetime handle with a manual-reset event. No UAC or UI.
 		var session traySession
 		defer session.close()
@@ -251,34 +251,85 @@ func TestWintunLab(t *testing.T) {
 		if mode == "tray-exit" {
 			end = session.proc
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		// Read a real route on the disposable host. Inject only the observed
+		// path for outage and handoff, never alter the host uplink or power state.
+		read := gatewayPath(netip.MustParseAddr("127.0.0.1"), 0)
+		original := read()
+		if !original.valid() {
+			t.Fatal("loopback path unavailable")
+		}
+		var fault atomic.Int32
+		sample := func() networkPath {
+			p := read()
+			switch fault.Load() {
+			case 1:
+				return networkPath{}
+			case 2:
+				p.luid++
+			}
+			return p
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 48*time.Second)
 		defer cancel()
 		result := make(chan error, 1)
-		go func() { result <- session.supervise(ctx, client, name, target) }()
+		go func() { result <- session.supervise(ctx, client, name, target, original, sample) }()
 		ready, waitErr := windows.WaitForSingleObject(session.ready, 5000)
 		var d diagnostics
 		d.record(requestLaunch, time.Now())
 		d.record(workerStarted, time.Now())
 		session.observe(&d, time.Now())
 		var signalErr error
-		if mode == "tray-peer-close" {
+		want := uint32(0)
+		switch mode {
+		case "outage":
+			fault.Store(1)
+			want = exitOffline
+		case "uplink-change":
+			fault.Store(2)
+			want = exitMoved
+		case "tray-peer-close":
+			want = exitLost
 			select {
 			case conn := <-transport:
 				signalErr = conn.Close()
 			case <-time.After(2 * time.Second):
 				signalErr = errLost
 			}
-		} else {
+		default:
+			if mode == "steady" {
+				time.Sleep(30 * time.Second)
+				testUDP(t, target.Addr())
+				t.Log("steady: echo after 30 seconds idle on original session")
+			}
+			if mode == "resume" || mode == "transient" {
+				if mode == "resume" {
+					if windows.SetEvent(session.resume) != nil {
+						t.Fatal("resume event")
+					}
+				} else {
+					fault.Store(1)
+				}
+				if r, e := windows.WaitForSingleObject(session.checking, 3000); e != nil || r != windows.WAIT_OBJECT_0 || session.readyToSelect() {
+					t.Fatal("missing checking guard")
+				}
+				session.observe(&d, time.Now())
+				fault.Store(0)
+				if r, e := windows.WaitForSingleObject(session.restored, 3000); e != nil || r != windows.WAIT_OBJECT_0 || !session.readyToSelect() {
+					t.Fatal("missing recovery")
+				}
+				session.observe(&d, time.Now())
+				if !d.seen(pathChecking) || !d.seen(pathRestored) {
+					t.Fatal("missing recovery milestones")
+				}
+				testUDP(t, target.Addr())
+				t.Log(mode, "injected event: original session echo after recovery")
+			}
 			signalErr = windows.SetEvent(end)
 			d.record(stopRequested, time.Now())
 		}
 		superviseErr := <-result
 		session.observe(&d, time.Now())
 		code := d.finish(uint32(trayExit(superviseErr)), time.Now())
-		want := uint32(0)
-		if mode == "tray-peer-close" {
-			want = exitLost
-		}
 		if waitErr != nil || ready != windows.WAIT_OBJECT_0 || signalErr != nil || code != want || !d.seen(routeReady) || !d.seen(cleanupVerified) || ctx.Err() != nil || !withdrawn(name, target) {
 			t.Fatal("tray session verification failed", waitErr, signalErr, superviseErr)
 		}

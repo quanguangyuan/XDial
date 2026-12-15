@@ -37,6 +37,10 @@ func trayExit(err error) int {
 		return exitLost
 	case errors.Is(err, errRoute):
 		return exitRoute
+	case errors.Is(err, errOffline):
+		return exitOffline
+	case errors.Is(err, errMoved):
+		return exitMoved
 	case errors.Is(err, errPreflight):
 		return exitPreflight
 	default:
@@ -57,10 +61,10 @@ func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 // No stream crosses the UAC boundary. Each event carries one bit.
 // The worker watches the tray process independently of the Stop event.
-type traySession struct{ proc, ready, stop, verified, starting, cleaned windows.Handle }
+type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored windows.Handle }
 
 func (s *traySession) close() {
-	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned} {
+	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored} {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
@@ -72,13 +76,17 @@ func (s *traySession) signals(id string, create bool) error {
 	for _, item := range []struct {
 		name   string
 		handle *windows.Handle
-	}{{"ready", &s.ready}, {"stop", &s.stop}, {"verified", &s.verified}, {"starting", &s.starting}, {"cleaned", &s.cleaned}} {
+	}{{"ready", &s.ready}, {"stop", &s.stop}, {"verified", &s.verified}, {"starting", &s.starting}, {"cleaned", &s.cleaned}, {"resume", &s.resume}, {"checking", &s.checking}, {"restored", &s.restored}} {
 		var err error
 		if create {
-			*item.handle, err = windows.CreateEvent(nil, 1, 0, eventKey(id, item.name))
+			manual := uint32(1)
+			if item.name == "resume" {
+				manual = 0
+			}
+			*item.handle, err = windows.CreateEvent(nil, manual, 0, eventKey(id, item.name))
 		} else {
 			access := uint32(windows.EVENT_MODIFY_STATE)
-			if item.name == "stop" {
+			if item.name == "stop" || item.name == "resume" {
 				access = windows.SYNCHRONIZE
 			}
 			*item.handle, err = windows.OpenEvent(access, false, eventKey(id, item.name))
@@ -223,7 +231,7 @@ func (s *traySession) cleanup(client trayClient, name string, target netip.Prefi
 	}
 	return nil
 }
-func (s *traySession) supervise(ctx context.Context, client trayClient, name string, target netip.Prefix) (result error) {
+func (s *traySession) supervise(ctx context.Context, client trayClient, name string, target netip.Prefix, original networkPath, read pathReader) (result error) {
 	defer func() {
 		if e := s.cleanup(client, name, target); e != nil {
 			result = e
@@ -241,24 +249,13 @@ func (s *traySession) supervise(ctx context.Context, client trayClient, name str
 		return errLost
 	default:
 	}
+	if current := read(); !current.valid() {
+		return errOffline
+	} else if current != original {
+		return errMoved
+	}
 	if windows.SetEvent(s.ready) != nil {
 		return errLost
 	}
-	tick := time.NewTicker(300 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-done:
-			return errLost
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-			if s.stopped() {
-				return nil
-			}
-			if !ownsRoute(name, target) {
-				return errRoute
-			}
-		}
-	}
+	return watchConnection(ctx, done, name, target, original, read, s)
 }

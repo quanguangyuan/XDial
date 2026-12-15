@@ -25,7 +25,7 @@ var tray struct {
 	options                             trayOptions
 	hwnd, idleIcon, onlineIcon, restart uintptr
 	dpi                                 int32
-	menu, quitting                      bool
+	checking, menu, quitting            bool
 	dismissed, lastPoll                 time.Time
 }
 
@@ -39,6 +39,9 @@ func trayLabels() (string, string) {
 	}
 	if !tray.options.target.IsValid() {
 		return "仅管理配置", "点按拨盘设置出口"
+	}
+	if tray.phase == trayOnline && tray.checking {
+		return "核对网络", "等待原出口恢复"
 	}
 	if tray.phase == trayStarting {
 		switch {
@@ -139,6 +142,7 @@ func toggleConnection() {
 	if !tray.start() {
 		return
 	}
+	tray.checking = false
 	tray.traffic = trafficMeter{}
 	tray.lastPoll = time.Time{}
 	tray.diagnostic = diagnostics{}
@@ -178,7 +182,7 @@ func pollTray() {
 	}
 	if r == windows.WAIT_OBJECT_0 {
 		var code uint32
-		if windows.GetExitCodeProcess(s.proc, &code) != nil || code > exitPreflight {
+		if windows.GetExitCodeProcess(s.proc, &code) != nil || code > exitMoved {
 			code = exitCleanup
 		}
 		s.close()
@@ -200,7 +204,14 @@ func pollTray() {
 			showTray()
 		}
 	}
-	if tray.phase == trayOnline && time.Since(tray.lastPoll) >= time.Second {
+	if tray.phase == trayOnline && tray.checking != s.rechecking() {
+		tray.checking = !tray.checking
+		if tray.checking {
+			tray.traffic.observe(time.Now(), trafficSample{})
+		}
+		refreshTray()
+	}
+	if tray.phase == trayOnline && !tray.checking && time.Since(tray.lastPoll) >= time.Second {
 		tray.lastPoll = time.Now()
 		sampleTraffic()
 		if !visible() {
@@ -316,6 +327,15 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		drawPanel(hwnd, tray.trayView, title, hint, target, link)
 		return 0
 	case 0x14:
+		return 1
+	case 0x218: // WM_POWERBROADCAST: automatic or user-initiated resume.
+		if (w == 18 || w == 7 || w == 6) && !previewOnly() && tray.session.proc != 0 && tray.phase == trayOnline {
+			if windows.SetEvent(tray.session.resume) != nil {
+				stopTray()
+			} else {
+				tray.traffic.observe(time.Now(), trafficSample{})
+			}
+		}
 		return 1
 	case 0x113:
 		pollTray()

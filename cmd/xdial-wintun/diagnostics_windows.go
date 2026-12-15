@@ -12,7 +12,7 @@ func (s *traySession) observe(d *diagnostics, now time.Time) {
 	for _, item := range []struct {
 		handle windows.Handle
 		event  observation
-	}{{s.verified, uplinkVerified}, {s.starting, startingTunnel}, {s.ready, routeReady}, {s.cleaned, cleanupVerified}} {
+	}{{s.verified, uplinkVerified}, {s.starting, startingTunnel}, {s.ready, routeReady}, {s.checking, pathChecking}, {s.restored, pathRestored}, {s.cleaned, cleanupVerified}} {
 		if item.handle == 0 || d.seen(item.event) {
 			continue
 		}

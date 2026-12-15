@@ -18,13 +18,15 @@ const (
 	uplinkVerified
 	startingTunnel
 	routeReady
+	pathChecking
+	pathRestored
 	stopRequested
 	cleanupVerified
 	workerEnded
 	observations
 )
 
-var observationLabels = [observations]string{"请求启动", "工作进程启动", "出口与 TLS 预检通过", "开始建立连接", "会话及目标路由就绪", "已请求停止", "临时网卡和目标路由撤销通过", "本轮结束"}
+var observationLabels = [observations]string{"请求启动", "工作进程启动", "出口与 TLS 预检通过", "开始建立连接", "会话及目标路由就绪", "正在核对原网络", "原网络复核通过，保留会话", "已请求停止", "临时网卡和目标路由撤销通过", "本轮结束"}
 
 type diagnostics struct {
 	at    [observations]time.Time
@@ -48,11 +50,11 @@ func (d *diagnostics) finish(code uint32, now time.Time) uint32 {
 	}
 	// An exit status alone cannot prove withdrawal. In particular an unexpected
 	// worker exit must not unlock a second connection after starting the adapter.
-	if d.seen(workerStarted) && !d.seen(cleanupVerified) && (d.seen(startingTunnel) || d.seen(routeReady) || code == 0 || code == exitLost) {
+	if d.seen(workerStarted) && !d.seen(cleanupVerified) && (d.seen(startingTunnel) || d.seen(routeReady) || code == 0 || code == exitLost || code == exitOffline || code == exitMoved) {
 		code = exitCleanup
 	}
 	switch code {
-	case 0, 1, exitCancelled, exitLost, exitRoute, exitPreflight, exitCleanup:
+	case 0, 1, exitCancelled, exitLost, exitRoute, exitPreflight, exitOffline, exitMoved, exitCleanup:
 	default:
 		code = exitCleanup
 	}
@@ -82,6 +84,10 @@ func (d *diagnostics) result() string {
 		return "会话中断"
 	case exitRoute:
 		return "目标路由不可用"
+	case exitOffline:
+		return "原网络未在时限内恢复，请手动重连"
+	case exitMoved:
+		return "出口已变化，请手动重连"
 	case exitPreflight:
 		return "出口或证书预检未通过"
 	case exitCleanup:
