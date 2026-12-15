@@ -285,6 +285,9 @@ func trayMenu() {
 		if !previewOnly() {
 			add(20, "配置来源…")
 			add(11, "导入本地配置…")
+			if !tray.catalog.remoteEditor {
+				add(21, "从文件更新当前来源…")
+			}
 		}
 	}
 	add(10, "当前场景详情")
@@ -319,7 +322,9 @@ func trayMenu() {
 	case 12, 13:
 		routingMenu(choice == 12)
 	case 11:
-		importLocal()
+		importLocal(false)
+	case 21:
+		importLocal(true)
 	case 10:
 		message("当前场景", tray.catalog.description(), 0x40)
 	case 6:

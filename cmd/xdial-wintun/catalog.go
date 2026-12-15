@@ -228,15 +228,23 @@ func (c catalog) signalID(nonce string) string {
 type importCounts struct{ Lines, Rules, Scenarios, Warnings int }
 
 func previewLocal(lib, name string, raw []byte) (string, importCounts, error) {
+	return previewSource(lib, name, raw, "")
+}
+
+func previewSource(lib, name string, raw []byte, id string) (string, importCounts, error) {
 	var counts importCounts
 	invalid := errors.New("无法导入此配置，请检查来源名称和文件格式")
 	name = strings.TrimSpace(name)
 	if name == "" || safeLabel(name) != name || len([]rune(name)) > 80 {
 		return "", counts, invalid
 	}
-	id, e := config.NewProfileSourceID()
-	if e != nil {
-		return "", counts, invalid
+	updating := id != ""
+	if !updating {
+		var err error
+		id, err = config.NewProfileSourceID()
+		if err != nil {
+			return "", counts, invalid
+		}
 	}
 	p, e := config.ImportProfileDocument(raw, id)
 	if e != nil {
@@ -253,7 +261,7 @@ func previewLocal(lib, name string, raw []byte) (string, importCounts, error) {
 		return "", counts, invalid
 	}
 	defer clear(data)
-	preview, e := config.PreviewProfileLibraryImport(lib, string(data), name, id, false)
+	preview, e := config.PreviewProfileLibraryImport(lib, string(data), name, id, updating)
 	if e != nil || json.Unmarshal([]byte(preview), &counts) != nil {
 		return "", counts, invalid
 	}
@@ -262,9 +270,14 @@ func previewLocal(lib, name string, raw []byte) (string, importCounts, error) {
 
 // Compare the projected library, not the document counts. Importing a source
 // can remap IDs, add templates and select a scene in a previously empty library.
-func importSummary(before, after catalog, name string, counts importCounts) string {
+func importSummary(before, after catalog, name string, counts importCounts, changes string) string {
 	var text strings.Builder
-	fmt.Fprintf(&text, "新增本地来源 · %s\n文件含线路 %d 条、规则集 %d 个、场景 %d 个。警告 %d 项。\n\n配置库（当前 → 导入后）", safeLabel(name), counts.Lines, counts.Rules, counts.Scenarios, counts.Warnings)
+	action, note := "新增本地来源", "编辑来源将切换到新来源。不会发起连接。确认添加？"
+	if changes != "" {
+		action = "更新当前本地来源"
+		note = changes + "\n保留场景、组和编辑来源，不联网。确认更新？"
+	}
+	fmt.Fprintf(&text, "%s · %s\n文件含线路 %d 条、规则集 %d 个、场景 %d 个。警告 %d 项。\n\n配置库（当前 → 导入后）", action, safeLabel(name), counts.Lines, counts.Rules, counts.Scenarios, counts.Warnings)
 	bindings := func(c catalog) int {
 		n := 0
 		for _, s := range c.scenes {
@@ -295,7 +308,7 @@ func importSummary(before, after catalog, name string, counts importCounts) stri
 		}
 		return "关"
 	}
-	fmt.Fprintf(&text, "\n自动选择　%s → %s\n\n编辑来源将切换到新来源。不会发起连接。确认添加？", mode(before.automatic), mode(after.automatic))
+	fmt.Fprintf(&text, "\n自动选择　%s → %s\n\n%s", mode(before.automatic), mode(after.automatic), note)
 	return text.String()
 }
 
@@ -303,6 +316,10 @@ func importSummary(before, after catalog, name string, counts importCounts) stri
 // Save exactly that candidate after confirmation, subject to the store's
 // independent on-disk conflict check.
 func (c catalog) reviewLocalImport(store *windowsdesktop.Store, name string, raw []byte, current func() bool, confirm func(string) bool) (catalog, error) {
+	return c.reviewSource(store, name, raw, false, current, confirm)
+}
+
+func (c catalog) reviewSource(store *windowsdesktop.Store, name string, raw []byte, update bool, current func() bool, confirm func(string) bool) (catalog, error) {
 	if !current() {
 		return c, errChanged
 	}
@@ -310,7 +327,14 @@ func (c catalog) reviewLocalImport(store *windowsdesktop.Store, name string, raw
 	if err != nil || c.checkSnapshot(lib) != nil {
 		return c, errChanged
 	}
-	preview, counts, err := previewLocal(lib, name, raw)
+	id := ""
+	if update {
+		if c.remoteEditor || c.editorID == "" {
+			return c, errUpdate
+		}
+		name, id = c.editor, c.editorID
+	}
+	preview, counts, err := previewSource(lib, name, raw, id)
 	if err != nil {
 		return c, err
 	}
@@ -318,11 +342,18 @@ func (c catalog) reviewLocalImport(store *windowsdesktop.Store, name string, raw
 	if err != nil {
 		return c, errLibrary
 	}
+	changes := ""
+	if update {
+		next, changes, err = mergeSourceUpdate(lib, next, id)
+		if err != nil {
+			return c, err
+		}
+	}
 	updated, err := projectLibrary(next)
 	if err != nil {
 		return c, err
 	}
-	if !confirm(importSummary(c, updated, name, counts)) {
+	if !confirm(importSummary(c, updated, name, counts, changes)) {
 		return c, nil
 	}
 	if !current() {

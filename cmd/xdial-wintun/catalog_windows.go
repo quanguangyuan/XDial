@@ -407,7 +407,7 @@ func setupTray() {
 	}
 }
 
-func importLocal() {
+func importLocal(update bool) {
 	c, dir, phase := tray.catalog, tray.options.dir, tray.phase
 	current := func() bool {
 		return !tray.quitting && !previewOnly() && tray.options.dir == dir && tray.canStart() && tray.phase == phase && c.revision == tray.catalog.revision
@@ -418,7 +418,15 @@ func importLocal() {
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	fields := []formField{{Label: "来源名称"}, {Label: "本机 JSON 配置文件的完整路径"}}
-	if !actionForm(tray.hwnd, "导入本地配置", "先预览，确认后才写入加密库。请使用可信且不含 VPN 登录信息的本地文件。", fields, "预览") || !current() {
+	title := "导入本地配置"
+	if update {
+		if c.remoteEditor || c.editorID == "" {
+			return
+		}
+		title = "更新当前本地来源"
+		fields[0] = formField{Label: "当前编辑来源", ReadOnly: true, Value: c.editor}
+	}
+	if !actionForm(tray.hwnd, title, "先预览，确认后才写入加密库。请使用可信且不含 VPN 登录信息的本地文件。", fields, "预览") || !current() {
 		return
 	}
 	path := filepath.Clean(strings.TrimSpace(fields[1].Value))
@@ -437,7 +445,7 @@ func importLocal() {
 		showError(errLibrary)
 		return
 	}
-	updated, e := c.reviewLocalImport(s, fields[0].Value, data, current, func(body string) bool { return message("确认导入", body, 0x124) })
+	updated, e := c.reviewSource(s, fields[0].Value, data, update, current, func(body string) bool { return message(title, body, 0x124) })
 	if e != nil {
 		if current() {
 			showError(e)
