@@ -16,20 +16,25 @@ func mappingSearch(query string) string {
 // Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add.
 func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
 	query := ""
-	for tray.catalog.revision == c.revision {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && sample == previewOnly()
+	}
+	locked = locked || !tray.canStart()
+	for current() {
 		rows := filterMembers(all, query, nil, false)
 		items := []menuItem{
 			{title: title, disabled: true},
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
 			{title: "清除搜索", disabled: query == ""},
-			{title: "添加规则映射…", disabled: fixed},
+			{title: "添加规则映射…", disabled: locked || fixed},
 			{title: "批量更换出口…", disabled: locked || len(all) < 2},
 			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2},
 			{title: "批量添加映射…", disabled: locked || fixed || len(c.rules) == 0},
 		}
 		start := len(items)
 		for _, r := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), disabled: locked})
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label)})
 		}
 		if len(rows) == 0 {
 			empty := "没有匹配的映射"
@@ -39,7 +44,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			items = append(items, menuItem{title: empty, disabled: true})
 		}
 		i := menu(items)
-		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || tray.catalog.revision != c.revision {
+		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || !current() {
 			break
 		}
 		switch i {
@@ -53,10 +58,8 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			}
 			return -1
 		default:
-			if tray.canStart() {
-				return rows[i-start].ordinal - 1
-			}
-			return -1
+			// Read-only rows lead directly to the inspector, never the editor.
+			return rows[i-start].ordinal - 1
 		}
 	}
 	return -1
@@ -87,4 +90,12 @@ func chooseMappingMove(c catalog, sc sceneRow, all []memberChoice, from int, men
 	}
 	target := func(j int) bindingTarget { b := m.bindings[j]; return bindingTarget{j, b.rule, b.line} }
 	return catalogEdit{op: "moveBinding", id: sc.id, bindingTargets: []bindingTarget{target(from), target(to)}}, true
+}
+
+func inspectMapping(c catalog, sc sceneRow, index int, menu func([]menuItem) int, search func(string) string) lineUse {
+	headers, uses := c.mappingDetails(sc, index)
+	if len(headers) == 0 {
+		return lineUse{}
+	}
+	return chooseReference(c, headers[0], uses, menu, search, headers[1:]...)
 }

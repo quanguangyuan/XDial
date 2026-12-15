@@ -290,6 +290,17 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 }
 func mappingMenu(c catalog, sc sceneRow) { mappingMenuAt(c, sc, -1) }
 func mappingMenuAt(c catalog, sc sceneRow, focus int) {
+	// Follow references iteratively, including jumps back to the same scene.
+	for sc.id != "" && !tray.quitting && c.revision == tray.catalog.revision {
+		next := mappingStep(c, sc, focus)
+		if next.kind != "mapping" {
+			return
+		}
+		sc, focus = c.scene(next.owner), next.index
+	}
+}
+
+func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	m := c.mappings[sc.id]
 	locked := m.remote || !tray.canStart()
 	fixed := locked || m.interleaved
@@ -308,9 +319,15 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 	if focus >= 0 && focus < len(all) {
 		all[focus].label = "【引用】" + all[focus].label
 	}
+	if locked {
+		title += " · 选择映射查看规则详情"
+	}
 	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
 		return
+	}
+	if locked {
+		return inspectMapping(c, sc, i, pick, referenceSearch)
 	}
 	if i == len(all)+3 {
 		addMappingBatch(c, sc)
@@ -332,7 +349,14 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 		b := m.bindings[i]
 		e.ruleID = b.rule
 		e.lineID = b.line
-		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}, {title: "移动到指定位置…", disabled: fixed || len(all) < 2}})
+		phase, sample := tray.phase, previewOnly()
+		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}, {title: "移动到指定位置…", disabled: fixed || len(all) < 2}, {title: "规则详情与引用…"}})
+		if tray.quitting || c.revision != tray.catalog.revision || phase != tray.phase || sample != previewOnly() {
+			return
+		}
+		if a == 5 {
+			return inspectMapping(c, sc, i, pick, referenceSearch)
+		}
 		if a == 4 {
 			if move, ok := chooseMappingMove(c, sc, all, i, pick, mappingSearch, func(body string) bool { return message("移动映射", body, 0x134) }); ok {
 				changeOnce(move)
@@ -374,6 +398,7 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 		e.lineID = rows[j].id
 		changeOnce(e)
 	}
+	return
 }
 
 func showScenarioPlan() {

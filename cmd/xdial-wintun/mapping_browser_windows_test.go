@@ -32,8 +32,8 @@ func TestTrayMappingBrowser(t *testing.T) {
 	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
 		t.Fatal("add in interleaved mode")
 	}
-	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 7 }, nil) != -1 {
-		t.Fatal("locked edit")
+	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 7 }, nil) != 0 {
+		t.Fatal("missing read-only inspection")
 	}
 	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 7 }, nil) != -1 {
 		t.Fatal("stale choice")
@@ -260,5 +260,49 @@ func TestTrayMappingMove(t *testing.T) {
 		}); ok {
 			t.Fatal("stale confirmation")
 		}
+	}
+}
+
+func TestTrayMappingInspect(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	c.rules[0].summary = "手动规则 · 已启用"
+	tray.catalog = c
+	tray.phase = trayOnline
+	all := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Alt"})
+	for _, action := range []int{3, 4, 5, 6, 9} {
+		got := chooseMapping(c, all, "test", true, true, func(items []menuItem) int {
+			if items[9].disabled {
+				t.Fatal("inspection blocked")
+			}
+			return action
+		}, nil)
+		if action == 9 && got != 2 || action != 9 && got != -1 {
+			t.Fatal(action, got)
+		}
+	}
+	step := 0
+	next := inspectMapping(c, c.scene("a"), 2, func(items []menuItem) int {
+		step++
+		if step > 2 || !strings.Contains(items[0].title, "映射 3") || !strings.Contains(items[5].title, "手动规则") || !strings.Contains(items[6].title, "2 个场景") || !items[5].disabled {
+			t.Fatal(items)
+		}
+		if step == 1 {
+			return 2
+		}
+		if len(items) != 8 || !strings.Contains(items[7].title, "Beta") {
+			t.Fatal(items)
+		}
+		return 7
+	}, func(string) string { return "beta" })
+	if next.kind != "mapping" || next.owner != "b" || next.index != 0 || tray.catalog.active != "a" || tray.phase != trayOnline {
+		t.Fatal(next)
+	}
+	if chooseMapping(c, all, "test", true, true, func([]menuItem) int { tray.phase = trayIdle; return 7 }, nil) != -1 {
+		t.Fatal("phase change")
+	}
+	if inspectMapping(c, c.scene("a"), 0, func([]menuItem) int { tray.catalog.revision[0]++; return 7 }, nil).kind != "" {
+		t.Fatal("stale jump")
 	}
 }

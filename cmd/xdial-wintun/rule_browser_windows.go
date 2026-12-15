@@ -80,7 +80,7 @@ func referenceSearch(query string) string {
 	return query
 }
 
-func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuItem) int, search func(string) string) lineUse {
+func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuItem) int, search func(string) string, details ...string) lineUse {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.catalog.revision == c.revision && tray.phase == phase && sample == previewOnly()
@@ -89,7 +89,13 @@ func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuIt
 	query := ""
 	for current() {
 		rows := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: title + " · 已保存的直接引用", disabled: true}, {title: "返回"}, {title: fmt.Sprintf("搜索引用…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}}
+		items := []menuItem{{title: title + " · 已保存的直接引用", disabled: true}, {title: "返回"}}
+		if len(all) > 0 {
+			items = append(items, menuItem{title: fmt.Sprintf("搜索引用…（%d/%d）", len(rows), len(all))}, menuItem{title: "清除搜索", disabled: query == ""})
+		}
+		for _, line := range details {
+			items = append(items, menuItem{title: line, disabled: true})
+		}
 		start := len(items)
 		for _, r := range rows {
 			use := uses[r.ordinal-1]
