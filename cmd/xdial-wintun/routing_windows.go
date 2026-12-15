@@ -30,15 +30,8 @@ func routingMenu(groups bool) {
 		}
 		return
 	}
-	items := []menuItem{{title: hint, disabled: true}, {}}
-	for i, s := range c.scenes {
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
-	}
-	if len(c.scenes) == 0 {
-		items = append(items, menuItem{title: "请先用 F2 新建场景", disabled: true})
-	}
-	if i := pick(items) - 2; i >= 0 {
-		mappingMenu(c, c.scenes[i])
+	if choice := chooseRoutingScene(c, hint, false, pick, sceneSearch); choice.op == "mapping" {
+		mappingMenu(c, choice.scene)
 	}
 }
 func groupName(l lineRow) {
@@ -207,10 +200,11 @@ func mappingMenu(c catalog, sc sceneRow) {
 	m := c.mappings[sc.id]
 	locked := m.remote || !tray.canStart()
 	fixed := locked || m.interleaved
-	title := sc.name + " · 默认 " + c.line(sc.defaultID).label()
-	if locked {
+	scene := c.sceneLabel(sc)
+	title := scene + " · 默认 " + c.line(sc.defaultID).label()
+	if locked && !m.remote {
 		title += " · 只读"
-	} else if m.interleaved {
+	} else if !locked && m.interleaved {
 		title += " · 交错匹配，仅可换出口"
 	}
 	labels := map[string]string{}
@@ -233,13 +227,13 @@ func mappingMenu(c catalog, sc sceneRow) {
 		}
 		e.op = []string{"setBinding", "bindingUp", "bindingDown", "removeBinding"}[a]
 		if a != 0 {
-			if message("修改映射", mappingConfirmation(sc.name, all, i, a), 0x134) && tray.catalog.revision == c.revision && tray.canStart() {
+			if message("修改映射", mappingConfirmation(scene, all, i, a), 0x134) && tray.catalog.revision == c.revision && tray.canStart() {
 				changeOnce(e)
 			}
 			return
 		}
 	} else {
-		r, ok := chooseRule(c, sc.id, "添加规则映射 · "+sc.name, pick, ruleSearch)
+		r, ok := chooseRule(c, sc.id, "添加规则映射 · "+scene, pick, ruleSearch)
 		if !ok {
 			return
 		}
@@ -251,7 +245,7 @@ func mappingMenu(c catalog, sc sceneRow) {
 		return
 	}
 	fields := outletFields(formField{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, "出口", rows, e.lineID, false)
-	if editForm(tray.hwnd, "场景规则映射 · "+sc.name, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields) {
+	if editForm(tray.hwnd, "场景规则映射 · "+scene, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields) {
 		if c.revision != tray.catalog.revision {
 			showError(errChanged)
 			return
@@ -272,36 +266,23 @@ func showScenarioPlan() {
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	c := tray.catalog
-	if len(c.scenes) == 0 {
-		message("分流预览", "请先用 F2 新建场景。", 0x40)
+	choice := chooseRoutingScene(c, "分流预览 · 只查看，不切换场景", true, pick, sceneSearch)
+	if choice.op == "" {
 		return
 	}
-	var items []menuItem
-	for i, s := range c.scenes {
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
-	}
-	count := len(items)
-	items = append(items, menuItem{}, menuItem{title: "域名与 IP 对比（仅离线）…"})
-	i := pick(items)
-	compare := i == count+1
-	if compare {
-		i = pick(items[:count])
-	}
-	if i < 0 || i >= count {
-		return
-	}
+	scene := c.sceneLabel(choice.scene)
 	lib, err := currentLibrary()
 	if err != nil {
 		showError(err)
 		return
 	}
-	if compare {
+	if choice.op == "compare" {
 		fields := []formField{{Label: "测试域名 A", Value: "app.example.invalid"}, {Label: "测试私网 IPv4 地址", Value: "10.1.2.3"}, {Label: "同一 IP 的域名 B（可选）"}}
 		if tray.options.target.IsValid() {
 			fields[1].Value = tray.options.target.Addr().String()
 		}
-		for actionForm(tray.hwnd, "域名与 IP 对比", "仅内存计算，不解析域名，不保存输入，不改变连接。", fields, "对比") {
-			body, e := c.compareDomain(lib, c.scenes[i].id, fields[0].Value, fields[1].Value, fields[2].Value)
+		for actionForm(tray.hwnd, "域名与 IP 对比 · "+scene, "仅内存计算，不解析域名，不保存输入，不改变连接。", fields, "对比") {
+			body, e := c.compareDomain(lib, choice.scene.id, fields[0].Value, fields[1].Value, fields[2].Value)
 			if e != nil {
 				showError(e)
 				if e == errCompareInput {
@@ -309,17 +290,17 @@ func showScenarioPlan() {
 				}
 				return
 			}
-			message("离线对比 · 未应用", body, 0x40)
+			message("离线对比 · 未应用 · "+scene, body, 0x40)
 			return
 		}
 		return
 	}
-	body, err := c.scenarioPlan(lib, c.scenes[i].id, tray.options.target)
+	body, err := c.scenarioPlan(lib, choice.scene.id, tray.options.target)
 	if err != nil {
 		showError(err)
 		return
 	}
-	message("分流预览 · 离线计算", body, 0x40)
+	message("分流预览 · 离线计算 · "+scene, body, 0x40)
 }
 
 func groupTimingFields(g groupRow) []formField {

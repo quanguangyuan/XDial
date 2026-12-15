@@ -67,3 +67,68 @@ func TestTraySceneMove(t *testing.T) {
 		t.Fatal("subscription displaced")
 	}
 }
+
+func TestTrayRoutingScene(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	_, c := routingSceneFixture(t)
+	tray.catalog = c
+	tray.phase = trayOnline
+	step := 0
+	got := chooseRoutingScene(c, "只读", false, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1, 3:
+			if len(items) != 6 || !items[4].checked || items[5].checked || !items[2].disabled {
+				t.Fatal(items)
+			}
+			return 1
+		case 2:
+			if len(items) != 5 || !items[4].disabled || items[2].disabled {
+				t.Fatal(items)
+			}
+			return 2
+		case 4:
+			if len(items) != 5 || !strings.HasPrefix(items[4].title, "2.") || !strings.Contains(items[4].title, "West") || items[4].checked {
+				t.Fatal(items)
+			}
+			return 4
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, func(string) string {
+		if step == 1 {
+			return "missing"
+		}
+		return "west"
+	})
+	if got.op != "mapping" || got.scene.id != "b" || tray.catalog.active != "a" || !tray.catalog.automatic {
+		t.Fatal(got)
+	}
+	for _, op := range []string{"plan", "compare"} {
+		step = 0
+		got = chooseRoutingScene(c, "离线", true, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 1
+			}
+			if len(items) != 6 || !strings.HasPrefix(items[5].title, "2.") {
+				t.Fatal(items)
+			}
+			if step == 2 || (step == 3 && op == "plan") {
+				return 3
+			}
+			return 5
+		}, func(string) string { return "west" })
+		if got.op != op || got.scene.id != "b" {
+			t.Fatal(got)
+		}
+	}
+	if chooseRoutingScene(c, "hint", false, func([]menuItem) int { tray.catalog.revision[0]++; return 4 }, nil).op != "" {
+		t.Fatal("stale scene")
+	}
+	tray.catalog = c
+	if chooseRoutingScene(c, "hint", false, func([]menuItem) int { tray.phase = trayIdle; return 4 }, nil).op != "" {
+		t.Fatal("read-only selection became editable")
+	}
+}

@@ -104,3 +104,68 @@ func chooseSceneMove(c catalog, id string, menu func([]menuItem) int) (catalogEd
 	}
 	return catalogEdit{}, false
 }
+
+// Inspect a scene without going through F2's activation or edit actions.
+// Both preview modes keep the same filter and original scene ordinals.
+func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuItem) int, search func(string) string) sceneChoice {
+	all := c.sceneChoices()
+	op, query := "mapping", ""
+	if preview {
+		op = "plan"
+	}
+	editable, sample := tray.canStart(), previewOnly()
+	current := func() bool {
+		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canStart()
+	}
+	for current() {
+		rows := filterMembers(all, query, nil, false)
+		title := hint
+		if op == "compare" {
+			title = "域名与 IP 对比 · 选择场景，仅离线计算"
+		}
+		items := []menuItem{
+			{title: title, disabled: true},
+			{title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
+			{title: "清除搜索", disabled: query == ""},
+		}
+		if preview {
+			action := "域名与 IP 对比（仅离线）…"
+			if op == "compare" {
+				action = "返回分流预览"
+			}
+			items = append(items, menuItem{title: action, disabled: len(all) == 0})
+		}
+		items = append(items, menuItem{})
+		start := len(items)
+		for _, r := range rows {
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), checked: r.id == c.active})
+		}
+		if len(rows) == 0 {
+			empty := "没有匹配的场景"
+			if len(all) == 0 {
+				empty = "请先用 F2 新建场景"
+			}
+			items = append(items, menuItem{title: empty, disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
+			break
+		}
+		if i >= start {
+			return sceneChoice{op, c.scenes[rows[i-start].ordinal-1]}
+		}
+		switch i {
+		case 1:
+			query = search(query)
+		case 2:
+			query = ""
+		case 3:
+			if op == "plan" {
+				op = "compare"
+			} else {
+				op = "plan"
+			}
+		}
+	}
+	return sceneChoice{}
+}

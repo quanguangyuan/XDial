@@ -36,3 +36,35 @@ func TestSceneBrowserSource(t *testing.T) {
 		t.Fatal("subscription access")
 	}
 }
+
+func routingSceneFixture(t *testing.T) (string, catalog) {
+	t.Helper()
+	lib := strings.Replace(editFixture, `"profiles":[`, `"profiles":[{"id":"west","name":"West","profile":{"profile_id":"west","lines":[]}},`, 1)
+	lib = strings.Replace(lib, `"b":"local"`, `"b":"west"`, 1)
+	lib = strings.Replace(lib, `"name":"B"`, `"name":"A"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.scenes) != 2 || c.scenes[0].name != c.scenes[1].name {
+		t.Fatal("same-name projection", err)
+	}
+	return lib, c
+}
+
+func TestSceneBrowserRouting(t *testing.T) {
+	lib, c := routingSceneFixture(t)
+	rows := filterMembers(c.sceneChoices(), "west DIRECT", nil, false)
+	if len(rows) != 1 || rows[0].ordinal != 2 || rows[0].id != "b" {
+		t.Fatal(rows)
+	}
+	edit := catalogEdit{op: "setBinding", id: rows[0].id, ruleID: "r", lineID: "free"}
+	updated := editTestApply(t, lib, edit)
+	after, err := projectLibrary(updated)
+	if err != nil || after.active != "a" || !after.automatic || len(after.mappings["a"].bindings) != 0 || after.mappings["b"].bindings[0].line != "free" || !strings.Contains(updated, "futureBinding") {
+		t.Fatal("wrong scene or selection changed", err)
+	}
+	remote := strings.Replace(lib, `"name":"West"`, `"name":"West","source":{"url":"https://source.invalid/SENSITIVE"}`, 1)
+	subscribed, err := projectLibrary(remote)
+	if err != nil || !subscribed.mappings["b"].remote || len(filterMembers(subscribed.sceneChoices(), "west 订阅只读", nil, false)) != 1 || strings.Contains(fmt.Sprint(subscribed.sceneChoices()), "SENSITIVE") {
+		t.Fatal("subscription label", err)
+	}
+	editTestReject(t, remote, edit)
+}

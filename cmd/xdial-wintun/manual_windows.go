@@ -65,7 +65,7 @@ func manualMenu() {
 			for j, b := range c.mappings[sc.id].bindings {
 				if b.rule == r.id {
 					targets = append(targets, sc)
-					scenes = append(scenes, menuItem{title: fmt.Sprintf("%d. %s · 映射 %d → %s", n+1, sc.name, j+1, c.line(b.line).label()), checked: sc.id == c.active})
+					scenes = append(scenes, menuItem{title: fmt.Sprintf("%d. %s · 映射 %d → %s", n+1, c.sceneLabel(sc), j+1, c.line(b.line).label()), checked: sc.id == c.active})
 				}
 			}
 		}
