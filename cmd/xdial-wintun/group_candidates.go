@@ -23,6 +23,7 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
+	copyTo             string
 	available, blocked []memberChoice
 	containsDirect     bool
 	removal, keepOne   bool

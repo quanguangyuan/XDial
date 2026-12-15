@@ -67,12 +67,17 @@ func removalChoices(g groupRow, all []memberChoice) memberOptions {
 }
 
 func removalConfirmation(title string, all []memberChoice, ids []string) string {
+	titleLine := fmt.Sprintf("从“%s”移除 %d 项，保留 %d 项？原线路和子组将保留。\n", title, len(ids), len(all)-len(ids))
+	return memberReviewList(titleLine, all, ids)
+}
+
+func memberReviewList(title string, all []memberChoice, ids []string) string {
 	selected := map[string]bool{}
 	for _, id := range ids {
 		selected[id] = true
 	}
 	var body strings.Builder
-	fmt.Fprintf(&body, "从“%s”移除 %d 项，保留 %d 项？原线路和子组将保留。\n", title, len(ids), len(all)-len(ids))
+	body.WriteString(title)
 	shown := 0
 	for _, row := range all {
 		if !selected[row.id] {

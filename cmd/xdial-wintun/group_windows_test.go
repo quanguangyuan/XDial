@@ -401,3 +401,76 @@ func TestGroupBrowserReplacement(t *testing.T) {
 		t.Fatal("followed group")
 	}
 }
+
+func TestGroupBrowserMemberCopyWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupBrowserFixture(t)
+	for _, mode := range []string{"save", "stale", "quit", "cancel", "online", "sample"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.options.dir = ""
+		tray.quitting = false
+		step, reviews := 0, 0
+		e, ok := chooseMemberCopy(c, c.groups[2], func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if !items[5].disabled {
+					t.Fatal("source editable")
+				}
+				return 1
+			case 2:
+				if len(items) != 4 || !strings.HasPrefix(items[3].title, "2.") {
+					t.Fatal(items)
+				}
+				return 3
+			case 3:
+				return 6
+			case 4:
+				if len(items) != 9 || !items[8].disabled || !strings.Contains(items[8].title, "目标组已有") {
+					t.Fatal(items)
+				}
+				return 3
+			case 5:
+				return 0
+			case 6:
+				if !items[2].checked || !items[7].checked {
+					t.Fatal("lost selection")
+				}
+				if mode == "cancel" {
+					return -1
+				}
+				return 0
+			case 7:
+				if mode == "cancel" {
+					return -1
+				}
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(string) string { return "自动选择" }, nil, func(body string) bool {
+			reviews++
+			if !strings.Contains(body, "River") || !strings.Contains(body, "1 项重复") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			if reviews == 1 {
+				return false
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "quit":
+				tray.quitting = true
+			case "online":
+				tray.phase = trayOnline
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		})
+		if ok != (mode == "save") || ok && (e.op != "addMembers" || e.id != "auto" || !slices.Equal(e.memberIDs, []string{"p"})) {
+			t.Fatal(mode)
+		}
+	}
+}

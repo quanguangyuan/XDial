@@ -136,3 +136,57 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 	}
 	return catalogEdit{}, false
 }
+
+func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searchGroup, searchMember func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	all := c.groupChoices()
+	query := ""
+	for current() {
+		rows := filterMembers(all, query, nil, false)
+		items := []menuItem{{title: "复制成员 · " + groupTitle(c.line(from.id)) + " · 选择目标组", disabled: true}, {title: "搜索目标组…"}, {title: "清除搜索", disabled: query == ""}}
+		start := len(items)
+		for _, r := range rows {
+			g := c.groups[r.ordinal-1]
+			title := fmt.Sprintf("%d. %s", r.ordinal, r.label)
+			if g.id == from.id {
+				title += " · 源组"
+			}
+			items = append(items, menuItem{title: title, disabled: g.id == from.id || g.followed})
+		}
+		if len(rows) == 0 {
+			items = append(items, menuItem{title: "没有匹配的线路组", disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled {
+			break
+		}
+		switch i {
+		case 1:
+			query = searchGroup(query)
+			continue
+		case 2:
+			query = ""
+			continue
+		}
+		r := rows[i-start]
+		to := c.groups[r.ordinal-1]
+		options, duplicates := c.copyChoices(from, to, r.ordinal)
+		ids := reviewGroupMembers(options, func(items []menuItem) int {
+			if !current() {
+				return -1
+			}
+			choice := menu(items)
+			if !current() {
+				return -1
+			}
+			return choice
+		}, searchMember, func(ids []string) bool { return confirm(c.copyReview(from, to, options, duplicates, ids)) })
+		if len(ids) > 0 && current() {
+			return catalogEdit{op: "addMembers", id: to.id, memberIDs: ids}, true
+		}
+	}
+	return catalogEdit{}, false
+}

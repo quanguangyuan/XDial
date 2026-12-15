@@ -192,3 +192,57 @@ func TestGroupBrowserBlockedMode(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserCopyMembers(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"groups":[`, `"groups":[{"id":"src","name":"Source","type":"selector","enabled":true,"group_members":["q","p","direct"]},{"id":"empty","type":"selector","enabled":true,"group_members":[]},{"id":"auto","type":"urltest","enabled":true,"group_members":["p"]},`, 1)
+	lib = strings.Replace(lib, `"profiles":[`, `"groupSources":{"src":{"profileID":"local","followsMembers":true,"sourceMembers":["q","p","direct"]}},"profiles":[`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := c.groups[0]
+	if !src.followed {
+		t.Fatal("expected read-only source")
+	}
+	for i, tc := range []struct {
+		order, selected, note string
+		duplicates, blocked   int
+	}{
+		{"q,p,direct", "q", "首个新成员", 0, 0}, {"p,q", "", "保留自动选择", 1, 2}, {"p,q,direct", "p", "保留固定出口", 2, 2},
+	} {
+		to := c.groups[i+1]
+		opts, duplicates := c.copyChoices(src, to, i+2)
+		if duplicates != tc.duplicates || len(opts.blocked) != tc.blocked {
+			t.Fatal(to.id, opts)
+		}
+		ids := chosenMembers(opts.available, map[string]bool{"direct": true, "p": true, "q": true})
+		body := c.copyReview(src, to, opts, duplicates, ids)
+		if !strings.Contains(body, tc.note) || strings.Contains(body, "SENSITIVE") || !strings.Contains(body, fmt.Sprintf("%d 项重复", tc.duplicates)) {
+			t.Fatal(body)
+		}
+		text := editTestApply(t, lib, catalogEdit{op: "addMembers", id: to.id, memberIDs: ids})
+		editTestPreserved(t, text)
+		after, err := projectLibrary(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := after.groups[i+1]
+		if strings.Join(g.members, ",") != tc.order || g.selected != tc.selected || g.automatic != to.automatic || g.customURL != to.customURL || !after.groups[0].followed || strings.Join(after.groups[0].members, ",") != "q,p,direct" || after.active != c.active || after.automatic != c.automatic {
+			t.Fatal(to.id)
+		}
+		if more, n := after.copyChoices(after.groups[0], g, i+2); len(more.available) != 0 || n != tc.duplicates+len(ids) {
+			t.Fatal("repeat")
+		}
+	}
+	for _, pair := range [][2]int{{1, 1}, {1, 0}} {
+		if x, _ := c.copyChoices(c.groups[pair[0]], c.groups[pair[1]], pair[1]+1); len(x.available) != 0 {
+			t.Fatal("invalid target")
+		}
+	}
+	src.members = []string{"auto", "src", "direct", "q"}
+	c.groups[0] = src
+	opts, _ := c.copyChoices(src, c.groups[2], 3)
+	if len(opts.available) != 1 || opts.available[0].ordinal != 4 || len(opts.blocked) != 3 {
+		t.Fatal("self or indirect direct", opts)
+	}
+}

@@ -84,7 +84,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: "本组单条出口预览…"},
 			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))},
 			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)},
-			{title: "复制线路组…", disabled: fixed}, {},
+			{title: "复制线路组…", disabled: fixed},
+			{title: "复制成员到其他组…", disabled: locked || len(all) == 0 || len(c.groups) < 2}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -123,6 +124,12 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
+		case 13:
+			copyEdit, ok := chooseMemberCopy(c, g, pick, groupSearch, memberSearch, func(body string) bool { return message("复制成员到其他组", body, 0x134) })
+			if !ok {
+				return
+			}
+			e = copyEdit
 		case 12:
 			showGroupCopy(c, g, actionForm, applyChange, showError)
 			return
@@ -236,6 +243,9 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	all := options.available
 	showBlocked := options.removal || len(all) == 0
 	verb := "添加"
+	if options.copyTo != "" {
+		verb = "复制"
+	}
 	if options.removal {
 		verb = "移除"
 	}
@@ -249,6 +259,9 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			blocked = filterMembers(options.blocked, query, nil, false)
 		}
 		confirm := fmt.Sprintf("确认%s %d 项", verb, len(chosen))
+		if options.copyTo != "" {
+			confirm = fmt.Sprintf("预览复制 %d 项到 %s…", len(chosen), options.copyTo)
+		}
 		empty := "没有匹配的成员"
 		if ruleScene != "" {
 			confirm = fmt.Sprintf("为 %d 条规则选择出口… · %s", len(chosen), ruleScene)
