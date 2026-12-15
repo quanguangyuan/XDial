@@ -1140,3 +1140,35 @@ func TestLineBrowserScopedGroupWindows(t *testing.T) {
 		}, func(string) string { return "missing" }, nil)
 	}
 }
+
+func TestLineBrowserReferenceFilterWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	_, c := lineBrowserGroupFixture(t)
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	step := 0
+	browseLines(c, false, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			if len(items) != 9 || !strings.Contains(items[6].title, "筛选结果 1 条") || !strings.Contains(items[8].title, "vmess") {
+				t.Fatal(items)
+			}
+			return 6
+		case 3:
+			if len(items) != 8 || !strings.Contains(items[7].title, "vmess") {
+				t.Fatal(items)
+			}
+			return 5
+		}
+		t.Fatal(step)
+		return -1
+	}, func(string) string { return "协议=VMESS 引用=组" }, nil)
+	if step != 3 {
+		t.Fatal(step)
+	}
+}

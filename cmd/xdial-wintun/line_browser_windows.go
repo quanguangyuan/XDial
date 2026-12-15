@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+func lineBrowserSearch(query string) string {
+	fields := []formField{{Label: "编号、名称、来源或筛选条件", Value: query}}
+	if actionForm(tray.hwnd, "筛选线路", "空格组合，如 #2,5 状态=启用 协议=vmess 引用=无。引用只统计已保存的直接引用。", fields, "筛选") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
 // Resolve a filtered result by its original row in the same catalog snapshot.
 func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
 	phase, sample := tray.phase, previewOnly()
@@ -16,7 +24,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 	query := ""
 	selected := c.selected().id
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := c.filterLines(all, query)
 		title := "线路管理 · 勾选表示场景单目标 VPN"
 		if locked {
 			title = "连接期间只读 · 显示已保存的引用"
@@ -62,11 +70,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			showLatencyScope("全部线路", c.latencyScope(all))
 			continue
 		case 7:
-			appendLinesToGroup(c, rows, menu, search, groupBrowserSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
+			appendLinesToGroup(c, rows, menu, memberSearch, groupBrowserSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
 			return
 		case 6:
 			if !locked && tray.phase == phase && sample == previewOnly() {
-				createLineGroup(c, rows, menu, search, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
+				createLineGroup(c, rows, menu, memberSearch, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
 			}
 			return
 		case 5:

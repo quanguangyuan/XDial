@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 func (c catalog) groupBrowserRows() []memberChoice {
 	rows := c.groupChoices()
@@ -41,12 +44,18 @@ func (g groupRow) matchesGroupField(key, value string) bool {
 }
 
 func (c catalog) filterGroups(all []memberChoice, query string) []memberChoice {
+	return filterCatalogRows(all, query, []string{"模式", "地址", "间隔"}, func(row memberChoice, key, value string) bool {
+		return c.groups[row.ordinal-1].matchesGroupField(key, value)
+	})
+}
+
+func filterCatalogRows(all []memberChoice, query string, keys []string, matches func(memberChoice, string, string) bool) []memberChoice {
 	wanted, words := numberedQuery(strings.Fields(strings.ToLower(query)))
 	var text []string
 	var fields [][2]string
 	for _, word := range words {
 		key, value, ok := strings.Cut(word, "=")
-		if ok && (key == "模式" || key == "地址" || key == "间隔") {
+		if ok && slices.Contains(keys, key) {
 			fields = append(fields, [2]string{key, value})
 		} else {
 			text = append(text, word)
@@ -55,10 +64,9 @@ func (c catalog) filterGroups(all []memberChoice, query string) []memberChoice {
 	rows := matchingRows(all, text, wanted, nil, false)
 	result := rows[:0]
 	for _, row := range rows {
-		g := c.groups[row.ordinal-1]
 		match := true
 		for _, field := range fields {
-			if !g.matchesGroupField(field[0], field[1]) {
+			if !matches(row, field[0], field[1]) {
 				match = false
 				break
 			}
