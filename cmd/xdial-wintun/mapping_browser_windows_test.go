@@ -562,3 +562,102 @@ func TestMappingBrowserNumberedReorderWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserBatchDraftWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	sc := sceneRow{id: "a", name: "Test"}
+	c := ruleBrowserFixture()
+	c.scenes = []sceneRow{sc}
+	c.lines = []lineRow{{id: "old", name: "Old", enabled: true}, {id: "new", name: "New", enabled: true}}
+	c.mappings[sc.id] = mappingRow{bindings: []bindingRow{{"east", "old", 1}, {"east", "old", 2}}}
+	all := c.mappingChoices(sc.id, map[string]string{"east": "East"})
+	for _, adding := range []bool{false, true} {
+		for _, mode := range []string{"save", "discard", "revision", "phase", "quit", "sample"} {
+			tray.catalog = c
+			tray.phase = trayIdle
+			tray.quitting = false
+			tray.options.dir = ""
+			pickAll, proceed, only, start, cancel := 5, 1, 4, 9, 7
+			if adding {
+				pickAll, proceed, only, start, cancel = 3, 0, 2, 7, 5
+			}
+			menus, forms, previews, saves := 0, 0, 0, 0
+			menu := func(items []menuItem) int {
+				menus++
+				if menus > 7 {
+					t.Fatal("unexpected menu", mode, adding)
+				}
+				if menus == 1 {
+					return pickAll
+				}
+				if forms > 0 && (!items[only].checked || len(items) != start+2 || !items[start].checked || !items[start+1].checked) {
+					t.Fatal("lost original selection", mode, items)
+				}
+				if mode == "discard" && previews == 1 {
+					return cancel
+				}
+				return proceed
+			}
+			form := func(_ uintptr, _, hint string, fields []formField, _ string) bool {
+				forms++
+				if !strings.Contains(hint, "已选 2 条") {
+					t.Fatal(hint)
+				}
+				if forms == 1 {
+					return false
+				}
+				if !adding && forms == 2 {
+					fields[2].Selected = 0
+					return true
+				}
+				if previews == 1 && (fields[1].Value != "New" || fields[2].Selected != 1) {
+					t.Fatal("lost outlet draft")
+				}
+				fields[1].Value = "New"
+				fields[2].Selected = 1
+				if mode == "revision" {
+					tray.catalog.revision[0]++
+				}
+				return true
+			}
+			notify := func(_, body string, flags uintptr) bool {
+				if flags == 0x40 {
+					if adding || !strings.Contains(body, "均使用") {
+						t.Fatal(body)
+					}
+					return false
+				}
+				previews++
+				if !strings.Contains(body, "New") || !strings.Contains(body, "单目标") && !strings.Contains(body, "无可拨 VPN") {
+					t.Fatal(body)
+				}
+				switch mode {
+				case "phase":
+					tray.phase = trayFailed
+				case "quit":
+					tray.quitting = true
+				case "sample":
+					tray.options.dir = "synthetic"
+				}
+				return previews == 2 || mode != "save" && mode != "discard"
+			}
+			editMappingBatch(c, sc, all, adding, menu, nil, form, notify, func(e catalogEdit) {
+				saves++
+				if e.lineID != "new" {
+					t.Fatal(e)
+				}
+				if adding {
+					if e.op != "addBindings" || len(e.ruleIDs) != 2 || e.ruleIDs[0] != "west" || e.ruleIDs[1] != "unused" {
+						t.Fatal(e)
+					}
+				} else if e.op != "setBindings" || len(e.bindingTargets) != 2 || e.bindingTargets[0].index != 0 || e.bindingTargets[1].index != 1 {
+					t.Fatal(e)
+				}
+			})
+			if mode == "save" && (saves != 1 || previews != 2) || mode != "save" && saves != 0 || mode == "revision" && previews != 0 {
+				t.Fatal(mode, adding, saves, previews)
+			}
+		}
+	}
+}

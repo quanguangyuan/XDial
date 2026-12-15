@@ -19,9 +19,9 @@ func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 	if m.remote || removing && m.interleaved || len(all) != len(m.bindings) {
 		return nil
 	}
-	sample := previewOnly()
+	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	title, action := "批量更换出口", "为已选 %d 条映射选择出口…"
 	if removing {
@@ -122,32 +122,70 @@ func reviewBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 	return nil
 }
 
-func replaceMappingOutlets(c catalog, sc sceneRow, all []memberChoice) {
-	targets := chooseBindingBatch(c, sc, all, pick, mappingSearch)
-	if len(targets) == 0 {
+// Keep the draft inside this one menu session. Returning from either dialog
+// reuses the selected original rows. Only the last accepted preview can save.
+func editMappingBatch(c catalog, sc sceneRow, all []memberChoice, adding bool, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
+	m, exists := c.mappings[sc.id]
+	if !current() || !exists || m.remote || adding && m.interleaved {
 		return
 	}
 	outlets := c.outletChoices("")
 	if len(outlets) == 0 {
-		message("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
+		notify("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
 		return
 	}
-	scene := c.sceneLabel(sc)
-	fields := outletFields(formField{Label: "场景", Value: scene, ReadOnly: true}, "新出口", outlets, "", false)
-	if !actionForm(tray.hwnd, "批量更换出口", fmt.Sprintf("已选 %d 条映射。保留规则条件及顺序，下一步确认后保存。", len(targets)), fields, "下一步") {
-		return
+	title, label := "批量更换出口", "新出口"
+	if adding {
+		title, label = "批量添加映射", "统一出口"
 	}
-	j := fields[2].Selected
-	if j < 0 || j >= len(outlets) {
-		return
+	fields := outletFields(formField{Label: "场景", Value: c.sceneLabel(sc), ReadOnly: true}, label, outlets, "", false)
+	var accepted catalogEdit
+	review := func(ids []string, targets []bindingTarget) bool {
+		hint := fmt.Sprintf("已选 %d 条映射。保留条件及顺序。取消返回已选列表。", len(targets))
+		if adding {
+			hint = fmt.Sprintf("已选 %d 条规则，按 F8 顺序追加。取消返回已选列表。", len(ids))
+		}
+		if !current() || !form(tray.hwnd, title, hint, fields, "下一步") || !current() {
+			return false
+		}
+		j := fields[2].Selected
+		if j < 0 || j >= len(outlets) {
+			return false
+		}
+		target := outlets[j]
+		var e catalogEdit
+		var body string
+		var ok bool
+		if adding {
+			e, body, ok = c.mappingBatchDraft(sc.id, target, ids)
+		} else {
+			e, body, ok = c.replacementDraft(sc.id, all, target, targets)
+			if !ok {
+				notify(title, "已选映射均使用此出口，返回已选列表。", 0x40)
+			}
+		}
+		if !ok {
+			return false
+		}
+		preview, ok := c.vpnPreview(e)
+		if !ok || !notify(title, body+"\n\n选“否”返回已选列表。\n"+preview, 0x134) || !current() {
+			return false
+		}
+		accepted = e
+		return true
 	}
-	target := outlets[j]
-	e, body, ok := c.replacementDraft(sc.id, all, target, targets)
-	if !ok {
-		message("批量更换出口", "已选映射均使用此出口，未修改配置。", 0x40)
-		return
+	if adding {
+		reviewRuleBatch(c, sc, menu, search, func(ids []string) bool { return review(ids, nil) })
+	} else {
+		reviewBindingBatch(c, sc, all, menu, search, nil, "", func(targets []bindingTarget) bool { return review(nil, targets) })
 	}
-	confirmOutlet(c, e, body)
+	if accepted.op != "" && current() {
+		save(accepted)
+	}
 }
 
 func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTarget) string {
@@ -188,9 +226,9 @@ func reviewRuleBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search f
 			options.blocked = append(options.blocked, row)
 		}
 	}
-	sample := previewOnly()
+	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	return reviewBatch(options, func(items []menuItem) int {
 		if !current() {
@@ -202,29 +240,4 @@ func reviewRuleBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search f
 		}
 		return i
 	}, search, confirm, c.sceneLabel(sc))
-}
-
-func addMappingBatch(c catalog, sc sceneRow) {
-	ids := chooseRulesForBatch(c, sc, pick, ruleSearch)
-	if len(ids) == 0 {
-		return
-	}
-	outlets := c.outletChoices("")
-	if len(outlets) == 0 {
-		message("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
-		return
-	}
-	scene := c.sceneLabel(sc)
-	fields := outletFields(formField{Label: "场景", Value: scene, ReadOnly: true}, "统一出口", outlets, "", false)
-	if !actionForm(tray.hwnd, "批量添加映射", fmt.Sprintf("已选 %d 条规则，将按 F8 顺序追加到已有映射之后。", len(ids)), fields, "下一步") {
-		return
-	}
-	j := fields[2].Selected
-	if j < 0 || j >= len(outlets) {
-		return
-	}
-	target := outlets[j]
-	if e, body, ok := c.mappingBatchDraft(sc.id, target, ids); ok {
-		confirmOutlet(c, e, body)
-	}
 }

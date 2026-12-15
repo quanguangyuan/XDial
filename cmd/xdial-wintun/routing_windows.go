@@ -325,7 +325,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		if ruleScene != "" {
 			confirm = fmt.Sprintf("为 %d 条规则选择出口… · %s", len(chosen), ruleScene)
 			if confirmSelection != nil {
-				confirm = fmt.Sprintf("预览追加 %d 条映射… · %s", len(chosen), ruleScene)
+				confirm = fmt.Sprintf("继续添加 %d 条映射… · %s", len(chosen), ruleScene)
 			}
 			empty = "没有匹配的规则"
 		}
@@ -437,7 +437,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	if i == len(all)+3 {
-		addMappingBatch(c, sc)
+		editMappingBatch(c, sc, all, true, pick, ruleSearch, actionForm, message, changeOnce)
 		return
 	}
 	if i == len(all)+2 {
@@ -448,7 +448,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	if i == len(all)+1 {
-		replaceMappingOutlets(c, sc, all)
+		editMappingBatch(c, sc, all, false, pick, mappingSearch, actionForm, message, changeOnce)
 		return
 	}
 	e := catalogEdit{id: sc.id, index: i, op: "addBinding"}
