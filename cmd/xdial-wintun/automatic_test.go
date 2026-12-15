@@ -110,3 +110,45 @@ func TestAutomaticSelection(t *testing.T) {
 	editTestPreserved(t, changes)
 	editTestReject(t, strings.Replace(editFixture, `"name":"Local"`, `"name":"Local","source":{}`, 1), catalogEdit{op: "activation", id: "a", ssids: "Lab"})
 }
+
+func TestAutomaticSummary(t *testing.T) {
+	lib := autoFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil || c.scene("office").activation != (activationSummary{wifi: 2, regions: 2}) || c.scene("direct-scene").activation != (activationSummary{wifi: 1, regions: 1}) {
+		t.Fatal("counts", err)
+	}
+	lib = strings.Replace(lib, "Guest, East", " Home ", 1)
+	c, err = projectLibrary(lib)
+	if err != nil || c.scene("office").activation.conflicts != 1 || c.scene("direct-scene").activation.conflicts != 1 || strings.Contains(fmt.Sprint(c), "Home") {
+		t.Fatal("imported conflict", err)
+	}
+	p, err := c.policy(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := p.pick("Home", ""); err != nil || hit.ID != "office" {
+		t.Fatal("first match changed")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "activation", id: "office", ssids: "home", regions: "US"})
+	c, err = projectLibrary(lib)
+	if err != nil || c.scene("office").activation != (activationSummary{wifi: 1, regions: 1}) || c.scene("direct-scene").activation.conflicts != 0 {
+		t.Fatal("conflict not resolved", err)
+	}
+	dup := strings.Replace(editFixture, "[\"sample\"]", "[\"x\",\" x \",\"X\",\" \"]", 1)
+	c, err = projectLibrary(dup)
+	if err != nil || c.scene("b").activation != (activationSummary{wifi: 2, conflicts: 1}) {
+		t.Fatal("same scene duplicates", err)
+	}
+}
+
+func TestAutomaticConflictPositions(t *testing.T) {
+	lib := autoFixture(t)
+	for _, v := range []struct{ names, codes, position, owner string }{
+		{"\nHome", "", "第 2 行", "场景 2"}, {"secret\nsecret", "", "第 2 行", "本场景"}, {"", "us,*", "第 2 项", "场景 2"}, {"", "us,US", "第 2 项", "本场景"},
+	} {
+		_, err := editLibrary(lib, catalogEdit{op: "activation", id: "office", ssids: v.names, regions: v.codes})
+		if err == nil || !strings.Contains(err.Error(), v.position) || !strings.Contains(err.Error(), v.owner) || strings.Contains(err.Error(), "Home") || strings.Contains(err.Error(), "secret") {
+			t.Fatal("unexpected error", err)
+		}
+	}
+}

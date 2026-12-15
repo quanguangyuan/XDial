@@ -32,23 +32,11 @@ func automaticMenu() {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	c := tray.catalog
-	locked := !tray.canStart() || c.active == ""
-	toggle := "开启自动场景"
-	if c.automatic {
-		toggle = "关闭自动场景"
-	}
-	items := []menuItem{{title: automaticStatus(), disabled: true}, {title: toggle, checked: c.automatic, disabled: locked},
-		{title: "本次打开期间读取已连接 Wi-Fi…", disabled: locked || previewOnly() || !c.automatic || !c.hasWifi || wifi.armed || tray.phase != trayIdle},
-		{title: "离线模拟匹配…", disabled: len(c.scenes) == 0}, {}}
-	for i, sc := range c.scenes {
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · 编辑匹配条件…", i+1, sc.name), disabled: locked || c.mappings[sc.id].remote})
-	}
-	i := pick(items)
-	if i < 0 {
+	choice := chooseActivation(c, pick, activationSearch)
+	switch choice.op {
+	case "":
 		return
-	}
-	switch i {
-	case 1:
+	case "toggle":
 		if err := applyChange(catalogEdit{op: "automatic", enabled: !c.automatic}); err != nil {
 			showError(err)
 			return
@@ -58,7 +46,7 @@ func automaticMenu() {
 			message("自动场景", "已保存偏好。请在 F9 设置匹配条件并开启本次 Wi-Fi 读取。不会自动拨号。", 0x40)
 		}
 		return
-	case 2:
+	case "observe":
 		if message("读取已连接 Wi-Fi", "仅在面板可见且断开时，每 10 秒读取一次当前 Wi-Fi 名称。Windows 可能请求位置权限。命中后保存场景，不自动连接。关闭自动、切换配置库或退出后停止。", 0x134) {
 			wifi = wifiSession{armed: true}
 		}
@@ -74,7 +62,7 @@ func automaticMenu() {
 		showError(err)
 		return
 	}
-	if i == 3 {
+	if choice.op == "simulate" {
 		fields := []formField{{Label: "模拟 Wi-Fi 名称"}, {Label: "模拟出口地区（两位字母，可留空）"}}
 		if !editForm(tray.hwnd, "离线模拟", "仅模拟自动模式，输入不保存，不查询网络或切换场景。", fields) {
 			return
@@ -90,12 +78,12 @@ func automaticMenu() {
 			if result.Reason == "country" {
 				source = "出口地区"
 			}
-			text = source + " 匹配场景“" + c.scene(result.ID).name + "”。仅模拟，未切换。"
+			text = source + " 匹配场景“" + c.sceneLabel(c.scene(result.ID)) + "”。仅模拟，未切换。"
 		}
 		message("模拟结果", text, 0x40)
 		return
 	}
-	sc := c.scenes[i-5]
+	sc := choice.scene
 	var names, codes []string
 	for _, s := range p.scenes {
 		if s.ID == sc.id {
@@ -109,7 +97,11 @@ func automaticMenu() {
 	}
 	slices.Sort(codes)
 	fields := []formField{{Label: "Wi-Fi 名称（每行一个，区分大小写）", Value: strings.Join(names, "\r\n"), Multiline: true}, {Label: "地区（两位字母，逗号分隔，* 表示其他）", Value: strings.Join(codes, ", ")}}
-	for editForm(tray.hwnd, "匹配条件 · "+sc.name, "Wi-Fi 优先。地区目前仅供离线模拟。清空并保存可解除关联。", fields) {
+	for editForm(tray.hwnd, "匹配条件 · "+c.sceneLabel(sc), "Wi-Fi 优先。地区目前仅供离线模拟。清空并保存可解除关联。", fields) {
+		if tray.quitting || tray.catalog.revision != c.revision {
+			showError(errChanged)
+			return
+		}
 		err := applyChange(catalogEdit{op: "activation", id: sc.id, ssids: fields[0].Value, regions: fields[1].Value})
 		if err == nil {
 			return
@@ -123,4 +115,75 @@ func automaticMenu() {
 			return
 		}
 	}
+}
+
+func activationSearch(query string) string {
+	fields := []formField{{Label: "场景名称或来源", Value: query}}
+	if actionForm(tray.hwnd, "搜索自动场景", "用空格分隔关键词，不搜索 Wi-Fi 名称。", fields, "搜索") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
+func chooseActivation(c catalog, menu func([]menuItem) int, search func(string) string) sceneChoice {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && c.revision == tray.catalog.revision && phase == tray.phase && sample == previewOnly()
+	}
+	locked := !tray.canStart() || c.active == ""
+	toggle := "开启自动场景"
+	if c.automatic {
+		toggle = "关闭自动场景"
+	}
+	var all []memberChoice
+	conflicts := map[string]bool{}
+	for i, sc := range c.scenes {
+		all = append(all, memberChoice{sc.id, c.sceneLabel(sc), i + 1})
+		if sc.activation.conflicts > 0 {
+			conflicts[sc.id] = true
+		}
+	}
+	query, only := "", false
+	for current() {
+		rows := filterMembers(all, query, conflicts, only)
+		items := []menuItem{
+			{title: automaticStatus(), disabled: true},
+			{title: toggle, checked: c.automatic, disabled: locked},
+			{title: "本次打开期间读取已连接 Wi-Fi…", disabled: locked || sample || !c.automatic || !c.hasWifi || wifi.armed || phase != trayIdle},
+			{title: "离线模拟匹配…", disabled: len(all) == 0},
+			{title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
+			{title: "清除搜索", disabled: query == ""},
+			{title: fmt.Sprintf("仅看重复条件（%d 个场景）", len(conflicts)), checked: only, disabled: len(conflicts) == 0}, {},
+		}
+		start := len(items)
+		for _, row := range rows {
+			sc := c.scenes[row.ordinal-1]
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", row.ordinal, row.label, sc.activation.label()), checked: row.id == c.active, disabled: locked || c.mappings[row.id].remote})
+		}
+		if len(rows) == 0 {
+			items = append(items, menuItem{title: "没有匹配的场景", disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
+			break
+		}
+		if i >= start {
+			return sceneChoice{"edit", c.scenes[rows[i-start].ordinal-1]}
+		}
+		switch i {
+		case 1:
+			return sceneChoice{op: "toggle"}
+		case 2:
+			return sceneChoice{op: "observe"}
+		case 3:
+			return sceneChoice{op: "simulate"}
+		case 4:
+			query = search(query)
+		case 5:
+			query = ""
+		case 6:
+			only = !only
+		}
+	}
+	return sceneChoice{}
 }

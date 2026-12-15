@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -104,27 +105,33 @@ func editActivation(root editObject, p *config.Profile, src editSources, e catal
 	if i < 0 || src.remote(src.ScenarioSources[e.id]) {
 		return "", errors.New("仅可编辑本地场景的匹配条件")
 	}
-	taken := map[string]bool{}
-	for _, s := range p.Scenarios {
+	taken := map[string]int{}
+	for n, s := range p.Scenarios {
 		if s.ID != e.id {
 			for _, name := range s.MatchSSIDs {
-				taken[strings.TrimSpace(name)] = true
+				key := strings.TrimSpace(name)
+				if taken[key] == 0 {
+					taken[key] = n + 1
+				}
 			}
 		}
 	}
 	var names []string
-	for _, line := range strings.Split(e.ssids, "\n") {
+	for lineNo, line := range strings.Split(e.ssids, "\n") {
 		name := strings.TrimSpace(line)
 		if name == "" {
 			continue
 		}
 		if !utf8.ValidString(name) || len(name) > 32 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			return "", errors.New("Wi-Fi 名称无效或超过 32 字节")
+			return "", fmt.Errorf("Wi-Fi 第 %d 行名称无效或超过 32 字节", lineNo+1)
 		}
-		if taken[name] {
-			return "", errors.New("Wi-Fi 已关联其他场景或重复填写")
+		if owner := taken[name]; owner != 0 {
+			if owner == i+1 {
+				return "", fmt.Errorf("Wi-Fi 第 %d 行与本场景前面的名称重复", lineNo+1)
+			}
+			return "", fmt.Errorf("Wi-Fi 第 %d 行已关联场景 %d，请先在 F9 解除原关联", lineNo+1, owner)
 		}
-		taken[name] = true
+		taken[name] = i + 1
 		names = append(names, name)
 	}
 	meta, err := metadataFor(root)
@@ -136,12 +143,19 @@ func editActivation(root editObject, p *config.Profile, src editSources, e catal
 		return "", err
 	}
 	dropRegionOwner(regions, e.id)
-	for _, code := range strings.FieldsFunc(strings.ToUpper(e.regions), func(r rune) bool { return r == ',' || r == '，' || unicode.IsSpace(r) }) {
+	for pos, code := range strings.FieldsFunc(strings.ToUpper(e.regions), func(r rune) bool { return r == ',' || r == '，' || unicode.IsSpace(r) }) {
 		if code != "*" && !validRegion(code) {
 			return "", errors.New("地区请填写两位字母或 *")
 		}
-		if _, exists := regions[code]; exists {
-			return "", errors.New("地区已关联其他场景或重复填写")
+		if owner, exists := regions[code]; exists {
+			if owner == e.id {
+				return "", fmt.Errorf("地区第 %d 项与本场景前面的地区重复", pos+1)
+			}
+			n := slices.IndexFunc(p.Scenarios, func(sc config.Scenario) bool { return sc.ID == owner })
+			if n < 0 {
+				return "", fmt.Errorf("地区第 %d 项已关联不存在的场景", pos+1)
+			}
+			return "", fmt.Errorf("地区第 %d 项已关联场景 %d", pos+1, n+1)
 		}
 		regions[code] = e.id
 	}

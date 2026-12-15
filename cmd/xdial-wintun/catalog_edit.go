@@ -84,7 +84,8 @@ type editRecord struct {
 
 type editSources struct {
 	RuntimeMetadata struct {
-		Automatic bool `json:"mobile_automatic"`
+		Automatic bool            `json:"mobile_automatic"`
+		Regions   json.RawMessage `json:"wintun_region_scenarios"`
 	}
 	GroupSources map[string]struct {
 		ProfileID      string

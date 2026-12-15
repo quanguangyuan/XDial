@@ -80,7 +80,6 @@ func (c *catalog) projectRouting(src editSources, p *config.Profile) {
 	}
 	c.mappings = map[string]mappingRow{}
 	for _, sc := range p.Scenarios {
-		c.hasWifi = c.hasWifi || len(sc.MatchSSIDs) > 0
 		row := mappingRow{source: sourceNames[src.ScenarioSources[sc.ID]], remote: src.remote(src.ScenarioSources[sc.ID]), interleaved: len(sc.MatchOrder) > 0}
 		for _, b := range sc.Bindings {
 			row.bindings = append(row.bindings, bindingRow{b.RuleSetID, b.LineID, len(b.ConditionIDs)})
