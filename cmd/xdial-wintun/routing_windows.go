@@ -290,14 +290,17 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	query := ""
 	selectedOnly := false
 	filter := filterMembers
-	if options.reorder {
+	if options.replacement != "" {
+		verb = "更换"
+	}
+	if options.reorder || options.replacement != "" {
 		filter = filterNumberedRows
 	}
 	for {
 		rows := filter(all, query, chosen, selectedOnly)
 		var blocked []memberChoice
 		if showBlocked && !selectedOnly {
-			blocked = filterMembers(options.blocked, query, nil, false)
+			blocked = filter(options.blocked, query, nil, false)
 		}
 		confirm := fmt.Sprintf("确认%s %d 项", verb, len(chosen))
 		if options.copyTo != "" {
@@ -328,6 +331,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 				confirm = fmt.Sprintf("继续添加 %d 条映射… · %s", len(chosen), ruleScene)
 			}
 			empty = "没有匹配的规则"
+		}
+		if options.replacement != "" {
+			confirm = fmt.Sprintf("预览 %d 条映射改用 %s…", len(chosen), options.replacement)
+			empty = "没有匹配的引用"
 		}
 		full := options.keepOne && len(chosen) == len(all)
 		if full {

@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	sceneBindings                map[string][]bindingTarget
 	targetSourceID               string
 	targetGroupID                string
 	targetSceneID                string
@@ -174,6 +175,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "ruleOutlets":
+		return updateRuleOutlets(root, &p, sources, edit)
 	case "createSource":
 		if edit.id == "" || edit.id != sources.EditingProfileID || edit.index != len(sources.Profiles) {
 			return "", errChanged

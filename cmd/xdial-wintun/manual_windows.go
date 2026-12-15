@@ -45,7 +45,12 @@ func manualMenu() {
 	locked := !tray.canStart() || !r.editable
 	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}, {title: "复制手动规则…", disabled: locked}}
 	actions = append(actions, menuItem{title: "添加到场景映射…", disabled: !tray.canStart() || !r.enabled})
+	actions = append(actions, menuItem{title: "跨场景更换出口…", disabled: !tray.canStart() || r.refs == 0})
 	switch pick(actions) {
+	case 5:
+		changeRuleOutlets(c, r, pick, func(q string) string {
+			return numberedSearch(q, "搜索规则引用", "引用编号、场景或线路")
+		}, actionForm, message, changeOnce)
 	case 4:
 		addRuleMapping(c, r, pick, sceneSearch, actionForm, message, changeOnce)
 	case 0:
