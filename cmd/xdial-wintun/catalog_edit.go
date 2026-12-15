@@ -24,6 +24,7 @@ type catalogEdit struct {
 	domains, networks            string
 	op, id, name, server, lineID string
 	enabled, invert              bool
+	automaticGroup               bool
 	keepSelection                bool // create a scene without changing the active scene or automatic mode
 	ruleID                       string
 	previousLineID               string

@@ -202,3 +202,46 @@ func TestLineBrowserGroupFromLines(t *testing.T) {
 		t.Fatal("bad group")
 	}
 }
+
+func TestLineBrowserGroupAutomatic(t *testing.T) {
+	lib := routeFixture(t)
+	create := func(ids ...string) catalogEdit {
+		return catalogEdit{op: "groupFromLines", name: "Automatic", automaticGroup: true, memberIDs: ids}
+	}
+	editTestReject(t, lib, create())
+	invalid := create("q")
+	invalid.lineID = "q"
+	editTestReject(t, lib, invalid)
+	out := editTestApply(t, lib, create("p", "g"))
+	editTestPreserved(t, out)
+	after, err := projectLibrary(out)
+	if err != nil || len(after.groups) != 2 {
+		t.Fatal(err)
+	}
+	auto := after.groups[1]
+	if !auto.automatic || auto.selected != "" || auto.customURL || auto.interval != "" || !slices.Equal(auto.members, []string{"p", "g"}) || after.active != "a" || after.groups[0].selected != "p" || strings.Count(out, "group_url") != 1 {
+		t.Fatal("invalid automatic group")
+	}
+	editTestReject(t, out, catalogEdit{op: "addMember", id: "g", lineID: "direct"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: "g", lineID: "direct"})
+	lib = editTestApply(t, lib, catalogEdit{op: "groupFromLines", name: "Nested", lineID: "p", memberIDs: []string{"p", "g"}})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := c.groups[1].id
+	opts := c.memberChoices(groupRow{})
+	restricted := map[string]bool{"direct": true, "g": true, parent: true}
+	for _, r := range opts.available {
+		if opts.fixedOnly[r.id] != restricted[r.id] || strings.Contains(r.label, "仅限固定组") != restricted[r.id] {
+			t.Fatal(r.id)
+		}
+	}
+	for id := range restricted {
+		editTestReject(t, lib, create(id))
+		fixed := create(id)
+		fixed.automaticGroup = false
+		fixed.lineID = id
+		editTestApply(t, lib, fixed)
+	}
+}

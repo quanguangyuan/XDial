@@ -505,7 +505,7 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"save", "cancel", "stale", "online", "quit", "sample", "duplicate"} {
+	for _, mode := range []string{"save", "auto", "cancel", "stale", "online", "quit", "sample", "duplicate"} {
 		tray.catalog = c
 		tray.phase = trayIdle
 		tray.options.dir = ""
@@ -533,7 +533,7 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 			return "trojan"
 		}, func(_ uintptr, _, _ string, f []formField, _ string) bool {
 			forms++
-			if forms > 2 || !f[1].FilterNext || len(f[2].Choices) != 2 || !strings.Contains(f[2].Choices[0], "trojan") || !strings.Contains(f[2].Choices[1], "vmess") {
+			if forms > 2 || !f[1].FilterNext || len(f[2].Choices) != 3 || !strings.Contains(f[2].Choices[2], "自动选择") || !strings.Contains(f[2].Choices[0], "trojan") || !strings.Contains(f[2].Choices[1], "vmess") {
 				t.Fatal(mode)
 			}
 			if mode == "cancel" && forms == 2 {
@@ -541,10 +541,17 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 			}
 			f[0].Value = "New"
 			f[2].Selected = 1
+			if mode == "auto" {
+				f[2].Selected = 2
+			}
 			return true
 		}, func(body string) bool {
 			reviews++
-			if !strings.Contains(body, "固定出口 · F3") || !strings.Contains(body, "vmess") || strings.Contains(body, "SENSITIVE") {
+			wantNote := "固定出口 · F3"
+			if mode == "auto" {
+				wantNote = "保存不启动测速"
+			}
+			if !strings.Contains(body, wantNote) || !strings.Contains(body, "vmess") || strings.Contains(body, "SENSITIVE") {
 				t.Fatal(mode)
 			}
 			switch mode {
@@ -562,7 +569,11 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 			return true
 		}, func(e catalogEdit) error {
 			saves++
-			if e.op != "groupFromLines" || e.name != "New" || e.lineID != "q" || strings.Join(e.memberIDs, ",") != "p,q" {
+			wantLine := "q"
+			if mode == "auto" {
+				wantLine = ""
+			}
+			if e.op != "groupFromLines" || e.name != "New" || e.automaticGroup != (mode == "auto") || e.lineID != wantLine || strings.Join(e.memberIDs, ",") != "p,q" {
 				t.Fatal(mode)
 			}
 			if mode == "duplicate" && saves == 1 {
@@ -571,7 +582,7 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 			return nil
 		}, func(error) { reports++ })
 		want := 0
-		if mode == "save" {
+		if mode == "save" || mode == "auto" {
 			want = 1
 		}
 		if mode == "duplicate" {
@@ -583,5 +594,46 @@ func TestLineBrowserGroupCreationWindows(t *testing.T) {
 		if saves != want || reviews == 0 {
 			t.Fatal(mode)
 		}
+	}
+}
+
+func TestLineBrowserGroupDirectWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "addMember", id: "g", lineID: "direct"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.phase = trayIdle
+	tray.quitting = false
+	tray.catalog = c
+	step, forms := 0, 0
+	createLineGroup(c, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			if len(items) != 9 || !strings.Contains(items[8].title, "仅限固定组") {
+				t.Fatal(items)
+			}
+			return 3
+		case 3:
+			return 0
+		}
+		t.Fatal(step)
+		return -1
+	}, func(string) string { return "仅限固定组" }, func(_ uintptr, _, hint string, f []formField, _ string) bool {
+		forms++
+		if len(f[2].Choices) != 2 || !strings.Contains(hint, "只能使用固定出口") {
+			t.Fatal(hint)
+		}
+		f[0].Value = "New"
+		f[2].Selected = 2
+		return true
+	}, nil, nil, nil)
+	if forms != 1 {
+		t.Fatal(forms)
 	}
 }

@@ -124,10 +124,23 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 			}
 			order = append(order, l.ID)
 		}
-		if e.id != "" || !validGroupSelection(p, order, e.memberIDs) || !slices.Contains(e.memberIDs, e.lineID) {
+		if e.id != "" || !validGroupSelection(p, order, e.memberIDs) {
 			return "", errChanged
 		}
-		groups = append(groups, editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "type": editJSON(config.LineTypeSelector), "enabled": editJSON(true), "group_members": editJSON(e.memberIDs), "group_default": editJSON(e.lineID)})
+		next := editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "enabled": editJSON(true), "group_members": editJSON(e.memberIDs)}
+		if e.automaticGroup {
+			if e.lineID != "" {
+				return "", editInvalid
+			}
+			next["type"] = editJSON(config.LineTypeURLTest)
+		} else {
+			if !slices.Contains(e.memberIDs, e.lineID) {
+				return "", errChanged
+			}
+			next["type"] = editJSON(config.LineTypeSelector)
+			next["group_default"] = editJSON(e.lineID)
+		}
+		groups = append(groups, next)
 		root["groups"] = editJSON(groups)
 		return checkedResources(root)
 	}

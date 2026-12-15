@@ -373,7 +373,6 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 		return
 	}
 	opts := c.memberChoices(groupRow{})
-	opts.createGroup = true
 	ids := chooseGroupMembers(opts, func(items []menuItem) int {
 		if !current() {
 			return -1
@@ -387,31 +386,45 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 	if len(ids) == 0 || !current() {
 		return
 	}
-	labels := make([]string, 0, len(ids))
+	labels := make([]string, 0, len(ids)+1)
+	allowAuto := true
 	for _, r := range opts.available {
 		if len(labels) < len(ids) && r.id == ids[len(labels)] {
+			allowAuto = allowAuto && !opts.fixedOnly[r.id]
 			labels = append(labels, fmt.Sprintf("F3 第 %d 条 · %s", r.ordinal, r.label))
 		}
 	}
-	fields := []formField{{Label: "组名称"}, {Label: "搜索固定出口", FilterNext: true}, {Label: "固定出口", Choices: labels}}
-	hint := fmt.Sprintf("按 F3 原顺序加入 %d 项。仅创建本地组，不修改场景或启动测速。", len(ids))
+	hint := fmt.Sprintf("按 F3 原顺序加入 %d 项。", len(ids))
+	if allowAuto {
+		labels = append(labels, "自动选择（不指定固定出口）")
+		hint += "可搜索“自动选择”。保存不启动测速或切换场景。"
+	} else {
+		hint += "所选成员含直连，只能使用固定出口。保存不切换场景。"
+	}
+	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}}
 	for current() && form(tray.hwnd, "多选线路新建组", hint, fields, "核对") {
 		i := fields[2].Selected
-		if !current() || i < 0 || i >= len(ids) {
+		if !current() || i < 0 || i >= len(labels) {
 			return
 		}
 		if strings.TrimSpace(fields[0].Value) == "" {
 			report(errors.New("请填写线路组名称"))
 			continue
 		}
-		header := fmt.Sprintf("新建线路组“%s” · %d 项\n固定出口 · %s\n确认按以下顺序创建？\n", safeLabel(fields[0].Value), len(ids), labels[i])
+		draft := catalogEdit{op: "groupFromLines", name: fields[0].Value, memberIDs: ids, automaticGroup: i == len(ids)}
+		note := "自动选择 · 使用默认测速地址和间隔，保存不启动测速。"
+		if !draft.automaticGroup {
+			draft.lineID = ids[i]
+			note = "固定出口 · " + labels[i]
+		}
+		header := fmt.Sprintf("新建线路组“%s” · %d 项\n%s\n确认按以下顺序创建？\n", safeLabel(draft.name), len(ids), note)
 		if !confirm(memberReviewList(header, opts.available, ids)) {
 			continue
 		}
 		if !current() {
 			return
 		}
-		err := save(catalogEdit{op: "groupFromLines", name: fields[0].Value, memberIDs: ids, lineID: ids[i]})
+		err := save(draft)
 		if err == nil {
 			return
 		}

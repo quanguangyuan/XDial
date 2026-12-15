@@ -24,6 +24,7 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 
 type memberOptions struct {
 	createGroup        bool
+	fixedOnly          map[string]bool
 	copyTo             string
 	available, blocked []memberChoice
 	containsDirect     bool
@@ -55,6 +56,11 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 	}
 	containsDirect := membershipClosure(parents, direct...)
 	opts := memberOptions{containsDirect: containsDirect[g.id]}
+	if g.id == "" {
+		// F3 can still include Direct in a new fixed group.
+		opts.createGroup = true
+		opts.fixedOnly = containsDirect
+	}
 	if g.followed {
 		return opts
 	}
@@ -72,6 +78,9 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 			row.label += " · " + reason
 			opts.blocked = append(opts.blocked, row)
 		} else {
+			if opts.fixedOnly[l.id] {
+				row.label += " · 含直连，仅限固定组"
+			}
 			opts.available = append(opts.available, row)
 		}
 	}
