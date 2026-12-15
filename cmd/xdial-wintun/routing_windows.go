@@ -369,9 +369,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		}
 		e.op = []string{"setBinding", "bindingUp", "bindingDown", "removeBinding"}[a]
 		if a != 0 {
-			if message("修改映射", mappingConfirmation(scene, all, i, a), 0x134) && tray.catalog.revision == c.revision && tray.canStart() {
-				changeOnce(e)
-			}
+			confirmOutlet(c, e, mappingConfirmation(scene, all, i, a))
 			return
 		}
 	} else {

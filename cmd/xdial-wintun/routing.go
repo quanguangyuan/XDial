@@ -352,16 +352,9 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 			return "", errors.New("包含停用或不存在的规则，本次未添加")
 		}
 	case "setBindings", "removeBindings", "moveBinding":
-		if len(e.bindingTargets) == 0 {
-			return "", errors.New("请先选择映射")
-		}
-		seen := map[int]bool{}
-		for _, target := range e.bindingTargets {
-			j := target.index
-			if j < 0 || j >= len(rows) || seen[j] || sc.Bindings[j].RuleSetID != target.rule || sc.Bindings[j].LineID != target.line {
-				return "", errChanged
-			}
-			seen[j] = true
+		seen, err := checkedBindingTargets(sc.Bindings, e.bindingTargets)
+		if err != nil {
+			return "", err
 		}
 		if e.op == "moveBinding" {
 			// Both endpoints are pinned to their original rule and outlet above.
@@ -369,15 +362,7 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 				return "", editInvalid
 			}
 		} else if e.op == "removeBindings" {
-			// Filter once by original position. A repeated rule can have multiple
-			// condition rows, and deleting earlier rows must not shift later targets.
-			kept := make([]editObject, 0, len(rows)-len(seen))
-			for j, row := range rows {
-				if !seen[j] {
-					kept = append(kept, row)
-				}
-			}
-			rows = kept
+			rows = withoutBindings(rows, seen)
 		} else {
 			for j := range seen {
 				rows[j]["line_id"] = editJSON(e.lineID)
@@ -431,4 +416,30 @@ func chosenMembers(all []memberChoice, selection map[string]bool) []string {
 		}
 	}
 	return ids
+}
+
+// Both preview and save use original row numbers, including repeated rules.
+func checkedBindingTargets(rows []config.RuleBinding, targets []bindingTarget) (map[int]bool, error) {
+	if len(targets) == 0 {
+		return nil, errors.New("请先选择映射")
+	}
+	seen := make(map[int]bool, len(targets))
+	for _, t := range targets {
+		j := t.index
+		if j < 0 || j >= len(rows) || seen[j] || rows[j].RuleSetID != t.rule || rows[j].LineID != t.line {
+			return nil, errChanged
+		}
+		seen[j] = true
+	}
+	return seen, nil
+}
+
+func withoutBindings[T any](rows []T, removed map[int]bool) []T {
+	kept := make([]T, 0, len(rows)-len(removed))
+	for j, row := range rows {
+		if !removed[j] {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }

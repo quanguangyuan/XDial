@@ -48,3 +48,62 @@ func TestMappingBrowserVPNPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserVPNOrder(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"lines":[`, `"lines":[{"id":"second","enabled":true,"type":"vpn","vpn_server":"second.invalid"},{"id":"fallback","enabled":true,"type":"vpn","vpn_server":"fallback.invalid"},`, 1)
+	lib = strings.Replace(lib, `"id":"r","type":"manual","enabled":false`, `"id":"r","type":"manual","enabled":true`, 1)
+	first, second, last := bindingTarget{0, "one", "free"}, bindingTarget{1, "two", "second"}, bindingTarget{2, "r", "direct"}
+	for _, b := range []bindingTarget{first, second, last} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: b.rule, lineID: b.line})
+	}
+	check := func(src string, e catalogEdit, want string) {
+		t.Helper()
+		c, err := projectLibrary(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := c.proposedVPN(e)
+		if !ok || got != want {
+			t.Fatalf("%s: got %q, valid %t, want %q", e.op, got, ok, want)
+		}
+		rows := c.mappings["a"].bindings
+		if len(rows) != 3 || rows[0].line != "free" || rows[1].line != "second" || rows[2].line != "direct" {
+			t.Fatal("preview reordered source")
+		}
+		next, err := projectLibrary(editTestApply(t, src, e))
+		if err != nil || next.scene("a").vpnID != got {
+			t.Fatal(e.op, "preview differs from save", err)
+		}
+	}
+	check(lib, catalogEdit{op: "bindingDown", id: "a", index: 0, ruleID: "one", lineID: "free"}, "second")
+	check(lib, catalogEdit{op: "bindingUp", id: "a", index: 1, ruleID: "two", lineID: "second"}, "second")
+	check(lib, catalogEdit{op: "moveBinding", id: "a", bindingTargets: []bindingTarget{first, last}}, "second")
+	check(lib, catalogEdit{op: "moveBinding", id: "a", bindingTargets: []bindingTarget{last, first}}, "free")
+	remove := catalogEdit{op: "removeBinding", id: "a", ruleID: "one", lineID: "free"}
+	check(lib, remove, "second")
+	batch := catalogEdit{op: "removeBindings", id: "a", bindingTargets: []bindingTarget{second, first}}
+	check(lib, batch, "")
+	fallback := editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "direct", lineID: "fallback"})
+	check(fallback, batch, "fallback")
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []catalogEdit{
+		{op: "bindingUp", id: "a", ruleID: "one", lineID: "free"},
+		{op: "removeBinding", id: "a", index: 3, ruleID: "one", lineID: "free"},
+		{op: "removeBinding", id: "a", ruleID: "one", lineID: "second"},
+		{op: "removeBindings", id: "a", bindingTargets: []bindingTarget{second, second}},
+		{op: "moveBinding", id: "a", bindingTargets: []bindingTarget{first, {2, "r", "free"}}},
+	} {
+		if _, ok := c.vpnPreview(e); ok {
+			t.Fatal("invalid preview", e.op)
+		}
+	}
+	m := c.mappings["a"]
+	m.interleaved = true
+	c.mappings["a"] = m
+	if _, ok := c.vpnPreview(batch); ok {
+		t.Fatal("interleaved deletion preview")
+	}
+}

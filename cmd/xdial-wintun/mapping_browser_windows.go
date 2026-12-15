@@ -78,7 +78,7 @@ func mappingConfirmation(scene string, all []memberChoice, i, action int) string
 		}
 		text += fmt.Sprintf("与完整列表第 %d 条交换顺序？\n%s", j+1, all[j].label)
 	}
-	return text + "\n\n修改可能改变规则优先级和下次单目标拨号使用的 VPN。"
+	return text + "\n\n修改可能改变规则优先级。"
 }
 
 func chooseMappingMove(c catalog, sc sceneRow, all []memberChoice, from int, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
@@ -86,12 +86,17 @@ func chooseMappingMove(c catalog, sc sceneRow, all []memberChoice, from int, men
 	if m.remote || m.interleaved || len(all) != len(m.bindings) || len(all) < 2 || from < 0 || from >= len(all) {
 		return catalogEdit{}, false
 	}
-	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "仅保存配置，可能改变规则优先级和下次单目标拨号使用的 VPN。", menu, search, confirm)
+	target := func(j int) bindingTarget { b := m.bindings[j]; return bindingTarget{j, b.rule, b.line} }
+	var move catalogEdit
+	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "可能改变规则优先级。", menu, search, func(j int, body string) bool {
+		move = catalogEdit{op: "moveBinding", id: sc.id, bindingTargets: []bindingTarget{target(from), target(j)}}
+		preview, ok := c.vpnPreview(move)
+		return ok && confirm(body+"\n\n"+preview)
+	})
 	if to < 0 {
 		return catalogEdit{}, false
 	}
-	target := func(j int) bindingTarget { b := m.bindings[j]; return bindingTarget{j, b.rule, b.line} }
-	return catalogEdit{op: "moveBinding", id: sc.id, bindingTargets: []bindingTarget{target(from), target(to)}}, true
+	return move, true
 }
 
 func inspectMapping(c catalog, sc sceneRow, index int, menu func([]menuItem) int, search func(string) string) lineUse {

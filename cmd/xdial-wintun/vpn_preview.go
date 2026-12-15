@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/kafeifei/xdial/core/config"
 )
@@ -14,9 +15,16 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 	if sc.id == "" || m.remote {
 		return "", false
 	}
-	target := c.line(e.lineID)
-	if !target.enabled || target.emptyGroup {
-		return "", false
+	switch e.op {
+	case "defaultOutlet", "setBinding", "setBindings", "addBinding", "addBindings":
+		target := c.line(e.lineID)
+		if !target.enabled || target.emptyGroup {
+			return "", false
+		}
+	default:
+		if m.interleaved {
+			return "", false
+		}
 	}
 	s := config.Scenario{ID: sc.id, DefaultLineID: sc.defaultID}
 	for _, b := range m.bindings {
@@ -33,15 +41,31 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 			return "", false
 		}
 		s.Bindings[e.index].LineID = e.lineID
-	case "setBindings":
-		if len(e.bindingTargets) == 0 {
+	case "bindingUp", "bindingDown", "removeBinding":
+		if e.index < 0 || e.index >= len(s.Bindings) || s.Bindings[e.index].RuleSetID != e.ruleID || s.Bindings[e.index].LineID != e.lineID {
 			return "", false
 		}
-		for _, t := range e.bindingTargets {
-			if t.index < 0 || t.index >= len(s.Bindings) || s.Bindings[t.index].RuleSetID != t.rule || s.Bindings[t.index].LineID != t.line {
+		if e.op == "removeBinding" {
+			s.Bindings = slices.Delete(s.Bindings, e.index, e.index+1)
+		} else if !moveOne(s.Bindings, e.index, e.op == "bindingUp") {
+			return "", false
+		}
+	case "setBindings", "removeBindings", "moveBinding":
+		seen, err := checkedBindingTargets(s.Bindings, e.bindingTargets)
+		if err != nil {
+			return "", false
+		}
+		switch e.op {
+		case "removeBindings":
+			s.Bindings = withoutBindings(s.Bindings, seen)
+		case "moveBinding":
+			if len(e.bindingTargets) != 2 || !moveTo(s.Bindings, e.bindingTargets[0].index, e.bindingTargets[1].index) {
 				return "", false
 			}
-			s.Bindings[t.index].LineID = e.lineID
+		default:
+			for j := range seen {
+				s.Bindings[j].LineID = e.lineID
+			}
 		}
 	case "addBinding", "addBindings":
 		if m.interleaved {

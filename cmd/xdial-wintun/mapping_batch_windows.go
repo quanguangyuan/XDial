@@ -60,7 +60,11 @@ func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]me
 				}
 			}
 			if removing {
-				if !confirmRemoval(mappingRemovalSummary(c.sceneLabel(sc), all, targets)) {
+				preview, ok := c.vpnPreview(catalogEdit{op: "removeBindings", id: sc.id, bindingTargets: targets})
+				if !ok {
+					return nil
+				}
+				if !confirmRemoval(mappingRemovalSummary(c.sceneLabel(sc), all, targets) + "\n\n" + preview) {
 					only, query = true, ""
 					continue
 				}
@@ -153,7 +157,7 @@ func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTa
 	if len(targets) == len(all) {
 		body.WriteString("\n\n将清空此场景的映射，保留默认出口。")
 	}
-	body.WriteString("\n\n保留共享规则、线路和其他场景。仅保存配置，可能改变下次拨号使用的 VPN。")
+	body.WriteString("\n\n保留共享规则、线路和其他场景。")
 	return body.String()
 }
 

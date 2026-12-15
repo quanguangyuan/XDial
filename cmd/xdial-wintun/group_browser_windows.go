@@ -68,7 +68,7 @@ func chooseMemberMove(c catalog, g groupRow, all []memberChoice, from int, menu 
 	if !g.automatic {
 		note = "固定出口不变 · " + c.line(g.selected).label()
 	}
-	to := chooseMovePosition(c, all, from, "线路组“"+groupTitle(c.line(g.id))+"”", note, menu, search, confirm)
+	to := chooseMovePosition(c, all, from, "线路组“"+groupTitle(c.line(g.id))+"”", note, menu, search, func(_ int, body string) bool { return confirm(body) })
 	if to < 0 {
 		return catalogEdit{}, false
 	}

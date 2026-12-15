@@ -100,7 +100,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 	saved := tray
 	defer func() { tray = saved }()
 	sc := sceneRow{id: "s", name: "Sample"}
-	c := catalog{}
+	c := catalog{scenes: []sceneRow{sc}}
 	m := mappingRow{bindings: []bindingRow{{"r", "east", 1}, {"x", "west", 0}, {"r", "north", 1}}}
 	c.mappings = map[string]mappingRow{"s": m}
 	tray.catalog = c
@@ -132,7 +132,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 		return -1
 	}, func(string) string { return "Match" }, func(body string) bool {
 		reviews++
-		if !strings.Contains(body, "3. Match north") || strings.Contains(body, "Middle") || !strings.Contains(body, "保留 1 条") {
+		if !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "3. Match north") || strings.Contains(body, "Middle") || !strings.Contains(body, "保留 1 条") {
 			t.Fatal(body)
 		}
 		return reviews == 2
@@ -219,7 +219,7 @@ func TestTrayMappingMove(t *testing.T) {
 	saved := tray
 	defer func() { tray = saved }()
 	sc := sceneRow{id: "s"}
-	c := catalog{}
+	c := catalog{scenes: []sceneRow{sc}}
 	c.mappings = map[string]mappingRow{"s": {bindings: []bindingRow{{"r", "east", 1}, {"x", "west", 0}, {"r", "north", 1}}}}
 	tray.catalog = c
 	tray.phase = trayIdle
@@ -239,7 +239,7 @@ func TestTrayMappingMove(t *testing.T) {
 		return 3
 	}, func(string) string { return "last" }, func(body string) bool {
 		checks++
-		if !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
+		if !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
 			t.Fatal(body)
 		}
 		return checks == 2
