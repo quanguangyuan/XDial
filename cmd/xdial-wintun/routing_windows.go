@@ -189,6 +189,10 @@ func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search
 }
 
 func reviewGroupMembers(options memberOptions, menu func([]menuItem) int, search func(string) string, confirmSelection func([]string) bool) []string {
+	return reviewBatch(options, menu, search, confirmSelection, "")
+}
+
+func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(string) string, confirmSelection func([]string) bool, ruleScene string) []string {
 	all := options.available
 	showBlocked := options.removal || len(all) == 0
 	verb := "添加"
@@ -205,6 +209,11 @@ func reviewGroupMembers(options memberOptions, menu func([]menuItem) int, search
 			blocked = filterMembers(options.blocked, query, nil, false)
 		}
 		confirm := fmt.Sprintf("确认%s %d 项", verb, len(chosen))
+		empty := "没有匹配的成员"
+		if ruleScene != "" {
+			confirm = fmt.Sprintf("为 %d 条规则选择出口… · %s", len(chosen), ruleScene)
+			empty = "没有匹配的规则"
+		}
 		full := options.keepOne && len(chosen) == len(all)
 		if full {
 			confirm = "使用中的组至少保留一项"
@@ -226,7 +235,7 @@ func reviewGroupMembers(options memberOptions, menu func([]menuItem) int, search
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), disabled: true})
 		}
 		if len(rows)+len(blocked) == 0 {
-			items = append(items, menuItem{title: "没有匹配的成员", disabled: true})
+			items = append(items, menuItem{title: empty, disabled: true})
 		}
 		i := menu(items)
 		if i < 0 || i >= len(items) || items[i].disabled {
@@ -289,6 +298,10 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 	}
 	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
+		return
+	}
+	if i == len(all)+3 {
+		addMappingBatch(c, sc)
 		return
 	}
 	if i == len(all)+2 {

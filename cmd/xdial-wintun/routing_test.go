@@ -512,3 +512,63 @@ func TestRouteBatchRemoveMappings(t *testing.T) {
 	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
 	editTestReject(t, interleavedFixture(t), remove(bindingTarget{0, "one", "direct"}, bindingTarget{1, "r", "other"}))
 }
+
+func TestRouteBatchAddMappings(t *testing.T) {
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "g"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	add := func(ids ...string) catalogEdit {
+		return catalogEdit{op: "addBindings", id: "b", lineID: "free", ruleIDs: ids}
+	}
+	change := add("two", "one")
+	off := change
+	off.lineID = "off"
+	bound := change
+	bound.id = "a"
+	for _, e := range []catalogEdit{add(), add("one", "unknown"), add("two", "two"), add("two", "r"), off, bound} {
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("invalid batch saved")
+		}
+	}
+	if _, err = c.commit(store, change, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if data, err := store.Text(); err != nil || data != lib {
+		t.Fatal("partial append")
+	}
+	if _, err = c.commit(store, change, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, change, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale batch")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	after, err := projectLibrary(data)
+	if err != nil || !slices.Equal(c.mappings["a"].bindings, after.mappings["a"].bindings) || !slices.Equal(after.mappings["b"].bindings, []bindingRow{{"r", "other", 0}, {"one", "free", 0}, {"two", "free", 0}}) {
+		t.Fatal("wrong scene or order", err)
+	}
+	if after.active != c.active || after.automatic != c.automatic || after.scene("b").defaultID != c.scene("b").defaultID || after.line("free").refs != 2 || after.rules[0].refs != 2 {
+		t.Fatal("changed selection or incorrect references")
+	}
+	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
+	editTestReject(t, interleavedFixture(t), add("two"))
+}

@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	ruleIDs                      []string
 	bindingTargets               []bindingTarget
 	timing                       groupTiming
 	memberIDs                    []string
@@ -148,7 +149,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return editManualRule(root, &p, sources, edit)
 	case "group", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
-	case "select", "scene", "removeScene", "addBinding", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown":
+	case "select", "scene", "removeScene", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown":
 		if edit.op == "select" {
 			apply = config.ApplyProfileLibrarySelection
 		} else if edit.id != "" && sources.remote(sources.ScenarioSources[edit.id]) {

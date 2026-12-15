@@ -163,3 +163,85 @@ func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTa
 	body.WriteString("\n\n保留共享规则、线路和其他场景。仅保存配置，可能改变下次拨号使用的 VPN。")
 	return body.String()
 }
+
+func chooseRulesForBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search func(string) string) []string {
+	m, ok := c.mappings[sc.id]
+	if !ok || m.remote || m.interleaved {
+		return nil
+	}
+	var options memberOptions
+	for _, v := range c.ruleChoices(sc.id) {
+		row := memberChoice{v.rule.id, v.rule.label, v.ordinal}
+		if v.available() {
+			options.available = append(options.available, row)
+		} else {
+			if v.boundAt > 0 {
+				row.label += fmt.Sprintf(" · 已绑定到第 %d 条映射", v.boundAt)
+			}
+			options.blocked = append(options.blocked, row)
+		}
+	}
+	sample := previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
+	return reviewBatch(options, func(items []menuItem) int {
+		if !current() {
+			return -1
+		}
+		i := menu(items)
+		if !current() {
+			return -1
+		}
+		return i
+	}, search, nil, c.sceneLabel(sc))
+}
+
+func addMappingBatch(c catalog, sc sceneRow) {
+	ids := chooseRulesForBatch(c, sc, pick, ruleSearch)
+	if len(ids) == 0 {
+		return
+	}
+	outlets := c.outletChoices("")
+	if len(outlets) == 0 {
+		message("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
+		return
+	}
+	scene := c.sceneLabel(sc)
+	fields := outletFields(formField{Label: "场景", Value: scene, ReadOnly: true}, "统一出口", outlets, "", false)
+	if !actionForm(tray.hwnd, "批量添加映射", fmt.Sprintf("已选 %d 条规则，将按 F8 顺序追加到已有映射之后。", len(ids)), fields, "下一步") {
+		return
+	}
+	j := fields[2].Selected
+	if j < 0 || j >= len(outlets) {
+		return
+	}
+	target := outlets[j]
+	chosen := map[string]bool{}
+	for _, id := range ids {
+		chosen[id] = true
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, "场景“%s”将追加 %d 条映射，统一使用 %d. %s。\n", scene, len(ids), target.ordinal, target.label)
+	n := 0
+	for i, r := range c.rules {
+		if !chosen[r.id] {
+			continue
+		}
+		if n == 8 {
+			fmt.Fprintf(&body, "\n另有 %d 条", len(ids)-n)
+			break
+		}
+		n++
+		fmt.Fprintf(&body, "\n映射 %d · 规则 %d · %s", len(c.mappings[sc.id].bindings)+n, i+1, r.label)
+	}
+	body.WriteString("\n\n已有映射优先，默认出口不变。仅保存配置，可能改变下次拨号使用的 VPN。确认添加？")
+	if !message("批量添加映射", body.String(), 0x134) || tray.quitting || !tray.canStart() {
+		return
+	}
+	if tray.catalog.revision != c.revision {
+		showError(errChanged)
+		return
+	}
+	changeOnce(catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ids, lineID: target.id})
+}

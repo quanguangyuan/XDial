@@ -253,23 +253,49 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 	if len(rows) != len(sc.Bindings) {
 		return "", editInvalid
 	}
+	adding := e.op == "addBinding" || e.op == "addBindings"
 	batch := e.op == "setBindings" || e.op == "removeBindings"
-	if e.op != "addBinding" && !batch && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
+	if !adding && !batch && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
 		return "", errors.New("规则映射已变化")
 	}
-	if e.op == "addBinding" || e.op == "setBinding" || e.op == "setBindings" {
+	if adding || e.op == "setBinding" || e.op == "setBindings" {
 		target := p.FindLine(e.lineID)
 		if !selectable(target) {
 			return "", errors.New("请选择已启用的线路或非空组")
 		}
 	}
 	switch e.op {
-	case "addBinding":
-		r := p.FindRuleSet(e.ruleID)
-		if r == nil || !r.Enabled || slices.ContainsFunc(sc.Bindings, func(b config.RuleBinding) bool { return b.RuleSetID == e.ruleID }) {
-			return "", errors.New("请选择尚未绑定的启用规则")
+	case "addBinding", "addBindings":
+		ids := e.ruleIDs
+		if e.op == "addBinding" {
+			ids = []string{e.ruleID}
 		}
-		rows = append(rows, editObject{"rule_set_id": editJSON(e.ruleID), "line_id": editJSON(e.lineID)})
+		if len(ids) == 0 {
+			return "", errors.New("请先选择规则")
+		}
+		wanted := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			if id == "" || wanted[id] {
+				return "", errors.New("规则重复或无效")
+			}
+			wanted[id] = true
+		}
+		for _, b := range sc.Bindings {
+			if wanted[b.RuleSetID] {
+				return "", errors.New("规则已绑定，请重新选择")
+			}
+		}
+		// Append in F8 order regardless of click order. Keep all existing rows
+		// ahead of the new bindings and validate the resulting library once.
+		for _, r := range p.RuleSets {
+			if wanted[r.ID] && r.Enabled {
+				rows = append(rows, editObject{"rule_set_id": editJSON(r.ID), "line_id": editJSON(e.lineID)})
+				delete(wanted, r.ID)
+			}
+		}
+		if len(wanted) > 0 {
+			return "", errors.New("包含停用或不存在的规则，本次未添加")
+		}
 	case "setBindings", "removeBindings":
 		if len(e.bindingTargets) == 0 {
 			return "", errors.New("请先选择映射")

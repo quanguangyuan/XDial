@@ -17,10 +17,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 		if step == 1 {
 			return 1
 		}
-		if step != 2 || len(items) != 7 || !strings.HasPrefix(items[6].title, "3.") {
+		if step != 2 || len(items) != 8 || !strings.HasPrefix(items[7].title, "3.") {
 			t.Fatal(items)
 		}
-		return 6
+		return 7
 	}, func(string) string { return "last" })
 	if i != 2 {
 		t.Fatal(i)
@@ -32,10 +32,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
 		t.Fatal("add in interleaved mode")
 	}
-	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 6 }, nil) != -1 {
+	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 7 }, nil) != -1 {
 		t.Fatal("locked edit")
 	}
-	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 6 }, nil) != -1 {
+	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 7 }, nil) != -1 {
 		t.Fatal("stale choice")
 	}
 }
@@ -161,4 +161,56 @@ func TestTrayMappingRemoval(t *testing.T) {
 	m.interleaved = true
 	c.mappings["s"] = m
 	pickBindingBatch(c, sc, all, func([]menuItem) int { t.Fatal("interleaved removal"); return -1 }, nil, func(string) bool { return true })
+}
+
+func TestTrayBatchAddMappings(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleBrowserFixture()
+	sc := sceneRow{id: "a", name: "Test"}
+	tray.catalog = c
+	tray.phase = trayIdle
+	if chooseMapping(c, nil, "test", false, false, func([]menuItem) int { return 6 }, nil) != 3 {
+		t.Fatal("empty scene cannot add")
+	}
+	if chooseMapping(c, nil, "test", false, true, func([]menuItem) int { return 6 }, nil) != -1 {
+		t.Fatal("interleaved add")
+	}
+	step := 0
+	ids := chooseRulesForBatch(c, sc, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 8
+		case 2:
+			return 1
+		case 3:
+			return 6
+		case 4:
+			if len(items) != 9 || !items[8].disabled || !strings.Contains(items[8].title, "已停用") {
+				t.Fatal(items)
+			}
+			return 3
+		case 5:
+			return 2
+		case 6:
+			if len(items) != 9 || !items[7].checked || !items[8].checked {
+				t.Fatal(items)
+			}
+			return 0
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, func(string) string { return "West" })
+	if len(ids) != 2 || ids[0] != "west" || ids[1] != "unused" {
+		t.Fatal(ids)
+	}
+	if chooseRulesForBatch(c, sc, func([]menuItem) int { tray.catalog.revision[0]++; return 3 }, nil) != nil {
+		t.Fatal("stale batch")
+	}
+	tray.catalog = c
+	for _, m := range []mappingRow{{remote: true}, {interleaved: true}} {
+		c.mappings["a"] = m
+		chooseRulesForBatch(c, sc, func([]menuItem) int { t.Fatal("locked edit"); return -1 }, nil)
+	}
 }
