@@ -452,7 +452,7 @@ func TestTrayFixedGroupChoice(t *testing.T) {
 		tray.phase = trayIdle
 		tray.quitting = false
 		step, checks, saves := 0, 0, 0
-		editLineGroup(c, target, true, func(items []menuItem) int {
+		editLineGroup(c, target, fixGroupOutlet, func(items []menuItem) int {
 			step++
 			if step == 1 {
 				if len(items) != 6 || items[5].disabled {
@@ -467,7 +467,7 @@ func TestTrayFixedGroupChoice(t *testing.T) {
 				return -1
 			}
 			return 4
-		}, func(string) string { return "North" }, func(body string) bool {
+		}, func(string) string { return "North" }, nil, func(body string) bool {
 			checks++
 			if !strings.Contains(body, "River") || !strings.Contains(body, "原固定出口") || strings.Contains(body, ".invalid") {
 				t.Fatal(body)
@@ -795,5 +795,90 @@ func TestLineBrowserIndirectReferencesWindows(t *testing.T) {
 	}, nil, nil)
 	if step != 3 {
 		t.Fatal(step)
+	}
+}
+
+func TestLineBrowserReplaceMemberWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c := groupBrowserFixture(t)
+	target := filterMembers(c.lineChoices(), "River", nil, false)[0]
+	if a := lineActions(c.line(target.id), false); len(a) != 9 || a[8].disabled || !strings.Contains(a[8].title, "替换组成员") {
+		t.Fatal(a)
+	}
+	for _, mode := range []string{"save", "back", "cancel", "stale", "quit", "online", "sample"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		step, checks, saves := 0, 0, 0
+		editLineGroup(c, target, replaceGroupMember, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if len(items) != 7 || !items[4].disabled || !strings.Contains(items[4].title, "空组") || items[5].disabled || !items[6].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			case 2:
+				if len(items) != 5 || !strings.HasPrefix(items[4].title, "2.") {
+					t.Fatal(items)
+				}
+				return 4
+			case 3:
+				if !strings.Contains(items[0].title, "F5 第 2 组") {
+					t.Fatal(items)
+				}
+				return 1
+			case 4, 5:
+				if mode == "back" && step == 5 && len(items) == 5 && !items[2].disabled {
+					return -1
+				}
+				if len(items) != 4 || items[2].disabled || items[3].disabled || !strings.Contains(items[3].title, "vmess") {
+					t.Fatal(items)
+				}
+				if mode == "back" || step == 5 && mode == "cancel" {
+					return -1
+				}
+				return 3
+			case 6:
+				if mode == "cancel" && len(items) == 5 && !items[2].disabled {
+					return -1
+				}
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(string) string { return "自动选择" }, func(string) string { return "vmess" }, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "保留自动选择") || !strings.Contains(body, "River") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "replaceMember" || e.previousLineID != "q" || e.id != "auto" || e.index != 0 || e.lineID != "p" {
+				t.Fatal(mode)
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if saves != want {
+			t.Fatal(mode, saves)
+		}
 	}
 }

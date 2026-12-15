@@ -89,23 +89,51 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 	if g.followed || index < 0 || index >= len(g.members) || len(available) == 0 {
 		return catalogEdit{}, false
 	}
+	title := fmt.Sprintf("%s · 第 %d 个成员 · %s", groupTitle(c.line(g.id)), index+1, c.line(g.members[index]).label())
+	rows := make([]memberChoice, len(available))
+	for i, row := range available {
+		row.label = fmt.Sprintf("F3 第 %d 条 · %s", row.ordinal, row.label)
+		rows[i] = row
+	}
+	return pickReplacement(title, "搜索替换线路或组", rows, c, menu, search, confirm, func(target memberChoice) (catalogEdit, string, bool) { return c.memberReplacementDraft(g, index, target) })
+}
+
+// F3 fixes the incoming line. F5 fixes the old slot. Both paths review and
+// save the same edit using the original member index and ID.
+func chooseReplacementSlot(c catalog, g groupRow, number int, target memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	title := fmt.Sprintf("F5 第 %d 组 · %s · 替换为 F3 第 %d 条 · %s", number, groupTitle(c.line(g.id)), target.ordinal, c.line(target.id).label())
+	labels := map[string]string{}
+	for _, l := range c.lines {
+		labels[l.id] = l.label()
+	}
+	var rows []memberChoice
+	for i, id := range g.members {
+		label := fmt.Sprintf("第 %d 个成员 · %s", i+1, labels[id])
+		if !g.automatic && g.selected == id {
+			label += " · 当前固定出口"
+		}
+		rows = append(rows, memberChoice{id, label, i + 1})
+	}
+	return pickReplacement(title, "搜索要替换的成员", rows, c, menu, search, confirm, func(row memberChoice) (catalogEdit, string, bool) {
+		return c.memberReplacementDraft(g, row.ordinal-1, target)
+	})
+}
+
+func pickReplacement(title, prompt string, available []memberChoice, c catalog, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, draft func(memberChoice) (catalogEdit, string, bool)) (catalogEdit, bool) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
-	old := g.members[index]
-	title := fmt.Sprintf("%s · 第 %d 个成员 · %s", groupTitle(c.line(g.id)), index+1, c.line(old).label())
-	note := c.memberChangeImpact(g, []string{old}, true)
 	query := ""
 	for current() {
 		rows := filterMembers(available, query, nil, false)
-		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("搜索替换线路或组…（%d/%d）", len(rows), len(available))}, {title: "清除搜索", disabled: query == ""}}
+		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("%s…（%d/%d）", prompt, len(rows), len(available))}, {title: "清除搜索", disabled: query == ""}}
 		start := len(items)
 		for _, r := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("F3 第 %d 条 · %s", r.ordinal, r.label)})
+			items = append(items, menuItem{title: r.label})
 		}
 		if len(rows) == 0 {
-			items = append(items, menuItem{title: "没有匹配的线路或组", disabled: true})
+			items = append(items, menuItem{title: "没有匹配的结果", disabled: true})
 		}
 		i := menu(items)
 		if !current() || i < 0 || i >= len(items) || items[i].disabled {
@@ -119,15 +147,17 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 			query = ""
 			continue
 		}
-		target := rows[i-start]
-		body := fmt.Sprintf("%s\n替换为 %s\n\n%s\n其他成员位置不变，原线路或组仍保留。确认替换？", title, items[i].title, note)
+		edit, body, ok := draft(rows[i-start])
+		if !ok {
+			break
+		}
 		if !confirm(body) {
 			continue
 		}
-		if !current() {
-			break
+		if current() {
+			return edit, true
 		}
-		return catalogEdit{op: "replaceMember", id: g.id, previousLineID: old, index: index, lineID: target.id}, true
+		break
 	}
 	return catalogEdit{}, false
 }

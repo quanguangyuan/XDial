@@ -208,3 +208,16 @@ func (c catalog) groupOutletChoice(id string) (memberChoice, bool) {
 	}
 	return memberChoice{}, false
 }
+
+func (c catalog) memberReplacementDraft(g groupRow, index int, target memberChoice) (catalogEdit, string, bool) {
+	if g.followed || index < 0 || index >= len(g.members) || target.ordinal < 1 || target.ordinal > len(c.lines) || c.lines[target.ordinal-1].id != target.id {
+		return catalogEdit{}, "", false
+	}
+	n := slices.IndexFunc(c.groups, func(row groupRow) bool { return row.id == g.id })
+	if n < 0 || !slices.ContainsFunc(c.memberChoices(g).available, func(row memberChoice) bool { return row.id == target.id }) {
+		return catalogEdit{}, "", false
+	}
+	old := g.members[index]
+	body := fmt.Sprintf("F5 第 %d 组 · %s · 第 %d 个成员 · %s\n替换为 F3 第 %d 条 · %s\n\n%s\n其他成员位置不变，原线路或组仍保留。确认替换？", n+1, groupTitle(c.line(g.id)), index+1, c.line(old).label(), target.ordinal, c.line(target.id).label(), c.memberChangeImpact(g, []string{old}, true))
+	return catalogEdit{op: "replaceMember", id: g.id, previousLineID: old, index: index, lineID: target.id}, body, true
+}

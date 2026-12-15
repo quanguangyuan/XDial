@@ -451,3 +451,49 @@ func TestGroupBrowserSceneLinks(t *testing.T) {
 		t.Fatal(uses[8])
 	}
 }
+
+func TestGroupBrowserReplacementDraft(t *testing.T) {
+	lib, c := lineBrowserGroupFixture(t)
+	choice := func(c catalog, id string) memberChoice {
+		for _, r := range c.lineChoices() {
+			if r.id == id {
+				return r
+			}
+		}
+		t.Fatal(id)
+		return memberChoice{}
+	}
+	for i, part := range []string{"固定出口将同步", "备用成员"} {
+		e, body, ok := c.memberReplacementDraft(c.groups[1], i, choice(c, "direct"))
+		if !ok || !strings.Contains(body, part) || !strings.Contains(body, "F5 第 2 组") || !strings.Contains(body, "F2 第 1 项") || strings.Contains(body, "SENSITIVE") {
+			t.Fatal(body)
+		}
+		after, err := projectLibrary(editTestApply(t, lib, e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := after.groups[1]
+		if g.members[i] != "direct" || g.members[1-i] != c.groups[1].members[1-i] || g.selected != g.members[0] || after.scene("a").defaultID != "g" {
+			t.Fatal(g)
+		}
+	}
+	for _, id := range []string{"parent", "g", "p", "q", "free", "off"} {
+		if _, _, ok := c.memberReplacementDraft(c.groups[1], 0, choice(c, id)); ok {
+			t.Fatal(id)
+		}
+	}
+	c = groupBrowserFixture(t)
+	for i, g := range c.groups {
+		if _, _, ok := c.memberReplacementDraft(g, 0, choice(c, "direct")); ok {
+			t.Fatal(i)
+		}
+	}
+	e, body, ok := c.memberReplacementDraft(c.groups[1], 0, choice(c, "p"))
+	if !ok || !strings.Contains(body, "保留自动选择") {
+		t.Fatal(body)
+	}
+	after, err := projectLibrary(editTestApply(t, groupBrowserLibrary(t), e))
+	if err != nil || !after.groups[1].automatic || !slices.Equal(after.groups[1].members, []string{"p"}) {
+		t.Fatal(err)
+	}
+}

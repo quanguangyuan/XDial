@@ -109,10 +109,15 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				showVPNForm(l)
 			}
 			return
+		case 8:
+			if !locked {
+				editLineGroup(c, rows[i-start], replaceGroupMember, menu, groupSearch, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) }, changeOnce)
+			}
+			return
 		case 7:
 			if memberType(l.kind) {
 				if !locked && tray.phase == phase && sample == previewOnly() {
-					editLineGroup(c, rows[i-start], true, menu, groupSearch, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
+					editLineGroup(c, rows[i-start], fixGroupOutlet, menu, groupSearch, nil, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
 				}
 				return
 			}
@@ -131,7 +136,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	}
 	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路批量添加规则映射…", disabled: !l.canStartScene()}, menuItem{title: "将已有映射改用此线路…", disabled: !l.canStartScene()})
 	if memberType(l.kind) {
-		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()})
+		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路替换组成员…", disabled: !l.canStartScene()})
 	} else if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
@@ -281,10 +286,18 @@ func replaceLineMappings(c catalog, target memberChoice, menu func([]menuItem) i
 }
 
 func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
-	editLineGroup(c, target, false, menu, search, confirm, save)
+	editLineGroup(c, target, appendGroupMember, menu, search, nil, confirm, save)
 }
 
-func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+type lineGroupAction int
+
+const (
+	appendGroupMember lineGroupAction = iota
+	fixGroupOutlet
+	replaceGroupMember
+)
+
+func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu func([]menuItem) int, search, searchMember func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
@@ -299,11 +312,19 @@ func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuI
 	var all []memberChoice
 	var blocked map[string]string
 	action := "加入线路组"
-	if fixed {
+	if mode == fixGroupOutlet {
 		action = "设为固定出口"
 		all, blocked = c.fixedDestinations(l.id)
 	} else {
 		all, blocked = c.memberDestinations(l)
+		if mode == replaceGroupMember {
+			action = "用此线路替换组成员"
+			for _, g := range c.groups {
+				if len(g.members) == 0 && blocked[g.id] == "" {
+					blocked[g.id] = "空组没有可替换成员"
+				}
+			}
+		}
 	}
 	query := ""
 	for current() {
@@ -322,7 +343,7 @@ func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuI
 			hint := "没有匹配的线路组"
 			if len(all) == 0 {
 				hint = "请先用 F5 新建线路组"
-				if fixed {
+				if mode == fixGroupOutlet {
 					hint = "此线路还不是任何组的直接成员"
 				}
 			}
@@ -342,7 +363,17 @@ func editLineGroup(c catalog, target memberChoice, fixed bool, menu func([]menuI
 		}
 		r := rows[i-start]
 		g := c.groups[r.ordinal-1]
-		if fixed {
+		if mode == replaceGroupMember {
+			edit, ok := chooseReplacementSlot(c, g, r.ordinal, target, menu, searchMember, confirm)
+			if !ok {
+				continue
+			}
+			if current() {
+				save(edit)
+			}
+			return
+		}
+		if mode == fixGroupOutlet {
 			edit, body, ok := c.fixedOutletDraft(target, r)
 			if !ok {
 				return
