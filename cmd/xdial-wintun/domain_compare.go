@@ -8,10 +8,10 @@ import (
 	"github.com/kafeifei/xdial/core/config"
 )
 
-var errCompareInput = errors.New("请填写一个域名和一个私网 IPv4 地址，不含端口、路径或网段长度。")
+var errCompareInput = errors.New("请填写一个或两个不同的域名和一个私网 IPv4 地址，不含端口、路径或网段长度。")
 
 // The temporary host is metadata only. Never resolve, persist or echo it.
-func (c catalog) compareDomain(lib, id, host, ip string) (string, error) {
+func (c catalog) compareDomain(lib, id, host, ip, other string) (string, error) {
 	if err := c.checkSnapshot(lib); err != nil {
 		return "", err
 	}
@@ -19,9 +19,19 @@ func (c catalog) compareDomain(lib, id, host, ip string) (string, error) {
 	if err != nil || !addr.Is4() || !addr.IsPrivate() {
 		return "", errCompareInput
 	}
-	host = strings.TrimSpace(host)
-	names, err := manualTokens(host, false)
-	if err != nil || len(names) != 1 || strings.ContainsAny(host, " ,，\r\n\t") {
+	names := []string{host}
+	if strings.TrimSpace(other) != "" {
+		names = append(names, other)
+	}
+	for i, input := range names {
+		input = strings.TrimSpace(input)
+		parsed, err := manualTokens(input, false)
+		if err != nil || len(parsed) != 1 || strings.ContainsAny(input, " ,，\r\n\t") {
+			return "", errCompareInput
+		}
+		names[i] = parsed[0]
+	}
+	if len(names) == 2 && names[0] == names[1] {
 		return "", errCompareInput
 	}
 	target := netip.PrefixFrom(addr, 32)
@@ -39,20 +49,40 @@ func (c catalog) compareDomain(lib, id, host, ip string) (string, error) {
 		return "", err
 	}
 	count := len(p.ActiveScenario().Bindings)
-	named, err := matchPreview(cfg, target, count, names[0])
-	if err != nil {
-		return "", err
-	}
 	plain, err := matchPreview(cfg, target, count, "")
 	if err != nil {
 		return "", err
 	}
-	summary := "是否识别到域名不影响此目标的出口。"
+	var body strings.Builder
+	body.WriteString("能识别域名（如 HTTP Host、TLS SNI）\n")
+	var firstVPN bool
+	for i, name := range names {
+		named, err := matchPreview(cfg, target, count, name)
+		if err != nil {
+			return "", err
+		}
+		if i == 0 {
+			firstVPN = named.vpn
+		}
+		if len(names) == 2 {
+			body.WriteString([]string{"域名 A · ", "域名 B · "}[i])
+		}
+		body.WriteString(named.text + "\n" + fallbackSummary(named, plain) + "\n\n")
+		if i == 1 && firstVPN != named.vpn {
+			body.WriteString("同一 IP 的两个域名出口不同，仅凭 IP 无法区分。\n\n")
+		}
+	}
+	body.WriteString("未识别到域名（含首包不完整或超时），仅有相同 IP\n" + plain.text + "\n\n仅按 F6 顺序模拟，直连按阻断处理。实际拨号尚不支持域名规则。")
+	return body.String(), nil
+}
+
+func fallbackSummary(named, plain previewOutcome) string {
 	switch {
 	case named.vpn && !plain.vpn:
-		summary = "未识别到域名时，此目标将从走 VPN 变为阻断。"
+		return "未识别到域名时，从走 VPN 变为阻断。"
 	case !named.vpn && plain.vpn:
-		summary = "注意，未识别到域名时，此目标将从阻断变为走 VPN。请检查 IP 规则和默认出口。"
+		return "注意，未识别到域名时，从阻断变为走 VPN。请检查 IP 规则和默认出口。"
+	default:
+		return "是否识别到域名不影响此目标的出口。"
 	}
-	return summary + "\n\n能识别域名（如 HTTP Host、TLS SNI）\n" + named.text + "\n\n未识别到域名（含首包不完整或超时），仅有相同 IP\n" + plain.text + "\n\n仅按 F6 顺序模拟，直连按阻断处理。实际拨号尚不支持域名规则。", nil
 }

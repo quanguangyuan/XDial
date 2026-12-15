@@ -239,12 +239,12 @@ func showScenarioPlan() {
 		return
 	}
 	if compare {
-		fields := []formField{{Label: "测试域名", Value: "app.example.invalid"}, {Label: "测试私网 IPv4 地址", Value: "10.1.2.3"}}
+		fields := []formField{{Label: "测试域名 A", Value: "app.example.invalid"}, {Label: "测试私网 IPv4 地址", Value: "10.1.2.3"}, {Label: "同一 IP 的域名 B（可选）"}}
 		if tray.options.target.IsValid() {
 			fields[1].Value = tray.options.target.Addr().String()
 		}
 		for actionForm(tray.hwnd, "域名与 IP 对比", "仅内存计算，不解析域名，不保存输入，不改变连接。", fields, "对比") {
-			body, e := c.compareDomain(lib, c.scenes[i].id, fields[0].Value, fields[1].Value)
+			body, e := c.compareDomain(lib, c.scenes[i].id, fields[0].Value, fields[1].Value, fields[2].Value)
 			if e != nil {
 				showError(e)
 				if e == errCompareInput {
