@@ -245,3 +245,74 @@ func TestLineBrowserGroupAutomatic(t *testing.T) {
 		editTestApply(t, lib, fixed)
 	}
 }
+
+func TestLineBrowserGroupScene(t *testing.T) {
+	lib := editTestApply(t, interleavedFixture(t), catalogEdit{op: "defaultOutlet", id: "b", lineID: "free", previousLineID: "direct"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := catalogEdit{op: "groupFromLines", targetSceneID: "b", previousLineID: "free", memberIDs: []string{"p", "q"}, lineID: "q", name: "New"}
+	preview := catalogEdit{op: "newGroupOutlet", id: "b", previousLineID: "free"}
+	if body, ok := c.vpnPreview(preview); !ok || !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "Free") || strings.Contains(body, ".invalid") {
+		t.Fatal("fallback preview")
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	bad := e
+	bad.previousLineID = "direct"
+	if _, err = c.commit(store, bad, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal(err)
+	}
+	bad = e
+	bad.targetSceneID = "unknown"
+	if _, err = c.commit(store, bad, trayView{}); err == nil {
+		t.Fatal("missing target")
+	}
+	if text, err := store.Text(); err != nil || text != lib {
+		t.Fatal("partial group saved")
+	}
+	if _, err = c.commit(store, e, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, out)
+	after, err := projectLibrary(out)
+	if err != nil || len(after.groups) != 2 {
+		t.Fatal(err)
+	}
+	g := after.groups[1]
+	if !g.referenced || g.selected != "q" || after.scene("b").defaultID != g.id || after.scene("b").vpnID != "" || after.scene("a").defaultID != c.scene("a").defaultID || after.active != c.active || after.automatic != c.automatic || !after.mappings["b"].interleaved || !slices.Equal(after.mappings["b"].bindings, c.mappings["b"].bindings) {
+		t.Fatal("unexpected scene change")
+	}
+	e.automaticGroup = true
+	e.lineID = ""
+	auto, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil || !auto.groups[1].automatic || auto.scene("b").defaultID != auto.groups[1].id {
+		t.Fatal("auto group")
+	}
+	remote := strings.Replace(lib, `"name":"Local"`, `"name":"Local","source":{}`, 1)
+	editTestReject(t, remote, e)
+	c.scenes[0].subscriptionDefault = true
+	if rows := c.localGroupTargets(); len(rows) != 1 || rows[0].ordinal != 2 || rows[0].id != "b" {
+		t.Fatal("subscription default")
+	}
+	c.mappings["b"] = mappingRow{remote: true}
+	if len(c.localGroupTargets()) != 0 {
+		t.Fatal("remote")
+	}
+}

@@ -401,7 +401,12 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 	} else {
 		hint += "所选成员含直连，只能使用固定出口。保存不切换场景。"
 	}
-	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}}
+	scenes := c.localGroupTargets()
+	targets := []string{"仅建组，不修改场景"}
+	for _, r := range scenes {
+		targets = append(targets, fmt.Sprintf("F2 第 %d 项 · %s", r.ordinal, r.label))
+	}
+	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}, {Label: "设为场景默认出口（可选）", Choices: targets}}
 	for current() && form(tray.hwnd, "多选线路新建组", hint, fields, "核对") {
 		i := fields[2].Selected
 		if !current() || i < 0 || i >= len(labels) {
@@ -417,8 +422,25 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 			draft.lineID = ids[i]
 			note = "固定出口 · " + labels[i]
 		}
-		header := fmt.Sprintf("新建线路组“%s” · %d 项\n%s\n确认按以下顺序创建？\n", safeLabel(draft.name), len(ids), note)
-		if !confirm(memberReviewList(header, opts.available, ids)) {
+		target := fields[3].Selected
+		if target < 0 || target >= len(targets) {
+			return
+		}
+		header := fmt.Sprintf("新建线路组“%s” · %d 项\n%s\n", safeLabel(draft.name), len(ids), note)
+		body := memberReviewList(header, opts.available, ids)
+		if target == 0 {
+			body += "\n\n仅建组，不修改场景。确认创建？"
+		} else {
+			sc := c.scene(scenes[target-1].id)
+			draft.targetSceneID = sc.id
+			draft.previousLineID = sc.defaultID
+			preview, ok := c.vpnPreview(catalogEdit{op: "newGroupOutlet", id: sc.id, previousLineID: sc.defaultID})
+			if !ok {
+				return
+			}
+			body += fmt.Sprintf("\n\n%s\n新默认出口 · %s\n保留规则映射及自动场景设置。\n%s", targets[target], safeLabel(draft.name), preview)
+		}
+		if !confirm(body) {
 			continue
 		}
 		if !current() {

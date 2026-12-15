@@ -24,6 +24,11 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 		return "", false
 	}
 	switch e.op {
+	case "newGroupOutlet":
+		// A newly created group cannot itself be a single-target VPN.
+		if sc.subscriptionDefault || sc.defaultID != e.previousLineID {
+			return "", false
+		}
 	case "scene", "defaultOutlet", "setBinding", "setBindings", "addBinding", "addBindings":
 		target := c.line(e.lineID)
 		if !target.enabled || target.emptyGroup {
@@ -39,6 +44,8 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 		s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: b.rule, LineID: b.line})
 	}
 	switch e.op {
+	case "newGroupOutlet":
+		s.DefaultLineID = ""
 	case "scene", "defaultOutlet":
 		if sc.subscriptionDefault || sc.defaultID != e.previousLineID {
 			return "", false

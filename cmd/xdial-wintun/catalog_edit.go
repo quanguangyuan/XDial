@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	targetSceneID                string
 	ruleIDs                      []string
 	bindingTargets               []bindingTarget
 	timing                       groupTiming

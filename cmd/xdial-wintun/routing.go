@@ -127,7 +127,8 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		if e.id != "" || !validGroupSelection(p, order, e.memberIDs) {
 			return "", errChanged
 		}
-		next := editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "enabled": editJSON(true), "group_members": editJSON(e.memberIDs)}
+		groupID := editNewID("group-")
+		next := editObject{"id": editJSON(groupID), "name": editJSON(e.name), "enabled": editJSON(true), "group_members": editJSON(e.memberIDs)}
 		if e.automaticGroup {
 			if e.lineID != "" {
 				return "", editInvalid
@@ -142,7 +143,12 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		}
 		groups = append(groups, next)
 		root["groups"] = editJSON(groups)
-		return checkedResources(root)
+		// Validate both changes in memory. Only the final library reaches Store.Save.
+		nextLibrary, err := checkedResources(root)
+		if err != nil || e.targetSceneID == "" {
+			return nextLibrary, err
+		}
+		return editLibrary(nextLibrary, catalogEdit{op: "defaultOutlet", id: e.targetSceneID, previousLineID: e.previousLineID, lineID: groupID})
 	}
 	if e.op == "group" && e.id == "" {
 		groups = append(groups, editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "type": editJSON(config.LineTypeSelector), "enabled": editJSON(true), "group_members": editJSON([]string{})})

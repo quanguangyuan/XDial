@@ -637,3 +637,65 @@ func TestLineBrowserGroupDirectWindows(t *testing.T) {
 		t.Fatal(forms)
 	}
 }
+
+func TestLineBrowserGroupSceneWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"none", "bind", "cancel", "stale", "invalid"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		step, forms, saves := 0, 0, 0
+		createLineGroup(c, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 7
+			}
+			return 0
+		}, nil, func(_ uintptr, _, _ string, f []formField, _ string) bool {
+			forms++
+			if forms == 2 {
+				return false
+			}
+			if len(f) != 4 || f[3].Selected != 0 || !strings.Contains(f[3].Choices[0], "仅建组") || !strings.Contains(f[3].Choices[2], "F2 第 2 项") {
+				t.Fatal(mode)
+			}
+			f[0].Value = "New"
+			if mode != "none" {
+				f[3].Selected = 2
+			}
+			if mode == "invalid" {
+				f[3].Selected = 3
+			}
+			return true
+		}, func(body string) bool {
+			if mode == "none" {
+				return strings.Contains(body, "不修改场景")
+			}
+			if mode == "invalid" || !strings.Contains(body, "F2 第 2 项") || !strings.Contains(body, "新默认出口 · New") || !strings.Contains(body, "无可拨 VPN") || strings.Contains(body, ".invalid") {
+				t.Fatal(body)
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) error {
+			saves++
+			if mode == "bind" && (e.targetSceneID != "b" || e.previousLineID != "direct") || mode == "none" && e.targetSceneID != "" {
+				t.Fatal(mode)
+			}
+			return nil
+		}, nil)
+		want := 0
+		if mode == "bind" || mode == "none" {
+			want = 1
+		}
+		if saves != want {
+			t.Fatal(mode, saves)
+		}
+	}
+}

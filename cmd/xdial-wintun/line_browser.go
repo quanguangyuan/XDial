@@ -119,3 +119,17 @@ func (c catalog) sceneOutletChange(sceneID, lineID string) (catalogEdit, string,
 	body := fmt.Sprintf("F2 第 %d 项 · %s\n原默认出口　%s\n新默认出口　%s\n保留 %d 条规则映射和自动选择设置。", sceneNumber, c.sceneLabel(sc), label(sc.defaultID), label(lineID), sc.bindings)
 	return e, body, true
 }
+
+func (c catalog) localGroupTargets() []memberChoice {
+	rows := c.sceneChoices()
+	targets := rows[:0]
+	for i, r := range rows {
+		if !c.mappings[r.id].remote && !c.scenes[i].subscriptionDefault {
+			if r.id == c.active {
+				r.label = "当前场景 · " + r.label
+			}
+			targets = append(targets, r)
+		}
+	}
+	return targets
+}
