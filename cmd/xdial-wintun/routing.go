@@ -189,7 +189,21 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 			delete(lines, id)
 		}
 		group["group_members"] = editJSON(append(slices.Clone(members), ids...))
-	case "memberUp", "memberDown", "removeMember":
+	case "removeMember", "removeMembers":
+		ids := e.memberIDs
+		if e.op == "removeMember" {
+			ids = []string{e.lineID}
+		}
+		kept, err := remainingMembers(line, ids, editReferenced(p, src.Profiles, e.id))
+		if err != nil {
+			return "", err
+		}
+		if len(kept) == 0 {
+			delete(group, "group_default")
+			group["type"] = editJSON(config.LineTypeSelector)
+		}
+		group["group_members"] = editJSON(kept)
+	case "memberUp", "memberDown":
 		if j < 0 {
 			return "", errors.New("成员不存在")
 		}
@@ -198,25 +212,11 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		if selected == "" && line.Type == config.LineTypeSelector {
 			selected = members[0]
 		}
-		if e.op == "removeMember" {
-			if selected == e.lineID && len(members) > 1 {
-				return "", errors.New("请先选择其他成员")
-			}
-			if len(members) == 1 && editReferenced(p, src.Profiles, e.id) {
-				return "", errors.New("使用中的组不能移除最后一项")
-			}
-			members = slices.Delete(members, j, j+1)
-			if len(members) == 0 {
-				delete(group, "group_default")
-				group["type"] = editJSON(config.LineTypeSelector)
-			}
-		} else {
-			if !moveOne(members, j, e.op == "memberUp") {
-				return "", errors.New("无法移动此成员")
-			}
-			if selected != "" {
-				group["group_default"] = editJSON(selected)
-			}
+		if !moveOne(members, j, e.op == "memberUp") {
+			return "", errors.New("无法移动此成员")
+		}
+		if selected != "" {
+			group["group_default"] = editJSON(selected)
 		}
 		group["group_members"] = editJSON(members)
 	default:

@@ -292,3 +292,75 @@ func TestRouteMemberPreflight(t *testing.T) {
 		t.Fatal("restriction persisted after changing ancestor to fixed")
 	}
 }
+
+func TestRouteBatchRemove(t *testing.T) {
+	lib := routeFixture(t)
+	lib = strings.Replace(lib, "\"lines\":[", "\"lines\":[{\"id\":\"z\",\"type\":\"trojan\",\"enabled\":true},", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addMembers", id: "g", memberIDs: []string{"z", "direct"}})
+	remove := func(ids ...string) catalogEdit { return catalogEdit{op: "removeMembers", id: "g", memberIDs: ids} }
+	editTestReject(t, lib, remove("p", "z"))
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []catalogEdit{remove(), remove("z", "q"), remove("z", "z"), remove("z", "missing"), remove("p", "z", "q", "direct")} {
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("invalid removal accepted")
+		}
+	}
+	batch := remove("z", "p")
+	if _, err = c.commit(store, batch, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if data, e := store.Text(); e != nil || data != lib {
+		t.Fatal("partial removal")
+	}
+	if _, err = c.commit(store, batch, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, batch, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale batch")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := editTestProfile(t, data)
+	g := p.FindLine("g")
+	if !slices.Equal(g.GroupMembers, []string{"q", "direct"}) || g.GroupDefault != "q" || p.FindLine("z") == nil || p.FindLine("p") == nil || !strings.Contains(data, "9007199254740993") || !strings.Contains(data, "test.invalid/SENSITIVE") {
+		t.Fatal("lost order, selection, lines or metadata")
+	}
+}
+
+func TestRouteBatchRemoveProtection(t *testing.T) {
+	lib := routeFixture(t)
+	batch := catalogEdit{op: "removeMembers", id: "g", memberIDs: []string{"q", "p"}}
+	sub := strings.Replace(lib, "\"profiles\":[", "\"groupSources\":{\"g\":{\"profileID\":\"local\",\"followsMembers\":true,\"sourceMembers\":[\"p\",\"q\"]}},\"profiles\":[", 1)
+	editTestReject(t, sub, catalogEdit{op: "removeMembers", id: "g", memberIDs: []string{"q"}})
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+	referenced := editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "g"})
+	editTestReject(t, referenced, batch)
+	kept := editTestApply(t, referenced, catalogEdit{op: "removeMembers", id: "g", memberIDs: []string{"p"}})
+	if editTestProfile(t, kept).FindLine("g").Type != config.LineTypeURLTest {
+		t.Fatal("lost automatic mode")
+	}
+	draft := editTestApply(t, lib, batch)
+	g := editTestProfile(t, draft).FindLine("g")
+	if len(g.GroupMembers) != 0 || g.GroupDefault != "" || g.Type != config.LineTypeSelector {
+		t.Fatal("expected empty draft")
+	}
+}

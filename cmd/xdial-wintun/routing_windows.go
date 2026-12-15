@@ -75,7 +75,8 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			{title: "整组测速范围（仅预览）…"},
 			{title: "当前列表测速范围（仅预览）…"},
 			{title: "本组单条出口预览…"},
-			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))}, {},
+			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))},
+			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -114,6 +115,15 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
+		case 11:
+			ids := reviewGroupMembers(removalChoices(g, all), pick, memberSearch, func(ids []string) bool {
+				return message("批量移除成员", removalConfirmation(groupTitle(c.line(g.id)), all, ids), 0x134)
+			})
+			if len(ids) == 0 {
+				continue
+			}
+			e.op = "removeMembers"
+			e.memberIDs = ids
 		case 10:
 			use := chooseLineUse(c, c.line(g.id), pick)
 			if use.kind != "" {
@@ -142,6 +152,9 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			if action == 3 && !message("移除成员", "从组中移除“"+c.line(e.lineID).name+"”？原线路将保留。", 0x134) {
 				return
 			}
+		}
+		if tray.quitting || tray.phase != phase || c.revision != tray.catalog.revision {
+			return
 		}
 		changeOnce(e)
 		return
@@ -172,8 +185,16 @@ func addGroupMembers(c catalog, g groupRow, choices memberOptions) {
 }
 
 func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search func(string) string) []string {
+	return reviewGroupMembers(options, menu, search, nil)
+}
+
+func reviewGroupMembers(options memberOptions, menu func([]menuItem) int, search func(string) string, confirmSelection func([]string) bool) []string {
 	all := options.available
-	showBlocked := len(all) == 0
+	showBlocked := options.removal || len(all) == 0
+	verb := "添加"
+	if options.removal {
+		verb = "移除"
+	}
 	chosen := map[string]bool{}
 	query := ""
 	selectedOnly := false
@@ -183,14 +204,19 @@ func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search
 		if showBlocked && !selectedOnly {
 			blocked = filterMembers(options.blocked, query, nil, false)
 		}
+		confirm := fmt.Sprintf("确认%s %d 项", verb, len(chosen))
+		full := options.keepOne && len(chosen) == len(all)
+		if full {
+			confirm = "使用中的组至少保留一项"
+		}
 		items := []menuItem{
-			{title: fmt.Sprintf("确认添加 %d 项", len(chosen)), disabled: len(chosen) == 0},
+			{title: confirm, disabled: len(chosen) == 0 || full},
 			{title: fmt.Sprintf("搜索…（可选 %d/%d）", len(rows), len(all))},
 			{title: "仅看已选", checked: selectedOnly},
 			{title: "全选当前结果", disabled: len(rows) == 0 || selectedOnly},
 			{title: "清空全部选择", disabled: len(chosen) == 0},
 			{title: "取消"},
-			{title: fmt.Sprintf("显示不可添加的原因（%d 项）", len(options.blocked)), checked: showBlocked && !selectedOnly, disabled: selectedOnly || len(options.blocked) == 0},
+			{title: fmt.Sprintf("显示不可%s的原因（%d 项）", verb, len(options.blocked)), checked: showBlocked && !selectedOnly, disabled: selectedOnly || len(options.blocked) == 0},
 		}
 		start := len(items)
 		for _, v := range rows {
@@ -210,7 +236,12 @@ func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search
 		case 6:
 			showBlocked = !showBlocked
 		case 0:
-			return chosenMembers(all, chosen)
+			ids := chosenMembers(all, chosen)
+			if confirmSelection == nil || confirmSelection(ids) {
+				return ids
+			}
+			selectedOnly = true
+			query = ""
 		case 1:
 			query = search(query)
 		case 2:

@@ -100,3 +100,59 @@ func TestRouteMemberMenuUnavailable(t *testing.T) {
 		t.Fatal("blocked member selected")
 	}
 }
+
+func TestRouteRemoveMenu(t *testing.T) {
+	all := []memberChoice{{"a", "First", 1}, {"b", "Second", 2}, {"c", "Third", 3}}
+	opts := removalChoices(groupRow{selected: "b", referenced: true}, all)
+	if len(opts.blocked) != 1 || opts.blocked[0].id != "b" {
+		t.Fatal(opts)
+	}
+	step, reviews := 0, 0
+	ids := reviewGroupMembers(opts, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			if !items[9].disabled {
+				t.Fatal(items)
+			}
+			return 1
+		case 2:
+			return 3
+		case 3:
+			return 1
+		case 4:
+			return 3
+		case 5:
+			return 0
+		case 6:
+			if !items[2].checked || len(items) != 9 || !items[7].checked || !items[8].checked {
+				t.Fatal(items)
+			}
+			return 0
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, func(q string) string {
+		if q == "" {
+			return "Third"
+		}
+		return "First"
+	}, func(ids []string) bool { reviews++; return reviews == 2 })
+	if !slices.Equal(ids, []string{"a", "c"}) || reviews != 2 {
+		t.Fatal(ids)
+	}
+	opts = removalChoices(groupRow{automatic: true, referenced: true}, all)
+	step = 0
+	if chooseGroupMembers(opts, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 3
+		}
+		if !items[0].disabled {
+			t.Fatal("empty referenced group")
+		}
+		return 0
+	}, nil) != nil {
+		t.Fatal("accepted empty group")
+	}
+}

@@ -21,6 +21,7 @@ func parentClosure(parents map[string][]string, seeds ...string) map[string]bool
 type memberOptions struct {
 	available, blocked []memberChoice
 	containsDirect     bool
+	removal, keepOne   bool
 }
 
 // This is a menu preflight. The complete edited library still goes through
