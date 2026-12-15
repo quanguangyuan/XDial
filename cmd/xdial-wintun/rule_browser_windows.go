@@ -32,7 +32,7 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 			{title: toggle, checked: limited},
 		}
 		if !mapping {
-			items = append(items, menuItem{title: "新建手动规则…", disabled: c.remoteEditor || !tray.canStart()})
+			items = append(items, menuItem{title: "新建手动规则…", disabled: !tray.canStart()})
 		}
 		items = append(items, menuItem{})
 		start := len(items)
@@ -60,7 +60,7 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 		case 3:
 			limited = !limited
 		case 4:
-			return ruleRow{}, !mapping && tray.canStart() && !c.remoteEditor
+			return ruleRow{}, !mapping && tray.canStart()
 		default:
 			return rows[i-start].rule, true
 		}

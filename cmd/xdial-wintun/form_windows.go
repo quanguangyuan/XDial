@@ -11,7 +11,7 @@ const (
 	formSave      = 1 // IDOK
 	formCancel    = 2 // IDCANCEL
 	formFirst     = 100
-	maxFormFields = 5
+	maxFormFields = 6
 )
 
 // The tray thread runs one modal dialog at a time. Reuse a single callback

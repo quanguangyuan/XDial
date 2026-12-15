@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -77,35 +76,23 @@ func manualMenu() {
 func manualForm(e catalogEdit, refs int) {
 	title := "编辑手动规则"
 	if e.id == "" {
-		title = "新建手动规则 · " + tray.catalog.editor
+		title = "新建手动规则"
 	}
 	fields := manualFields(e, refs)
 	hint := "每行一项或用逗号分隔。保存后用 F6 绑定场景，F7 预览。"
 	if refs > 0 {
 		hint = fmt.Sprintf("已有 %d 处引用，修改会影响相关场景。每行一项或用逗号分隔。", refs)
 	}
-	for editForm(tray.hwnd, title, hint, fields) {
+	resourceForm(e, title, hint, fields, func(e *catalogEdit, fields []formField) bool {
 		if fields[3].Selected < 0 || fields[4].Selected < 0 || fields[4].Selected > 1 {
-			return
+			return false
 		}
 		e.name = strings.TrimSpace(fields[0].Value)
-		e.domains = fields[1].Value
-		e.networks = fields[2].Value
+		e.domains, e.networks = fields[1].Value, fields[2].Value
 		e.enabled = fields[3].Selected == 0
 		e.invert = fields[4].Selected == 1
-		err := applyChange(e)
-		if err == nil {
-			return
-		}
-		showError(err)
-		if errors.Is(err, errChanged) {
-			reloadCatalog()
-			return
-		}
-		if errors.Is(err, errLocked) {
-			return
-		}
-	}
+		return true
+	}, editForm, applyChange, showError)
 }
 
 func manualFields(e catalogEdit, refs int) []formField {

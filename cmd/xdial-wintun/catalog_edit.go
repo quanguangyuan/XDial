@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	targetSourceID               string
 	targetGroupID                string
 	targetSceneID                string
 	ruleIDs                      []string
@@ -146,6 +147,22 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		edit.name = strings.TrimSpace(edit.name)
 		if edit.name == "" {
 			return "", errors.New("请填写名称")
+		}
+	}
+	// Stage the editor switch before deriving runtime ownership. The caller
+	// saves only the final library, so invalid input cannot change the editor.
+	if edit.targetSourceID != "" {
+		if edit.id != "" || (edit.op != "vpn" && edit.op != "manualRule") || edit.index < 0 || edit.index >= len(sources.Profiles) {
+			return "", errChanged
+		}
+		dest := sources.Profiles[edit.index]
+		if dest.ID != edit.targetSourceID || dest.Source != nil {
+			return "", errChanged
+		}
+		if dest.ID != sources.EditingProfileID {
+			root["editingProfileID"] = editJSON(dest.ID)
+			edit.targetSourceID = ""
+			return editLibrary(string(editJSON(root)), edit)
 		}
 	}
 	apply := config.ApplyProfileLibraryRuntime

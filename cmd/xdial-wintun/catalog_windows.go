@@ -214,7 +214,7 @@ func showVPNForm(l lineRow) {
 	hint := "仅支持主机名或 IPv4，可附端口。每次登录手动输入账号。"
 	disabled := 0
 	if l.id == "" {
-		title = "新增 VPN 线路 · " + tray.catalog.editor
+		title = "新增 VPN 线路"
 	} else if !l.enabled {
 		disabled = 1
 	}
@@ -222,20 +222,13 @@ func showVPNForm(l lineRow) {
 		hint = "线路已有账号，服务器地址只读。要更换地址，请新增线路。"
 	}
 	fields := []formField{{Label: "线路名称", Value: l.name}, {Label: "服务器", Value: l.server, ReadOnly: l.protected}, {Label: "状态", Choices: []string{"启用", "停用"}, Selected: disabled}}
-	for editForm(tray.hwnd, title, hint, fields) {
+	resourceForm(catalogEdit{op: "vpn", id: l.id}, title, hint, fields, func(e *catalogEdit, fields []formField) bool {
 		if fields[2].Selected < 0 {
-			return
+			return false
 		}
-		e := applyChange(catalogEdit{op: "vpn", id: l.id, name: fields[0].Value, server: fields[1].Value, enabled: fields[2].Selected == 0})
-		if e == nil {
-			return
-		}
-		showError(e)
-		if errors.Is(e, errChanged) {
-			reloadCatalog()
-			return
-		}
-	}
+		e.name, e.server, e.enabled = fields[0].Value, fields[1].Value, fields[2].Selected == 0
+		return true
+	}, editForm, applyChange, showError)
 }
 func showSceneForm(sc sceneRow) {
 	c := tray.catalog

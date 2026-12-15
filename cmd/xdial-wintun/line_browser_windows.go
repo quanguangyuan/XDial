@@ -25,7 +25,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			{title: title, disabled: true},
 			{title: fmt.Sprintf("搜索线路…（%d/%d）", len(rows), len(all))},
 			{title: "清除搜索", disabled: query == ""},
-			{title: "新增 VPN 线路…", disabled: locked || c.remoteEditor},
+			{title: "新增 VPN 线路…", disabled: locked},
 			{title: "全部线路测速范围（仅预览）…"},
 			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0},
 			{title: "多选线路新建组…", disabled: locked || len(all) == 0},
