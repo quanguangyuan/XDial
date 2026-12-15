@@ -16,6 +16,9 @@ const trayMessage = 0x8001
 
 var tray struct {
 	trayView
+	catalog                             catalog
+	sample                              string
+	previewLocked                       bool
 	session                             traySession
 	options                             trayOptions
 	hwnd, idleIcon, onlineIcon, restart uintptr
@@ -24,13 +27,16 @@ var tray struct {
 	dismissed, timeShown                time.Time
 }
 
-func previewOnly() bool { return !tray.options.target.IsValid() }
+func previewOnly() bool { return tray.options.dir == "" }
 func trayLabels() (string, string) {
 	if previewOnly() {
 		if tray.phase == trayOnline {
 			return "连接态预览", "未发起网络连接"
 		}
 		return "离线预览", "点按拨盘切换外观"
+	}
+	if !tray.options.target.IsValid() {
+		return "仅管理配置", "点按拨盘设置出口"
 	}
 	return tray.labels(time.Now())
 }
@@ -75,6 +81,9 @@ func exitTray() {
 	user32.NewProc("DestroyWindow").Call(tray.hwnd)
 }
 func toggleConnection() {
+	if tray.menu || formDraft != nil {
+		return
+	}
 	if previewOnly() {
 		if tray.phase == trayOnline {
 			tray.phase = trayIdle
@@ -88,7 +97,29 @@ func toggleConnection() {
 		stopTray()
 		return
 	}
-	if tray.quitting || !tray.start() {
+	if !tray.canStart() || tray.quitting {
+		return
+	}
+	if !tray.options.target.IsValid() {
+		setupTray()
+		return
+	}
+	current, err := catalogFor(tray.options.dir)
+	if err != nil {
+		showError(err)
+		return
+	}
+	if current.revision != tray.catalog.revision {
+		tray.catalog = current
+		refreshTray()
+		showError(errChanged)
+		return
+	}
+	if !current.selected().usable() {
+		showError(errors.New("当前场景没有可用且校验证书的 VPN 线路，请先检查场景与线路。"))
+		return
+	}
+	if !tray.start() {
 		return
 	}
 	refreshTray()
@@ -147,7 +178,7 @@ func pollTray() {
 	}
 }
 func trayMenu() {
-	if tray.menu {
+	if tray.menu || formDraft != nil {
 		return
 	}
 	tray.menu = true
@@ -170,13 +201,33 @@ func trayMenu() {
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
+	add(7, "选择场景…")
+	add(8, "管理线路…")
+	if !tray.previewLocked && tray.canStart() {
+		add(9, "打开配置库与连接设置…")
+		if !previewOnly() {
+			add(11, "导入本地配置…")
+		}
+	}
+	add(10, "当前场景详情")
 	add(4, "刷新状态")
 	add(5, "退出 XDial")
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
 	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
 	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
+	tray.menu = false
 	switch choice {
+	case 7:
+		catalogMenu(false)
+	case 8:
+		catalogMenu(true)
+	case 9:
+		setupTray()
+	case 11:
+		importLocal()
+	case 10:
+		message("当前场景", tray.catalog.description(), 0x40)
 	case 6:
 		if previewOnly() {
 			toggleConnection()
@@ -191,6 +242,7 @@ func trayMenu() {
 		stopTray()
 	case 4:
 		pollTray()
+		reloadCatalog()
 		refreshTray()
 	case 5:
 		exitTray()
@@ -233,13 +285,25 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			hideTray()
 		case 13, 32:
 			toggleConnection()
+		case 0x71:
+			catalogMenu(false)
+		case 0x72:
+			catalogMenu(true)
+		case 0x73:
+			setupTray()
 		case 0x5d:
 			trayMenu()
 		}
 		return 0
 	case 0x202:
 		x, y := int(int16(l))*96/int(max(tray.dpi, 96)), int(int16(l>>16))*96/int(max(tray.dpi, 96))
-		if (x-264)*(x-264)+(y-129)*(y-129) <= 62*62 {
+		if x >= 16 && x < 344 && y >= 247 && y < 303 {
+			catalogMenu(false)
+		} else if x >= 16 && x < 344 && y >= 312 && y < 368 {
+			catalogMenu(true)
+		} else if x >= 16 && x < 344 && y >= 374 && y < 414 {
+			setupTray()
+		} else if (x-264)*(x-264)+(y-129)*(y-129) <= 62*62 {
 			toggleConnection()
 		} else if x >= 309 && x < 345 && y >= 7 && y <= 43 {
 			trayMenu()
@@ -282,6 +346,17 @@ func runTray(o trayOptions) error {
 		p.Call(^uintptr(3))
 	}
 	tray.options = o
+	if previewOnly() {
+		tray.sample, e = sampleLibrary()
+		if e == nil {
+			tray.catalog, e = projectLibrary(tray.sample)
+		}
+	} else {
+		tray.catalog, e = catalogFor(o.dir)
+	}
+	if e != nil {
+		return errLibrary
+	}
 	tray.dpi = 96
 	tray.restart, _, _ = user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
 	tray.idleIcon = dialIcon(false)

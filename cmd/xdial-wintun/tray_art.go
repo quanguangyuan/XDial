@@ -83,7 +83,7 @@ func (s *surface) dial(on bool) {
 }
 
 const panelWidth = 360
-const panelHeight = 324
+const panelHeight = 425
 
 type panelText struct {
 	x, y, w, h, size, weight int
@@ -107,9 +107,26 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string) []pan
 	for _, x := range []float64{322, 327, 332} {
 		s.circle(x, 25, 1.5, 0x506e79)
 	}
-	s.round(16, 221, 328, 87, 16, solid(0xdce2e3))
-	s.round(17, 222, 326, 85, 15, solid(0xfdfefe))
-	s.line(32, 264, 328, 264, 1, 0xe0e7e9)
+	for _, y := range []float64{247, 312} {
+		s.round(16, y, 328, 56, 15, solid(0xdde5e7))
+		s.round(17, y+1, 326, 54, 14, solid(0xfdfefe))
+		s.circle(44, y+28, 16, 0xe7f0f0)
+		if y == 247 {
+			for _, dx := range []float64{38, 46} {
+				for _, dy := range []float64{22, 30} {
+					s.round(dx, y+dy, 5, 5, 1.2, solid(0x396369))
+				}
+			}
+		} else {
+			s.line(38, y+32, 44, y+24, 1.6, 0x396369)
+			s.line(44, y+24, 50, y+30, 1.6, 0x396369)
+			for _, p := range [][2]float64{{38, 32}, {44, 24}, {50, 30}} {
+				s.circle(p[0], y+p[1], 2.5, 0x396369)
+			}
+		}
+		s.line(318, y+24, 322, y+28, 1.6, 0x7b9198)
+		s.line(322, y+28, 318, y+32, 1.6, 0x7b9198)
+	}
 	color := uint32(0xbed3d8)
 	if phase == trayOnline {
 		color = 0x91dfbe
@@ -121,7 +138,22 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string) []pan
 		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, "Wintun 实验版"},
 		{48, 75, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{32, 101, 167, 38, 24, 650, 0xffffff, title}, {33, 139, 166, 26, 13, 400, 0xe2ecec, hint},
-		{32, 222, 75, 42, 14, 550, 0x536872, "目标地址"}, {119, 222, 209, 42, 14, 600, 0x192a30, target},
-		{32, 265, 75, 42, 14, 550, 0x536872, "连接方式"}, {119, 265, 209, 42, 13, 500, 0x192a30, link},
+		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
+		{153, 213, 191, 30, 12, 400, 0x536872, target},
+		{18, 375, 324, 38, 13, 450, 0x3b646b, link},
 	}
+}
+func (c catalog) cards() []panelText {
+	sc := c.scene(c.active)
+	vpn := c.selected()
+	if sc.id == "" {
+		sc.name = "选择场景"
+	}
+	label, detail := vpn.name, "VPN · 手动登录，不保存密码"
+	if !vpn.usable() {
+		label = "管理线路"
+		detail = "当前场景无可用 VPN"
+	}
+	return []panelText{{71, 253, 231, 22, 15, 650, 0x192a30, sc.name}, {71, 275, 232, 22, 12, 400, 0x536872, c.summary(sc)},
+		{71, 318, 231, 22, 15, 650, 0x192a30, label}, {71, 340, 232, 22, 12, 400, 0x536872, detail}}
 }

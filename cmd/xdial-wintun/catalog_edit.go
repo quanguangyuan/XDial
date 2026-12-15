@@ -1,0 +1,331 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+type catalogEdit struct {
+	op, id, name, server, lineID string
+	enabled                      bool
+}
+
+// validVPNServer accepts ASCII hostnames and canonical dotted IPv4 only.
+func validVPNServer(s string) bool {
+	host, port, hasPort := strings.Cut(s, ":")
+	if hasPort {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || len(port) > 5 {
+			return false
+		}
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Is4()
+	}
+	// Do not let a malformed numeric address fall through as a hostname.
+	numeric := true
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if c >= '0' && c <= '9' {
+				continue
+			}
+			if c != '-' && !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') {
+				return false
+			}
+		}
+		// Legacy numeric forms such as 127.1 and 0x7f000001 are ambiguous
+		// on Windows. A DNS name must have at least one nonnumeric label.
+		if strings.Trim(label, "0123456789") != "" {
+			hexIP := len(label) > 2 && (label[:2] == "0x" || label[:2] == "0X") &&
+				strings.Trim(label[2:], "0123456789abcdefABCDEF") == ""
+			if !hexIP {
+				numeric = false
+			}
+		}
+	}
+	return !numeric
+}
+
+type editObject map[string]json.RawMessage
+
+type editRecord struct {
+	ID     string `json:"id"`
+	Source *struct {
+		FetchLineID string `json:"fetchLineID"`
+	} `json:"source"`
+}
+
+type editSources struct {
+	EditingProfileID string            `json:"editingProfileID"`
+	Profiles         []editRecord      `json:"profiles"`
+	ScenarioSources  map[string]string `json:"scenarioSources"`
+}
+
+// Only marshal JSON primitives and subtrees from the validated document.
+func editJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func editNewID(prefix string) string {
+	var id [16]byte
+	rand.Read(id[:])
+	return prefix + hex.EncodeToString(id[:])
+}
+
+var editInvalid = errors.New("配置库无效，无法编辑")
+
+// editLibrary returns a complete library, which may contain secrets. Never
+// include the document, user input or the core's diagnostics in UI errors.
+func editLibrary(lib string, edit catalogEdit) (string, error) {
+	runtime, err := config.ProfileLibraryRuntime(lib)
+	if err != nil {
+		return "", editInvalid
+	}
+	var root, draft editObject
+	var p config.Profile
+	var sources editSources
+	if json.Unmarshal([]byte(lib), &root) != nil || json.Unmarshal([]byte(lib), &sources) != nil ||
+		json.Unmarshal([]byte(runtime), &draft) != nil || json.Unmarshal([]byte(runtime), &p) != nil {
+		return "", editInvalid
+	}
+	if edit.op == "scene" || edit.op == "vpn" {
+		if !utf8.ValidString(edit.name) || strings.IndexFunc(edit.name, unicode.IsControl) >= 0 {
+			return "", errors.New("名称含无效字符")
+		}
+		edit.name = strings.TrimSpace(edit.name)
+		if edit.name == "" {
+			return "", errors.New("请填写名称")
+		}
+	}
+	apply := config.ApplyProfileLibraryRuntime
+	switch edit.op {
+	case "select", "scene", "removeScene":
+		if edit.op == "select" {
+			apply = config.ApplyProfileLibrarySelection
+		} else if edit.id != "" && slices.ContainsFunc(sources.Profiles, func(r editRecord) bool {
+			return r.ID == sources.ScenarioSources[edit.id] && r.Source != nil
+		}) {
+			return "", errors.New("订阅场景不可修改")
+		}
+		if err := editScene(draft, &p, edit); err != nil {
+			return "", err
+		}
+	case "vpn", "removeVPN":
+		ownerIndex, err := editVPNOwner(&p, sources, edit)
+		if err != nil {
+			return "", err
+		}
+		if err := editVPN(root, draft, ownerIndex, edit); err != nil {
+			return "", err
+		}
+	default:
+		return "", errors.New("不支持的编辑操作")
+	}
+	// The core redistributes all resources, synthesizing Direct and dropping
+	// unknown envelope fields. Commit only the fields this operation owns.
+	applied, err := apply(lib, string(editJSON(draft)))
+	if err != nil {
+		return "", errors.New("配置变更无效，请检查后重试")
+	}
+	var result editObject
+	if json.Unmarshal([]byte(applied), &result) != nil {
+		return "", editInvalid
+	}
+	if edit.op == "scene" || edit.op == "removeScene" {
+		root["scenarios"] = result["scenarios"]
+	}
+	if _, mapped := sources.ScenarioSources[edit.id]; edit.op == "removeScene" && mapped {
+		delete(sources.ScenarioSources, edit.id)
+		root["scenarioSources"] = editJSON(sources.ScenarioSources)
+	}
+	if edit.op == "select" || (edit.op == "scene" && edit.id == "") {
+		root["activeScenarioID"] = result["activeScenarioID"]
+		var metadata editObject
+		if raw := root["runtimeMetadata"]; raw != nil && json.Unmarshal(raw, &metadata) != nil {
+			return "", editInvalid
+		}
+		if metadata == nil {
+			metadata = editObject{}
+		}
+		metadata["mobile_automatic"] = draft["mobile_automatic"]
+		root["runtimeMetadata"] = editJSON(metadata)
+	}
+	out := string(editJSON(root))
+	if _, err := config.ProfileLibraryRuntime(out); err != nil {
+		return "", editInvalid
+	}
+	return out, nil
+}
+
+func editScene(draft editObject, p *config.Profile, edit catalogEdit) error {
+	i := slices.IndexFunc(p.Scenarios, func(s config.Scenario) bool { return s.ID == edit.id })
+	creating := edit.op == "scene" && edit.id == ""
+	if i < 0 && !creating {
+		return errors.New("场景不存在")
+	}
+	if edit.op == "select" || creating {
+		if creating {
+			edit.id = editNewID("scene-")
+		}
+		draft["active_scenario_id"] = editJSON(edit.id)
+		draft["mobile_automatic"] = json.RawMessage("false")
+		if edit.op == "select" {
+			return nil
+		}
+	}
+	var scenes []editObject
+	if json.Unmarshal(draft["scenarios"], &scenes) != nil {
+		return editInvalid
+	}
+	if edit.op == "removeScene" {
+		if edit.id == p.ActiveScenarioID {
+			return errors.New("不能删除当前场景")
+		}
+		scenes = slices.Delete(scenes, i, i+1)
+	} else {
+		if line := p.FindLine(edit.lineID); line == nil || !line.Enabled {
+			return errors.New("请选择已启用的默认线路")
+		}
+		if creating {
+			i = len(scenes)
+			scenes = append(scenes, editObject{"id": editJSON(edit.id), "bindings": json.RawMessage("[]")})
+		}
+		scenes[i]["name"] = editJSON(edit.name)
+		scenes[i]["default_line_id"] = editJSON(edit.lineID)
+	}
+	draft["scenarios"] = editJSON(scenes)
+	return nil
+}
+
+func editVPNOwner(p *config.Profile, sources editSources, edit catalogEdit) (int, error) {
+	owner := sources.EditingProfileID
+	if edit.id != "" {
+		line := p.FindLine(edit.id)
+		if line == nil || line.ID == "direct" || line.Type != config.LineTypeVPN {
+			return -1, errors.New("请选择有效的 VPN 线路")
+		}
+		owner = line.IdentityProfileID
+		if line.VPNUsername != "" || line.VPNPassword != "" {
+			if edit.op == "removeVPN" {
+				return -1, errors.New("请先清除已存凭据")
+			}
+			if edit.server != line.VPNServer {
+				return -1, errors.New("已存凭据，不能更换服务器")
+			}
+		}
+		if (edit.op == "removeVPN" || !edit.enabled) && editReferenced(p, sources.Profiles, edit.id) {
+			return -1, errors.New("线路仍被引用，不能禁用或删除")
+		}
+	} else if edit.op == "removeVPN" {
+		return -1, errors.New("请选择 VPN 线路")
+	}
+	ownerIndex := slices.IndexFunc(sources.Profiles, func(r editRecord) bool { return r.ID == owner })
+	if ownerIndex < 0 || sources.Profiles[ownerIndex].Source != nil {
+		return -1, errors.New("订阅来源不可修改")
+	}
+	if edit.op == "vpn" && !validVPNServer(edit.server) {
+		return -1, errors.New("请填写有效的主机名或 IPv4 地址，可带端口")
+	}
+	return ownerIndex, nil
+}
+
+func editReferenced(p *config.Profile, records []editRecord, id string) bool {
+	for _, r := range records {
+		if r.Source != nil && r.Source.FetchLineID == id {
+			return true
+		}
+	}
+	for _, s := range p.Scenarios {
+		if s.DefaultLineID == id {
+			return true
+		}
+		for _, b := range s.Bindings {
+			if b.LineID == id {
+				return true
+			}
+		}
+	}
+	for _, l := range p.Lines {
+		if l.GroupDefault == id || slices.Contains(l.GroupMembers, id) {
+			return true
+		}
+	}
+	return editRulesUse(p.RuleSets, id)
+}
+
+func editRulesUse(rules []config.RuleSet, id string) bool {
+	for _, r := range rules {
+		if r.FetchLineID == id || editRulesUse(r.Conditions, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func editVPN(root, draft editObject, owner int, edit catalogEdit) error {
+	var records []json.RawMessage
+	var record, profile editObject
+	if json.Unmarshal(root["profiles"], &records) != nil || owner < 0 || owner >= len(records) ||
+		json.Unmarshal(records[owner], &record) != nil || json.Unmarshal(record["profile"], &profile) != nil || profile == nil {
+		return editInvalid
+	}
+	id := edit.id
+	if id == "" {
+		id = editNewID("vpn-")
+	}
+	// Apply the same field changes in both views. Never copy projected
+	// identity metadata into the encrypted source or rebuild sibling lines.
+	for _, doc := range []editObject{draft, profile} {
+		var lines []json.RawMessage
+		if raw := doc["lines"]; raw != nil && json.Unmarshal(raw, &lines) != nil {
+			return editInvalid
+		}
+		var line editObject
+		i := len(lines)
+		if edit.id == "" {
+			line = editObject{"id": editJSON(id), "type": editJSON(config.LineTypeVPN)}
+			lines = append(lines, nil)
+		} else {
+			i = slices.IndexFunc(lines, func(raw json.RawMessage) bool {
+				var key struct {
+					ID string `json:"id"`
+				}
+				return json.Unmarshal(raw, &key) == nil && key.ID == id
+			})
+			if i < 0 || json.Unmarshal(lines[i], &line) != nil || line == nil {
+				return editInvalid
+			}
+		}
+		if edit.op == "removeVPN" {
+			lines = slices.Delete(lines, i, i+1)
+		} else {
+			line["name"] = editJSON(edit.name)
+			line["vpn_server"] = editJSON(edit.server)
+			line["enabled"] = editJSON(edit.enabled)
+			lines[i] = editJSON(line)
+		}
+		doc["lines"] = editJSON(lines)
+	}
+	record["profile"] = editJSON(profile)
+	records[owner] = editJSON(record)
+	root["profiles"] = editJSON(records)
+	return nil
+}

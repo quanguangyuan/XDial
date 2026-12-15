@@ -1,0 +1,187 @@
+package main
+
+import (
+	"slices"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+type formField struct {
+	Label    string
+	Value    string
+	Choices  []string
+	Selected int
+	ReadOnly bool
+}
+
+const (
+	formSave   = 1 // IDOK
+	formCancel = 2 // IDCANCEL
+	formFirst  = 100
+)
+
+// The tray thread runs one modal dialog at a time. Reuse a single callback
+// without passing Go pointers through LPARAM or retaining a closure per call.
+var (
+	formCallback = windows.NewCallback(formProc)
+	formDraft    []formField
+)
+
+func editForm(owner uintptr, title, hint string, fields []formField) bool {
+	if len(fields) < 1 || len(fields) > 4 || formDraft != nil {
+		return false
+	}
+	template := formTemplate(title, hint, fields)
+	var instance windows.Handle
+	if template == nil || windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance) != nil {
+		return false
+	}
+	formDraft = slices.Clone(fields)
+	defer func() { formDraft = nil }()
+	result, _, _ := user32.NewProc("DialogBoxIndirectParamW").Call(
+		uintptr(instance), uintptr(unsafe.Pointer(&template[0])), owner, formCallback, 0)
+	if result != formSave {
+		return false
+	}
+	copy(fields, formDraft)
+	return true
+}
+
+// Standard DLGTEMPLATE, in dialog units. Each DLGITEMTEMPLATE starts on a
+// DWORD boundary. The control count and final height are filled in last.
+func formTemplate(title, hint string, fields []formField) []uint16 {
+	const (
+		width  = 280
+		margin = 10
+		inner  = width - 2*margin
+		tab    = 0x00010000 // WS_TABSTOP
+	)
+	// WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_MODALFRAME | DS_SETFONT
+	b := []uint16{0x08c0, 0x80c8, 0, 0, 0, 0, 0, width, 0, 0, 0}
+	valid := true
+	text := func(s string) {
+		u, err := windows.UTF16FromString(s)
+		if err != nil || u[0] == 0xffff { // reserved resource ordinal prefix
+			valid = false
+			return
+		}
+		b = append(b, u...)
+	}
+	text(title)
+	b = append(b, 9)
+	text("Microsoft YaHei UI")
+	item := func(class, id uint16, style uint32, x, y, w, h uint16, caption string) {
+		if len(b)%2 != 0 {
+			b = append(b, 0)
+		}
+		style |= 0x50000000 // WS_CHILD | WS_VISIBLE
+		b = append(b, uint16(style), uint16(style>>16), 0, 0, x, y, w, h, id, 0xffff, class)
+		text(caption)
+		b = append(b, 0) // no creation data
+		b[4]++
+	}
+	y := uint16(margin)
+	if hint != "" {
+		item(0x82, 0xffff, 0x80, margin, y, inner, 20, hint) // STATIC | SS_NOPREFIX
+		y += 24
+	}
+	for i, f := range fields {
+		item(0x82, 0xffff, 0x4080, margin, y, inner, 10, f.Label) // SS_ENDELLIPSIS | SS_NOPREFIX
+		y += 12
+		id := uint16(formFirst + i)
+		if len(f.Choices) == 0 {
+			style := uint32(0x00800080 | tab) // WS_BORDER | ES_AUTOHSCROLL
+			if f.ReadOnly {
+				style = style&^tab | 0x800 // ES_READONLY, skip in tab order
+			}
+			item(0x81, id, style, margin, y, inner, 15, f.Value)
+		} else {
+			style := uint32(0x00200003 | tab) // WS_VSCROLL | CBS_DROPDOWNLIST
+			if f.ReadOnly {
+				style |= 0x08000000 // WS_DISABLED
+			}
+			item(0x85, id, style, margin, y, inner, 90, "")
+		}
+		y += 23
+	}
+	item(0x80, formSave, tab|1, width-margin-110, y, 52, 16, "保存") // BS_DEFPUSHBUTTON
+	item(0x80, formCancel, tab, width-margin-52, y, 52, 16, "取消")
+	b[8] = y + 16 + margin
+	if !valid {
+		return nil
+	}
+	return b
+}
+
+func initFormChoices(hwnd uintptr) bool {
+	send := user32.NewProc("SendDlgItemMessageW")
+	for i, f := range formDraft {
+		if len(f.Choices) == 0 {
+			continue
+		}
+		id := uintptr(formFirst + i)
+		for j, choice := range f.Choices {
+			p := wide(choice)
+			if p == nil {
+				return false
+			}
+			idx, _, _ := send.Call(hwnd, id, 0x143, 0, uintptr(unsafe.Pointer(p))) // CB_ADDSTRING
+			if idx != uintptr(j) {
+				return false
+			}
+		}
+		send.Call(hwnd, id, 0x14e, uintptr(f.Selected), 0) // CB_SETCURSEL
+	}
+	return true
+}
+
+func readForm(hwnd uintptr) bool {
+	for i := range formDraft {
+		f := &formDraft[i]
+		if f.ReadOnly {
+			continue
+		}
+		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, uintptr(formFirst+i))
+		if ctrl == 0 {
+			return false
+		}
+		if len(f.Choices) != 0 {
+			idx, _, _ := user32.NewProc("SendMessageW").Call(ctrl, 0x147, 0, 0) // CB_GETCURSEL
+			f.Selected = int(int32(idx))                                        // -1 when nothing is selected
+			continue
+		}
+		n, _, _ := user32.NewProc("GetWindowTextLengthW").Call(ctrl)
+		buf := make([]uint16, n+1)
+		if got, _, _ := user32.NewProc("GetWindowTextW").Call(ctrl, uintptr(unsafe.Pointer(&buf[0])), n+1); got != n {
+			return false
+		}
+		f.Value = windows.UTF16ToString(buf)
+	}
+	return true
+}
+
+func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
+	result := uintptr(formCancel)
+	switch message {
+	case 0x110: // WM_INITDIALOG
+		if initFormChoices(hwnd) {
+			return 1 // focus the first tab stop
+		}
+	case 0x111: // WM_COMMAND
+		switch w & 0xffff {
+		case formSave:
+			if readForm(hwnd) {
+				result = formSave
+			}
+		case formCancel:
+		default:
+			return 0
+		}
+	case 0x10: // WM_CLOSE
+	default:
+		return 0
+	}
+	user32.NewProc("EndDialog").Call(hwnd, result)
+	return 1
+}

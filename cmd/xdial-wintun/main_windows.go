@@ -53,6 +53,7 @@ func run() error {
 		if flag.NArg() != 0 || flag.NFlag() > 1 || windows.GetCurrentProcessToken().IsElevated() {
 			return errors.New("preview requires a standard user and no additional flags")
 		}
+		tray.previewLocked = *preview
 		return runTray(trayOptions{})
 	}
 	if trayBuild == "1" && !*panel && !child {
@@ -99,6 +100,19 @@ func run() error {
 	store, err := windowsdesktop.Load(*dir, windowsdesktop.DPAPIKeys{Dir: *dir})
 	if err != nil {
 		return errors.New("cannot open protected XDial library")
+	}
+	if child {
+		lib, e := store.Text()
+		if e != nil {
+			return errLibrary
+		}
+		c, e := projectLibrary(lib)
+		if e != nil || !c.selected().usable() {
+			return errLibrary
+		}
+		if e = session.openSignals(c.signalID(*worker)); e != nil {
+			return errChanged
+		}
 	}
 	raw, err := store.Runtime()
 	if err != nil {

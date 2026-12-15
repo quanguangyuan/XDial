@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"golang.org/x/sys/windows"
 	"math"
 	"unsafe"
@@ -215,7 +216,19 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	old, _, _ := gdi.NewProc("SelectObject").Call(mem, bmp)
 	defer gdi.NewProc("SelectObject").Call(mem, old)
 	s := surface{w: w, h: h, scale: float64(w) / panelWidth, pix: make([]uint32, w*h), dc: mem}
-	labels := s.panel(view.phase, title, hint, addr, link)
+	if previewOnly() {
+		addr = "示例配置 · 不会联网"
+		link = "打开本机配置库与连接设置…"
+		if tray.previewLocked {
+			link = "离线预览 · 修改将在退出后丢弃"
+		}
+	} else if !tray.options.target.IsValid() {
+		addr = "本机配置库"
+		link = "设置连接出口和目标地址…"
+	} else {
+		link = fmt.Sprintf("连接设置   ·   接口 %d   ·   单目标模式", tray.options.uplink)
+	}
+	labels := append(s.panel(view.phase, title, hint, addr, link), tray.catalog.cards()...)
 	s.flush()
 	for _, v := range labels {
 		s.text(v.x, v.y, v.w, v.h, v.size, v.weight, v.color, v.label)

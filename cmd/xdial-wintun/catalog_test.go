@@ -1,0 +1,120 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/windowsdesktop"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCatalogRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := sampleLibrary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.scenes) != 2 || !c.selected().usable() || c.line("example-vpn").refs != 1 {
+		t.Fatal("invalid tray catalog", err)
+	}
+	original := c
+	change := catalogEdit{op: "select", id: "direct-scene"}
+	for _, p := range []trayPhase{trayStarting, trayOnline, trayStopping, trayUnverified} {
+		if _, e := c.commit(store, change, trayView{phase: p}); !errors.Is(e, errLocked) {
+			t.Fatal("busy edit")
+		}
+	}
+	other, e := windowsdesktop.Load(dir, keys)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e = c.commit(store, change, trayView{})
+	if e != nil || c.selected().usable() || c.active != "direct-scene" {
+		t.Fatal("selection did not persist", e)
+	}
+	if _, e = original.commit(other, change, trayView{}); !errors.Is(e, errChanged) {
+		t.Fatal("lost update not rejected", e)
+	}
+	if _, e = original.commit(store, change, trayView{}); !errors.Is(e, errChanged) {
+		t.Fatal("stale panel wrote new library")
+	}
+	if original.signalID("test") == c.signalID("test") {
+		t.Fatal("worker would accept stale selection")
+	}
+	c, e = c.commit(store, catalogEdit{op: "vpn", name: "Second", server: "vpn2.example.invalid:8443", enabled: true}, trayView{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := c.lines[len(c.lines)-1].id
+	c, e = c.commit(store, catalogEdit{op: "scene", name: "Office 2", lineID: id}, trayView{})
+	if e != nil || c.selected().id != id {
+		t.Fatal("new scene must select its own line", e)
+	}
+	fresh, e := windowsdesktop.Load(dir, keys)
+	if e != nil {
+		t.Fatal(e)
+	}
+	text, _ := fresh.Text()
+	got, e := projectLibrary(text)
+	if e != nil || got.selected().name != "Second" || got.scene(got.active).name != "Office 2" {
+		t.Fatal("reopen failed", e)
+	}
+	if _, e = got.commit(fresh, catalogEdit{op: "removeVPN", id: id}, trayView{}); e == nil {
+		t.Fatal("referenced line deleted")
+	}
+	data, e := os.ReadFile(filepath.Join(dir, windowsdesktop.LibraryFileName))
+	if e != nil || strings.Contains(string(data), "vpn2.example.invalid") {
+		t.Fatal("missing or unsealed library")
+	}
+}
+func TestCatalogNoAccountFields(t *testing.T) {
+	lib, _ := sampleLibrary()
+	lib = strings.Replace(lib, "\"vpn_server\"", "\"vpn_username\":\"synthetic-user\",\"vpn_password\":\"synthetic-secret\",\"vpn_server\"", 1)
+	c, e := projectLibrary(lib)
+	if e != nil || !c.selected().protected || strings.Contains(fmt.Sprint(c), "synthetic-") {
+		t.Fatal("unsafe account projection")
+	}
+	if strings.Contains(c.signalID("sample"), "vpn.") || c.signalID("sample") == c.signalID("other") {
+		t.Fatal("invalid signal binding")
+	}
+}
+
+func TestLocalImportPreview(t *testing.T) {
+	lib, e := sampleLibrary()
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, _ := projectLibrary(lib)
+	doc := "{\"lines\":[{\"id\":\"v\",\"name\":\"Lab\",\"enabled\":true,\"type\":\"vpn\",\"vpn_server\":\"test.example.invalid\"}],\"scenarios\":[{\"id\":\"work\",\"name\":\"Lab\",\"default_line_id\":\"v\"}],\"active_scenario_id\":\"work\"}"
+	preview, summary, e := previewLocal(lib, "Lab", []byte(doc))
+	if e != nil || summary.Scenarios != 1 || summary.Lines < 1 {
+		t.Fatal("preview", e, summary)
+	}
+	next, e := config.CommitProfileLibraryPreview(lib, preview)
+	if e != nil {
+		t.Fatal("commit")
+	}
+	after, e := projectLibrary(next)
+	if e != nil || len(after.scenes) != len(c.scenes)+1 || after.active != c.active {
+		t.Fatal("import changed selection", e)
+	}
+	if _, e = config.CommitProfileLibraryPreview(next, preview); e == nil {
+		t.Fatal("stale preview accepted")
+	}
+	bad := strings.Replace(doc, "\"vpn_server\"", "\"vpn_password\":\"fixture-only\",\"vpn_server\"", 1)
+	if _, _, e = previewLocal(lib, "Lab", []byte(bad)); e == nil || strings.Contains(e.Error(), "fixture-only") {
+		t.Fatal("sensitive preview")
+	}
+}

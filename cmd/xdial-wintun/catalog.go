@@ -1,0 +1,245 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/windowsdesktop"
+)
+
+// Retain only the display fields in the tray. Neither the profile nor the
+// account fields belong in menu state, errors or the child command line.
+type lineRow struct {
+	id, name, source, server             string
+	kind                                 config.LineType
+	enabled, insecure, protected, remote bool
+	refs                                 int
+}
+type sceneRow struct {
+	id, name, defaultID, vpnID string
+	bindings                   int
+}
+type catalog struct {
+	lines        []lineRow
+	scenes       []sceneRow
+	active       string
+	revision     [32]byte
+	remoteEditor bool
+	editor       string
+}
+
+func (c catalog) scene(id string) sceneRow {
+	for _, s := range c.scenes {
+		if s.id == id {
+			return s
+		}
+	}
+	return sceneRow{}
+}
+func (c catalog) line(id string) lineRow {
+	for _, l := range c.lines {
+		if l.id == id {
+			return l
+		}
+	}
+	return lineRow{}
+}
+func (c catalog) selected() lineRow { return c.line(c.scene(c.active).vpnID) }
+func (l lineRow) usable() bool {
+	return l.kind == config.LineTypeVPN && l.enabled && !l.insecure && l.server != ""
+}
+func (l lineRow) label() string {
+	state := string(l.kind)
+	if l.kind == config.LineTypeVPN {
+		state = "VPN"
+	}
+	if !l.enabled {
+		state += " · 已停用"
+	} else if l.insecure {
+		state += " · 证书不安全"
+	}
+	if l.source != "" {
+		state += " · " + l.source
+	}
+	return l.name + " · " + state
+}
+func safeLabel(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(v))
+	if v == "" {
+		return "未命名"
+	}
+	return v
+}
+
+var errLibrary = errors.New("无法读取配置库，请检查目录及访问权限")
+var errChanged = errors.New("配置已被其他窗口更新，请刷新后再操作")
+var errLocked = errors.New("请在断开后修改配置")
+
+func projectLibrary(lib string) (catalog, error) {
+	raw, e := config.ProfileLibraryRuntime(lib)
+	if e != nil {
+		return catalog{}, errLibrary
+	}
+	p, e := config.ParseProfile([]byte(raw))
+	if e != nil {
+		return catalog{}, errLibrary
+	}
+	summary, e := config.ProfileLibrarySummary(lib)
+	type source struct {
+		ID, Name string
+		Remote   bool
+	}
+	var doc struct {
+		Editing string `json:"editing_id"`
+		Sources []source
+	}
+	if e != nil || json.Unmarshal([]byte(summary), &doc) != nil {
+		return catalog{}, errLibrary
+	}
+	owners := map[string]source{}
+	for _, v := range doc.Sources {
+		owners[v.ID] = v
+	}
+	c := catalog{active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
+	refs := map[string]int{}
+	for _, sc := range p.Scenarios {
+		row := sceneRow{id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
+		refs[sc.DefaultLineID]++
+		for _, b := range sc.Bindings {
+			refs[b.LineID]++
+		}
+		// Match the same selection order as the worker, including VPN bindings.
+		single := *p
+		single.Scenarios = []config.Scenario{sc}
+		single.ActiveScenarioID = sc.ID
+		if v := single.ActiveVPNLine(); v != nil {
+			row.vpnID = v.ID
+		}
+		c.scenes = append(c.scenes, row)
+	}
+	for _, l := range p.Lines {
+		for _, id := range l.GroupMembers {
+			refs[id]++
+		}
+	}
+	for _, r := range p.RuleSets {
+		refs[r.EffectiveFetchLineID()]++
+	}
+	for _, l := range p.Lines {
+		row := lineRow{id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
+		if owner, ok := owners[l.IdentityProfileID]; ok {
+			row.source = safeLabel(owner.Name)
+			row.remote = owner.Remote
+		}
+		if l.Type == config.LineTypeVPN && validVPNServer(l.VPNServer) {
+			row.server = l.VPNServer
+		}
+		c.lines = append(c.lines, row)
+	}
+	return c, nil
+}
+func (c catalog) summary(sc sceneRow) string {
+	def := c.line(sc.defaultID).name
+	if def == "" {
+		def = "未指定"
+	}
+	return fmt.Sprintf("默认 %s · %d 条绑定", def, sc.bindings)
+}
+func (c catalog) checkSnapshot(lib string) error {
+	if c.revision != sha256.Sum256([]byte(lib)) {
+		return errChanged
+	}
+	return nil
+}
+func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view trayView) (catalog, error) {
+	if !view.canStart() {
+		return c, errLocked
+	}
+	lib, e := store.Text()
+	if e != nil {
+		return c, errLibrary
+	}
+	if e = c.checkSnapshot(lib); e != nil {
+		return c, e
+	}
+	next, e := editLibrary(lib, change)
+	if e != nil {
+		return c, e
+	}
+	updated, e := projectLibrary(next)
+	if e != nil {
+		return c, e
+	}
+	if next != lib {
+		if e = store.Save(next); e != nil {
+			if errors.Is(e, windowsdesktop.ErrConflict) {
+				return c, errChanged
+			}
+			return c, errors.New("保存失败，原配置未替换")
+		}
+	}
+	return updated, nil
+}
+
+func sampleLibrary() (string, error) {
+	return config.NewProfileLibrary(`{
+ "lines":[{"id":"example-vpn","name":"示例 VPN","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"}],
+ "scenarios":[{"id":"office","name":"办公网络","default_line_id":"example-vpn"},{"id":"direct-scene","name":"本地直连","default_line_id":"direct"}],
+ "active_scenario_id":"office"}`)
+}
+
+// Bind the ready/stop events to the selected scenario and endpoint. The worker
+// must reject a concurrent selection change before resolving or prompting.
+// Never use a credential or a profile digest in a public kernel object name.
+func (c catalog) signalID(nonce string) string {
+	line := c.selected()
+	data, _ := json.Marshal([]string{nonce, c.active, line.id, line.server})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+// Only counts are displayed. The core preview also holds the full draft and
+// must stay local until the user explicitly confirms the import.
+type importCounts struct{ Lines, Rules, Scenarios, Warnings int }
+
+func previewLocal(lib, name string, raw []byte) (string, importCounts, error) {
+	var counts importCounts
+	invalid := errors.New("无法导入此配置，请检查来源名称和文件格式")
+	name = strings.TrimSpace(name)
+	if name == "" || safeLabel(name) != name || len([]rune(name)) > 80 {
+		return "", counts, invalid
+	}
+	id, e := config.NewProfileSourceID()
+	if e != nil {
+		return "", counts, invalid
+	}
+	p, e := config.ImportProfileDocument(raw, id)
+	if e != nil {
+		return "", counts, invalid
+	}
+	// Do not introduce stored VPN login fields through the import path.
+	for _, l := range p.Lines {
+		if l.Type == config.LineTypeVPN && (l.VPNUsername != "" || l.VPNPassword != "") {
+			return "", counts, errors.New("请选择不含 VPN 用户名或密码的配置文件")
+		}
+	}
+	data, e := json.Marshal(p)
+	if e != nil {
+		return "", counts, invalid
+	}
+	defer clear(data)
+	preview, e := config.PreviewProfileLibraryImport(lib, string(data), name, id, false)
+	if e != nil || json.Unmarshal([]byte(preview), &counts) != nil {
+		return "", counts, invalid
+	}
+	return preview, counts, nil
+}

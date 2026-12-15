@@ -105,6 +105,10 @@ func (s *traySession) attach(id string) error {
 	if e != nil || windows.QueryFullProcessImageName(s.proc, 0, &path[0], &size) != nil || !strings.EqualFold(exe, windows.UTF16ToString(path)) {
 		return errCancelled
 	}
+	return nil
+}
+func (s *traySession) openSignals(id string) error {
+	var e error
 	s.ready, e = windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, eventKey(id, "ready"))
 	if e != nil {
 		return errCancelled
@@ -143,7 +147,7 @@ func (s *traySession) launch(hwnd uintptr, o trayOptions) error {
 		return e
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
-	if e = s.create(id); e != nil {
+	if e = s.create(tray.catalog.signalID(id)); e != nil {
 		return e
 	}
 	info := executeInfo{mask: 0x40 | 0x100 | 0x400, owner: hwnd, verb: wide("runas"), file: wide(exe), parameters: wide(o.args(id)), dir: wide(filepath.Dir(exe)), show: 1}

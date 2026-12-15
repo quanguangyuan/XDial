@@ -77,3 +77,22 @@ func TestTrayPreviewIsOffline(t *testing.T) {
 		t.Fatal("invalid handoff accepted")
 	}
 }
+
+func TestTrayEditPreview(t *testing.T) {
+	defer func() { tray.catalog = catalog{}; tray.sample = ""; tray.trayView = trayView{} }()
+	var e error
+	tray.sample, e = sampleLibrary()
+	if e != nil {
+		t.Fatal(e)
+	}
+	tray.catalog, e = projectLibrary(tray.sample)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = applyChange(catalogEdit{op: "select", id: "direct-scene"}); e != nil || tray.catalog.active != "direct-scene" || tray.session != (traySession{}) {
+		t.Fatal("preview switch", e)
+	}
+	if e = applyChange(catalogEdit{op: "vpn", name: "Offline", server: "local.example.invalid", enabled: true}); e != nil || len(tray.catalog.lines) != 3 || !previewOnly() {
+		t.Fatal("offline editor", e)
+	}
+}
