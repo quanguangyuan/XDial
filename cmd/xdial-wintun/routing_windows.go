@@ -12,9 +12,9 @@ func routingMenu(groups bool) {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	c := tray.catalog
-	hint := "仅保存配置 · 单目标模式不执行规则分流或测速"
+	hint := "仅保存配置 · 按网段连接仅支持普通 IPv4 网段，不测速"
 	if !tray.canStart() {
-		hint = "连接期间只读 · 单目标模式不执行规则分流或测速"
+		hint = "连接期间只读 · 按网段连接仅支持普通 IPv4 网段，不测速"
 	} else if previewOnly() {
 		hint = "临时示例 · 退出即丢弃，不执行分流或测速"
 	}
@@ -197,7 +197,7 @@ func mappingMenu(c catalog, sc sceneRow) {
 		return
 	}
 	fields := []formField{{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, {Label: "出口", Choices: choices, Selected: selected}}
-	if editForm(tray.hwnd, "场景规则映射 · "+sc.name, "仅保存映射。下次单目标拨号优先使用绑定中的第一条启用 VPN，不执行完整分流。", fields) {
+	if editForm(tray.hwnd, "场景规则映射 · "+sc.name, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields) {
 		j := fields[1].Selected
 		if j < 0 || j >= len(ids) {
 			message("未保存", "请先选择出口。", 0x30)

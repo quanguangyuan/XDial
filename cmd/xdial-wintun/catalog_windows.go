@@ -143,6 +143,10 @@ func catalogMenu(lines bool) {
 	}
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
+	if tray.phase == trayOnline && tray.options.rules {
+		message("当前网段策略", tray.catalog.description()+"\n\n本次使用场景网段顺序，仅接管指定地址。直连将被阻断。请先断开再切换场景。", 0x40)
+		return
+	}
 	if !lines && tray.phase == trayOnline {
 		onlineSceneMenu()
 		return
@@ -350,7 +354,7 @@ func setupTray() {
 			continue
 		}
 		tray.catalog = c
-		tray.options = trayOptions{dir, target, ids[j]}
+		tray.options = trayOptions{dir, target, ids[j], false}
 		resetWifi()
 		tray.sample = ""
 		tray.trayView = trayView{}

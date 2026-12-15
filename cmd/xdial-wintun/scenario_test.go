@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -62,12 +61,14 @@ func TestScenarioPreview(t *testing.T) {
 
 // The lab sends exactly the same UDP echo in either case. For a hit only the
 // explicit rule can reach VPN. For a miss only the default can reach VPN.
-// Turn the alternative Direct path into a reject in this synthetic test so a
-// regression cannot send the probe out on the runner's physical network.
-func labScenarioConfig(target netip.Prefix, name string, hit bool) (string, error) {
+// Exercise the same direct-to-reject policy as the tray.
+func labScenarioConfig(target netip.Prefix, name string, hit, block bool) (string, error) {
 	cidr, ruleLine, final := "192.0.2.0/24", "direct", "vpn"
 	if hit {
 		cidr, ruleLine, final = target.String(), "vpn", "direct"
+	}
+	if block {
+		cidr = target.String()
 	}
 	// Exercise the same resource creation and mapping path as F8 and F6.
 	lib, err := config.NewProfileLibrary(`{"lines":[{"id":"vpn","type":"vpn","enabled":true,"vpn_server":"vpn.example.invalid"}],"scenarios":[{"id":"capture","default_line_id":"` + final + `"}],"active_scenario_id":"capture"}`)
@@ -94,47 +95,12 @@ func labScenarioConfig(target netip.Prefix, name string, hit bool) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if _, err := config.BuildConnectionPlan(p); err != nil {
-		return "", err
-	}
-	data, err := config.GenerateSingBoxFor(p, 0, "", config.PlatformNE, "")
-	if err != nil {
-		return "", err
-	}
-	var doc, route editObject
-	var rows []editObject
-	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["route"], &route) != nil || string(route["final"]) != string(editJSON(final)) || json.Unmarshal(route["rules"], &rows) != nil {
-		return "", errScenario
-	}
-	count := 0
-	for _, row := range rows {
-		if row["outbound"] == nil {
-			continue
-		}
-		count++
-		var blocks []string
-		if string(row["outbound"]) != string(editJSON(ruleLine)) || json.Unmarshal(row["ip_cidr"], &blocks) != nil || len(blocks) != 1 || blocks[0] != cidr {
-			return "", errScenario
-		}
-		if !hit {
-			delete(row, "outbound")
-			row["action"] = editJSON("reject")
-		}
-	}
-	if count != 1 {
-		return "", errScenario
-	}
-	if hit {
-		rows = append(rows, editObject{"network": editJSON([]string{"tcp", "udp"}), "action": editJSON("reject")})
-	}
-	route["rules"] = editJSON(rows)
-	doc["route"] = editJSON(route)
-	return scopedPacketConfig(editJSON(doc), target, name)
+	return scopedRules(p, target, name)
 }
 func TestLabScenarioScope(t *testing.T) {
 	target := netip.MustParsePrefix("10.253.255.241/32")
 	for _, hit := range []bool{true, false} {
-		cfg, err := labScenarioConfig(target, "test", hit)
+		cfg, err := labScenarioConfig(target, "test", hit, false)
 		if err != nil {
 			t.Fatal(hit, err)
 		}

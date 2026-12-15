@@ -53,7 +53,11 @@ func trayLabels() (string, string) {
 			return "连接中", "正在检查线路与出口"
 		}
 	}
-	return tray.labels(time.Now())
+	title, hint := tray.labels(time.Now())
+	if tray.options.rules && tray.phase == trayOnline {
+		title = "网段已启用"
+	}
+	return title, hint
 }
 func notifyTray(op uintptr) bool {
 	n := notifyIcon{Wnd: windows.Handle(tray.hwnd), ID: 1, Flags: 7, Callback: trayMessage, Icon: windows.Handle(tray.idleIcon)}
@@ -100,7 +104,11 @@ func exitTray() {
 	}
 	user32.NewProc("DestroyWindow").Call(tray.hwnd)
 }
-func toggleConnection() {
+func toggleConnection() { startOrStop(false) }
+func startOrStop(rules bool) {
+	if rules && (previewOnly() || !tray.canStart()) {
+		return
+	}
 	if tray.menu || formDraft != nil {
 		return
 	}
@@ -142,6 +150,7 @@ func toggleConnection() {
 	if !tray.start() {
 		return
 	}
+	tray.options.rules = rules
 	tray.checking = false
 	tray.traffic = trafficMeter{}
 	tray.lastPoll = time.Time{}
@@ -151,7 +160,10 @@ func toggleConnection() {
 	if e := tray.session.launch(tray.hwnd, tray.options); e != nil {
 		tray.session.close()
 		tray.finish(tray.diagnostic.finish(uint32(trayExit(e)), time.Now()))
-		if !errors.Is(e, errCancelled) {
+		if errors.Is(e, errScopedRules) || errors.Is(e, errChanged) {
+			tray.detail = "请检查场景网段规则"
+			showError(e)
+		} else if !errors.Is(e, errCancelled) {
 			tray.detail = "未能启动连接进程"
 		}
 		refreshTray()
@@ -238,14 +250,21 @@ func trayMenu() {
 	if previewOnly() {
 		add(6, "切换预览")
 	} else if tray.canStart() {
-		add(2, "连接")
+		add(2, "连接（单目标 VPN）")
+		if tray.options.target.IsValid() {
+			add(19, "按场景网段连接（直连阻断）")
+		}
 	} else if tray.phase == trayOnline {
 		add(3, "断开")
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
 	if tray.phase == trayOnline {
-		add(7, "比较与切换场景…　F2")
+		if tray.options.rules {
+			add(7, "当前网段策略…　F2")
+		} else {
+			add(7, "比较与切换场景…　F2")
+		}
 	} else {
 		add(7, "选择场景…")
 	}
@@ -274,6 +293,8 @@ func trayMenu() {
 	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
 	tray.menu = false
 	switch choice {
+	case 19:
+		startOrStop(true)
 	case 7:
 		catalogMenu(false)
 	case 8:

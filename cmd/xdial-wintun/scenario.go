@@ -143,6 +143,6 @@ func (c catalog) scenarioPlan(lib, id string) (string, error) {
 	}
 	section("路由出口顺序", doc.Route.Rules, false)
 	section("DNS 解析顺序", doc.DNS.Rules, true)
-	b.WriteString("\n仅预览编译结果。实际拨号仍限单个目标，不接管系统 DNS。")
+	b.WriteString("\n仅预览编译结果。托盘按网段连接仅限单个目标，直连会被阻断，不接管系统 DNS。")
 	return b.String(), nil
 }

@@ -52,10 +52,15 @@ type trayOptions struct {
 	dir    string
 	target netip.Prefix
 	uplink uint
+	rules  bool
 }
 
 func (o trayOptions) args(id string) string {
-	return windows.ComposeCommandLine([]string{"-tray-worker", id, "-configuration", o.dir, "-route", o.target.String(), "-uplink", strconv.Itoa(int(o.uplink))})
+	args := []string{"-tray-worker", id, "-configuration", o.dir, "-route", o.target.String(), "-uplink", strconv.Itoa(int(o.uplink))}
+	if o.rules {
+		args = append(args, "-tray-rules")
+	}
+	return windows.ComposeCommandLine(args)
 }
 func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
@@ -163,7 +168,22 @@ func (s *traySession) launch(hwnd uintptr, o trayOptions) error {
 		return e
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
-	if e = s.create(tray.catalog.signalID(id)); e != nil {
+	key := tray.catalog.signalID(id)
+	if o.rules {
+		store, err := loadStore(o.dir)
+		if err != nil {
+			return errLibrary
+		}
+		lib, err := store.Text()
+		if err != nil || tray.catalog.checkSnapshot(lib) != nil {
+			return errChanged
+		}
+		key, err = tray.catalog.librarySignal(id, lib, o.target)
+		if err != nil {
+			return err
+		}
+	}
+	if e = s.create(key); e != nil {
 		return e
 	}
 	info := executeInfo{mask: 0x40 | 0x100 | 0x400, owner: hwnd, verb: wide("runas"), file: wide(exe), parameters: wide(o.args(id)), dir: wide(filepath.Dir(exe)), show: 1}

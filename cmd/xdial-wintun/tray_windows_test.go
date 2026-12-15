@@ -19,10 +19,15 @@ func TestTrayHandoff(t *testing.T) {
 	var s traySession
 	defer s.close()
 	id := "1-" + rand.Text()
-	o := trayOptions{"C:\\Test profile\\", netip.MustParsePrefix("10.1.2.3/32"), 7}
+	o := trayOptions{"C:\\Test profile\\", netip.MustParsePrefix("10.1.2.3/32"), 7, false}
 	args, e := windows.DecomposeCommandLine(o.args(id))
 	if e != nil || !reflect.DeepEqual(args, []string{"-tray-worker", id, "-configuration", o.dir, "-route", "10.1.2.3/32", "-uplink", "7"}) {
 		t.Fatal("argument quoting")
+	}
+	o.rules = true
+	rulesArgs, err := windows.DecomposeCommandLine(o.args(id))
+	if err != nil || !reflect.DeepEqual(rulesArgs, append(args, "-tray-rules")) {
+		t.Fatal("unexpected rule handoff")
 	}
 	if s.attach("invalid") == nil {
 		t.Fatal("invalid session accepted")

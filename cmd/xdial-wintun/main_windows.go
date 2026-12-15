@@ -46,9 +46,13 @@ func run() error {
 	probe := flag.Bool("probe-uplink", false, "verify selected IPv4 source and gateway TLS without login")
 	preview := flag.Bool("tray-preview", false, "offline dial preview without configuration or network access")
 	panel := flag.Bool("tray", false, "open the unprivileged experimental tray for one /32 and uplink")
+	rules := flag.Bool("tray-rules", false, "internal single-host network rules")
 	worker := flag.String("tray-worker", "", "internal single-session tray handoff")
 	flag.Parse()
 	child := *worker != ""
+	if *rules && !child {
+		return errScopedRules
+	}
 	if *preview || trayBuild == "1" && len(os.Args) == 1 {
 		if flag.NArg() != 0 || flag.NFlag() > 1 || windows.GetCurrentProcessToken().IsElevated() {
 			return errors.New("preview requires a standard user and no additional flags")
@@ -86,7 +90,7 @@ func run() error {
 			if windows.GetCurrentProcessToken().IsElevated() {
 				return errors.New("start the tray without elevation")
 			}
-			return runTray(trayOptions{*dir, target, *uplink})
+			return runTray(trayOptions{*dir, target, *uplink, false})
 		}
 		if !windows.GetCurrentProcessToken().IsElevated() {
 			return errCancelled
@@ -110,7 +114,14 @@ func run() error {
 		if e != nil || !c.selected().usable() {
 			return errLibrary
 		}
-		if e = session.openSignals(c.signalID(*worker)); e != nil {
+		key := c.signalID(*worker)
+		if *rules {
+			key, e = c.librarySignal(*worker, lib, target)
+			if e != nil {
+				return e
+			}
+		}
+		if e = session.openSignals(key); e != nil {
 			return errChanged
 		}
 	}
@@ -144,7 +155,12 @@ func run() error {
 		return err
 	}
 	name := "XDial-" + rand.Text()[:10]
-	cfg, err := packetConfig(target, name)
+	var cfg string
+	if *rules {
+		cfg, err = scopedRules(profile, target, name)
+	} else {
+		cfg, err = packetConfig(target, name)
+	}
 	if err != nil {
 		return errors.New("packet plan unavailable")
 	}
