@@ -71,11 +71,19 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		}
 		l := c.lines[rows[i-start].ordinal-1]
 		actions := lineActions(l, locked)
+		batchIndex := len(actions)
+		if !locked && l.canStartScene() {
+			actions = append(actions, menuItem{title: "批量设置场景默认出口…"})
+		}
 		a := menu(actions)
 		if a < 0 {
 			continue
 		}
 		if a >= len(actions) || actions[a].disabled || !current() {
+			return
+		}
+		if a == batchIndex {
+			changeSceneDefaults(c, rows[i-start], menu, sceneSearch, message, changeOnce)
 			return
 		}
 		switch a {

@@ -28,22 +28,43 @@ func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search f
 		return
 	}
 	target := lines[i]
+	reviewOutletBatch(c.ruleOutletOptions(uses, target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+		e, pages, ok := c.ruleOutletDraft(r, uses, target, ids)
+		return e, ok && reviewOutletPages(pages, len(ids), len(e.sceneBindings), target, current, menu, notify)
+	})
+}
+
+func changeSceneDefaults(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, dir := tray.phase, tray.options.dir
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+	}
+	if !current() || !c.line(target.id).canStartScene() {
+		return
+	}
+	reviewOutletBatch(c.sceneDefaultOptions(target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+		e, pages, ok := c.sceneDefaultDraft(target, ids)
+		total := fmt.Sprintf("%d 个场景", len(ids))
+		summary := fmt.Sprintf("将 %s 的默认出口设为 F3 #%d · %s。\n保留映射和自动选择，不切换场景或发起连接。\n确认全部保存？选“否”返回改选。", total, target.ordinal, reviewLabel(target.label))
+		return e, ok && reviewChangePages(pages, total, "确认批量设置默认出口", summary, current, menu, notify)
+	})
+}
+
+func reviewOutletBatch(opts memberOptions, current func() bool, menu func([]menuItem) int, search func(string) string, save func(catalogEdit), review func([]string) (catalogEdit, bool)) {
 	var change catalogEdit
-	selected := reviewBatch(c.ruleOutletOptions(uses, target), func(items []menuItem) int {
+	selected := reviewBatch(opts, func(items []menuItem) int {
 		if !current() {
 			return -1
 		}
-		return menu(items)
-	}, search, func(ids []string) bool {
+		i := menu(items)
 		if !current() {
-			return false
+			return -1
 		}
-		e, pages, ok := c.ruleOutletDraft(r, uses, target, ids)
-		if !ok || !reviewOutletPages(pages, len(ids), len(e.sceneBindings), target, current, menu, notify) {
-			return false
-		}
-		change = e
-		return true
+		return i
+	}, search, func(ids []string) bool {
+		var ok bool
+		change, ok = review(ids)
+		return ok
 	}, "")
 	if len(selected) > 0 && current() {
 		save(change)
@@ -51,16 +72,20 @@ func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search f
 }
 
 func reviewOutletPages(pages []string, count, scenes int, target memberChoice, current func() bool, menu func([]menuItem) int, notify func(string, string, uintptr) bool) bool {
+	summary := fmt.Sprintf("将 %d 个场景的 %d 条映射改用 F3 #%d · %s。\n保留条件、顺序和默认出口，不切换场景或连接。\n确认全部保存？选“否”返回改选。", scenes, count, target.ordinal, reviewLabel(target.label))
+	return reviewChangePages(pages, fmt.Sprintf("%d 个场景、%d 条映射", scenes, count), "确认跨场景更换出口", summary, current, menu, notify)
+}
+
+func reviewChangePages(pages []string, total, title, summary string, current func() bool, menu func([]menuItem) int, notify func(string, string, uintptr) bool) bool {
 	if len(pages) == 0 || !current() {
 		return false
 	}
-	summary := fmt.Sprintf("将 %d 个场景的 %d 条映射改用 F3 #%d · %s。\n保留条件、顺序和默认出口，不切换场景或连接。\n确认全部保存？选“否”返回改选。", scenes, count, target.ordinal, reviewLabel(target.label))
 	if len(pages) == 1 {
-		return notify("确认更换出口", pages[0]+"\n\n"+summary, 0x134) && current()
+		return notify(title, pages[0]+"\n\n"+summary, 0x134) && current()
 	}
 	for page := 0; current(); {
 		last := page == len(pages)-1
-		items := []menuItem{{title: fmt.Sprintf("核对第 %d/%d 页 · 共 %d 个场景、%d 条映射", page+1, len(pages), scenes, count), disabled: true},
+		items := []menuItem{{title: fmt.Sprintf("核对第 %d/%d 页 · 共 %s", page+1, len(pages), total), disabled: true},
 			{title: "上一页", disabled: page == 0}, {title: "下一页", disabled: last}, {title: "返回改选（保留勾选）"}, {title: "确认全部更换…", disabled: !last}, {}}
 		for _, line := range strings.Split(pages[page], "\n") {
 			items = append(items, menuItem{title: line, disabled: true})
@@ -77,7 +102,7 @@ func reviewOutletPages(pages []string, count, scenes int, target memberChoice, c
 		case 3:
 			return false
 		case 4:
-			return notify("确认跨场景更换出口", summary, 0x134) && current()
+			return notify(title, summary, 0x134) && current()
 		}
 	}
 	return false
