@@ -1,23 +1,6 @@
 package main
 
-import (
-	"fmt"
-	"unsafe"
-)
-
-func outletFields(first formField, label string, rows []memberChoice, current string, initial bool) []formField {
-	field := formField{Label: label, Selected: -1}
-	for i, r := range rows {
-		field.Choices = append(field.Choices, fmt.Sprintf("%d. %s", r.ordinal, r.label))
-		if r.id == current {
-			field.Selected = i
-		}
-	}
-	if initial && field.Selected < 0 && len(rows) > 0 {
-		field.Selected = 0
-	}
-	return []formField{first, {Label: "搜索线路（名称、协议、来源，用空格分隔）", FilterNext: true}, field}
-}
+import "unsafe"
 
 func enableFormSave(hwnd uintptr, enabled bool) {
 	button, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formSave)

@@ -133,6 +133,8 @@ F2 → 调整场景顺序 swaps a local scene with the neighbor named in the ful
 
 While disconnected, choose F2 → 复制场景, select a local scene and give the copy a distinct name. The copy has its own mapping list and preserves the original match order. Both scenes reference the same rules and lines. Wi-Fi and region triggers stay with the original. Copying leaves the active scene and automatic mode unchanged. Subscription scenes cannot be copied here.
 
+In F2 and F6 outlet forms, start with #3 or #1,3 to find lines by their original F3 numbers. Add keywords after a space to narrow the results. Skipped or unavailable lines never renumber the rest. The F3 new group form searches the outlet by F3 number and the scene by F2 number independently. Automatic selection and group-only creation have no number. The F2 and F3 lists and F6/F7 scene pickers also accept the original list numbers.
+
 In F2 scene settings and F6 mapping settings, type space-separated search terms above the outlet list. Match a name, protocol or source without changing the saved order. The numbers correspond to F3. If the search hides your current selection, saving is disabled until you select a visible outlet or clear the filter. Clearing the search restores the last selection. Cancelling discards the draft. Saving changes configuration only.
 
 In F6 and F7, use 搜索场景 to find scenes by name, source or default outlet. Separate terms with spaces. The check mark identifies the active scene. Results keep their full F2 numbers. Opening a scene leaves the active scene and automatic mode unchanged. 清除搜索 restores all entries. F7 keeps the filter when entering or leaving 域名与 IP 对比. The source stays visible in mapping and preview titles and in F8 rule references.

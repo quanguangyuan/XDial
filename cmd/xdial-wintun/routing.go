@@ -477,31 +477,40 @@ func filterMembers(all []memberChoice, query string, selection map[string]bool, 
 // Numbered pickers retain full-list ordinals even after removing unavailable
 // rows. An invalid position list must never widen a batch selection.
 func filterNumberedRows(all []memberChoice, query string, selection map[string]bool, selectedOnly bool) []memberChoice {
-	words := strings.Fields(strings.ToLower(query))
+	wanted, words := numberedQuery(strings.Fields(strings.ToLower(query)))
+	return matchingRows(all, words, wanted, selection, selectedOnly)
+}
+
+// A nil set means text-only search. An empty set rejects malformed numbers.
+func numberedQuery(words []string) (map[int]bool, []string) {
 	if len(words) == 0 {
-		return matchingRows(all, nil, nil, selection, selectedOnly)
+		return nil, nil
 	}
 	var numbers string
 	switch {
 	case strings.HasPrefix(words[0], "#"), strings.HasPrefix(words[0], "＃"):
 		numbers = strings.TrimPrefix(strings.Replace(words[0], "＃", "#", 1), "#")
 		words = words[1:]
-	case len(words) >= 3 && words[0] == "第" && words[2] == "条":
+	case len(words) >= 3 && words[0] == "第" && (words[2] == "条" || words[2] == "项"):
 		numbers, words = words[1], words[3:]
-	case strings.HasPrefix(words[0], "第") && strings.HasSuffix(words[0], "条"):
-		numbers, words = strings.TrimSuffix(strings.TrimPrefix(words[0], "第"), "条"), words[1:]
+	case strings.HasPrefix(words[0], "第") && (strings.HasSuffix(words[0], "条") || strings.HasSuffix(words[0], "项")):
+		suffix := "条"
+		if strings.HasSuffix(words[0], "项") {
+			suffix = "项"
+		}
+		numbers, words = strings.TrimSuffix(strings.TrimPrefix(words[0], "第"), suffix), words[1:]
 	default:
-		return matchingRows(all, words, nil, selection, selectedOnly)
+		return nil, words
 	}
 	wanted := make(map[int]bool)
 	for _, number := range strings.Split(strings.ReplaceAll(numbers, "，", ","), ",") {
 		pos, err := strconv.Atoi(number)
 		if err != nil || pos < 1 || strings.HasPrefix(number, "+") {
-			return nil
+			return map[int]bool{}, nil
 		}
 		wanted[pos] = true
 	}
-	return matchingRows(all, words, wanted, selection, selectedOnly)
+	return wanted, words
 }
 
 func matchingRows(all []memberChoice, words []string, wanted map[int]bool, selection map[string]bool, selectedOnly bool) []memberChoice {

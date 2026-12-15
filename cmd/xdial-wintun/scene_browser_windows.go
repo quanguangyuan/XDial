@@ -12,7 +12,7 @@ type sceneChoice struct {
 
 func sceneSearch(query string) string {
 	fields := []formField{{Label: "场景名称、来源或默认线路", Value: query}}
-	if actionForm(tray.hwnd, "搜索场景", "用空格分隔关键词。搜索不会切换场景。", fields, "搜索") {
+	if actionForm(tray.hwnd, "搜索场景", "输入 F2 编号如 #3 或空格分隔的关键词。搜索不会切换场景。", fields, "搜索") {
 		return strings.TrimSpace(fields[0].Value)
 	}
 	return query
@@ -25,7 +25,7 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 	op, query := "select", ""
 	current := func() bool { return c.revision == tray.catalog.revision && tray.canStart() && !tray.quitting }
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		title := "选择场景 · 手动选择会关闭自动模式"
 		if op == "edit" {
 			title = "编辑场景 · 保存不切换场景"
@@ -124,7 +124,7 @@ func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem
 		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canStart()
 	}
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		title := hint
 		if op == "compare" {
 			title = "域名与 IP 对比 · 选择场景，仅离线计算"

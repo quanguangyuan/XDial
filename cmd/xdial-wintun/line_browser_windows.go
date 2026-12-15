@@ -16,7 +16,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 	query := ""
 	selected := c.selected().id
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		rows := filterNumberedRows(all, query, nil, false)
 		title := "线路管理 · 勾选表示场景单目标 VPN"
 		if locked {
 			title = "连接期间只读 · 显示已保存的引用"
@@ -443,15 +443,18 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 		return
 	}
 	labels := make([]string, 0, len(ids)+1)
+	var lineNumbers []int
 	allowAuto := true
 	for _, r := range opts.available {
 		if len(labels) < len(ids) && r.id == ids[len(labels)] {
 			allowAuto = allowAuto && !opts.fixedOnly[r.id]
+			lineNumbers = append(lineNumbers, r.ordinal)
 			labels = append(labels, fmt.Sprintf("F3 第 %d 条 · %s", r.ordinal, r.label))
 		}
 	}
 	hint := fmt.Sprintf("按 F3 原顺序加入 %d 项。", len(ids))
 	if allowAuto {
+		lineNumbers = append(lineNumbers, 0)
 		labels = append(labels, "自动选择（不指定固定出口）")
 		hint += "可搜索“自动选择”。保存不启动测速或切换场景。"
 	} else {
@@ -459,10 +462,12 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 	}
 	scenes := c.localGroupTargets()
 	targets := []string{"仅建组，不修改场景"}
+	sceneNumbers := []int{0}
 	for _, r := range scenes {
+		sceneNumbers = append(sceneNumbers, r.ordinal)
 		targets = append(targets, fmt.Sprintf("F2 第 %d 项 · %s", r.ordinal, r.label))
 	}
-	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式", FilterNext: true}, {Label: "出口选择", Choices: labels}, {Label: "搜索场景（名称、来源或原出口）", FilterNext: true}, {Label: "设为场景默认出口（可选）", Choices: targets}}
+	fields := []formField{{Label: "组名称"}, {Label: "搜索出口或模式（F3 编号如 #3）", FilterNext: true}, {Label: "出口选择", Choices: labels, ordinals: lineNumbers}, {Label: "搜索场景（F2 编号如 #3、名称或原出口）", FilterNext: true}, {Label: "设为场景默认出口（可选）", Choices: targets, ordinals: sceneNumbers}}
 	for current() && form(tray.hwnd, "多选线路新建组", hint, fields, "核对") {
 		i := fields[2].Selected
 		if !current() || i < 0 || i >= len(labels) {

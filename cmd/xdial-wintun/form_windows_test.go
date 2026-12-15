@@ -172,7 +172,10 @@ func TestFormModal(t *testing.T) {
 			if rememberFilteredChoice(hwnd, 2) {
 				t.Error("placeholder selected")
 			}
+			check("#2", 1, true)
+			check("#3", 0, false)
 			check("WEST vpn", 1, false)
+			check("#4 west", 1, false)
 			send.Call(hwnd, formFirst+2, 0x14e, 0, 0)
 			formProc(hwnd, 0x111, (1<<16)|(formFirst+2), 0)
 			check("east", 1, false)
