@@ -76,7 +76,8 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			{title: "当前列表测速范围（仅预览）…"},
 			{title: "本组单条出口预览…"},
 			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))},
-			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)}, {},
+			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)},
+			{title: "复制线路组…", disabled: fixed}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -115,6 +116,9 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
+		case 12:
+			showGroupCopy(c, g, actionForm, applyChange, showError)
+			return
 		case 11:
 			ids := reviewGroupMembers(removalChoices(g, all), pick, memberSearch, func(ids []string) bool {
 				return message("批量移除成员", removalConfirmation(groupTitle(c.line(g.id)), all, ids), 0x134)

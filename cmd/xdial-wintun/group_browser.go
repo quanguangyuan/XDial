@@ -1,6 +1,29 @@
 package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+var errGroupCopyName = errors.New("请为副本填写不同的线路组名称")
+
+func (c catalog) groupCopyName(id string) string {
+	used := make(map[string]bool, len(c.groups))
+	for _, l := range c.lines {
+		if l.kind == config.LineTypeSelector || l.kind == config.LineTypeURLTest {
+			used[strings.ToLower(l.name)] = true
+		}
+	}
+	base := c.line(id).name + " 副本"
+	name := base
+	for i := 2; used[strings.ToLower(name)]; i++ {
+		name = fmt.Sprintf("%s %d", base, i)
+	}
+	return name
+}
 
 func groupTitle(l lineRow) string {
 	title := l.name

@@ -217,3 +217,61 @@ func TestRouteMemberMoveMenu(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteGroupCopyForm(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.phase = trayIdle
+	tray.catalog = c
+	g := c.groups[0]
+	attempts, reports := 0, 0
+	showGroupCopy(c, g, func(_ uintptr, title, hint string, fields []formField, action string) bool {
+		if action != "复制" || strings.Contains(title+hint, "SENSITIVE") || !strings.Contains(hint, "默认测速地址") {
+			t.Fatal("bad hint")
+		}
+		if attempts == 0 {
+			if fields[0].Value != "group 副本" {
+				t.Fatal("name")
+			}
+			fields[0].Value = "GROUP"
+		} else {
+			fields[0].Value = "New"
+		}
+		return true
+	}, func(e catalogEdit) error {
+		attempts++
+		if e.op != "copyGroup" || e.id != "g" || attempts > 2 {
+			t.Fatal("unexpected save")
+		}
+		if attempts == 1 {
+			return errGroupCopyName
+		}
+		if e.name != "New" {
+			t.Fatal("name not updated")
+		}
+		return nil
+	}, func(error) { reports++ })
+	if attempts != 2 || reports != 1 {
+		t.Fatal(attempts, reports)
+	}
+	g.followed = true
+	showGroupCopy(c, g, nil, nil, nil)
+	g.followed = false
+	tray.phase = trayOnline
+	showGroupCopy(c, g, nil, nil, nil)
+	tray.phase = trayIdle
+	showGroupCopy(c, g, func(uintptr, string, string, []formField, string) bool { return false }, nil, nil)
+	showGroupCopy(c, g, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil, func(e error) {
+		if e != errChanged {
+			t.Fatal(e)
+		}
+		reports++
+	})
+	if reports != 2 {
+		t.Fatal("stale form")
+	}
+}

@@ -122,7 +122,7 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 	}
 	line := p.FindLine(e.id)
 	i := slices.IndexFunc(groups, func(g editObject) bool { var id string; return json.Unmarshal(g["id"], &id) == nil && id == e.id })
-	if !line.IsGroup() || i < 0 {
+	if line == nil || !line.IsGroup() || i < 0 {
 		return "", errors.New("线路组不存在")
 	}
 	if src.followed(e.id) && e.op != "chooseMember" && e.op != "groupTiming" {
@@ -133,6 +133,22 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 	j := slices.Index(members, e.lineID)
 	candidate := p.FindLine(e.lineID)
 	switch e.op {
+	case "copyGroup":
+		for _, l := range p.Lines {
+			if l.IsGroup() && strings.EqualFold(safeLabel(l.Name), safeLabel(e.name)) {
+				return "", errGroupCopyName
+			}
+		}
+		// Build a new local group from shared IDs. Never duplicate the private
+		// test URL, subscription ownership or unknown fields from the source.
+		next := editObject{"id": editJSON(editNewID("group-")), "name": editJSON(e.name), "enabled": editJSON(line.Enabled), "type": editJSON(line.Type), "group_members": editJSON(append([]string{}, members...))}
+		if line.Type == config.LineTypeSelector && line.GroupDefault != "" {
+			next["group_default"] = editJSON(line.GroupDefault)
+		}
+		if line.GroupInterval != "" && validTestInterval(line.GroupInterval) {
+			next["group_interval"] = editJSON(line.GroupInterval)
+		}
+		groups = append(groups, next)
 	case "groupTiming":
 		if err := e.timing.patch(group); err != nil {
 			return "", err
