@@ -222,26 +222,18 @@ func mappingMenu(c catalog, sc sceneRow) {
 	m := c.mappings[sc.id]
 	locked := m.remote || !tray.canStart()
 	fixed := locked || m.interleaved
-	title := sc.name + " · 默认 " + c.line(sc.defaultID).name
+	title := sc.name + " · 默认 " + c.line(sc.defaultID).label()
 	if locked {
 		title += " · 只读"
 	} else if m.interleaved {
 		title += " · 交错匹配，仅可换出口"
 	}
-	items := []menuItem{{title: title, disabled: true}}
 	labels := map[string]string{}
 	for _, r := range c.rules {
 		labels[r.id] = r.label
 	}
-	for i, b := range m.bindings {
-		desc := labels[b.rule]
-		if b.conditions > 0 {
-			desc += fmt.Sprintf(" · %d 个条件", b.conditions)
-		}
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s → %s", i+1, desc, c.line(b.line).label()), disabled: locked})
-	}
-	items = append(items, menuItem{}, menuItem{title: "添加规则映射…", disabled: fixed})
-	i := pick(items) - 1
+	all := c.mappingChoices(sc.id, labels)
+	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
 		return
 	}
@@ -256,7 +248,7 @@ func mappingMenu(c catalog, sc sceneRow) {
 		}
 		e.op = []string{"setBinding", "bindingUp", "bindingDown", "removeBinding"}[a]
 		if a != 0 {
-			if message("修改映射", "更改“"+sc.name+"”的映射可能改变下次单目标拨号使用的 VPN。确认"+[]string{"", "上移", "下移", "移除"}[a]+"“"+labels[b.rule]+"”？", 0x134) {
+			if message("修改映射", mappingConfirmation(sc.name, all, i, a), 0x134) && tray.catalog.revision == c.revision && tray.canStart() {
 				changeOnce(e)
 			}
 			return

@@ -87,6 +87,8 @@ Use 搜索成员 to filter a group's existing members by name, protocol or sourc
 
 In F2 scene settings and F6 mapping settings, type space-separated search terms above the outlet list. Match a name, protocol or source without changing the saved order. The numbers correspond to F3. If the search hides your current selection, saving is disabled until you select a visible outlet or clear the filter. Clearing the search restores the last selection. Cancelling discards the draft. Saving changes configuration only.
 
+F6 → 搜索已有映射 filters existing rows by displayed rule, line, protocol or source. The numbers refer to the original order. Moving a row swaps it with its immediate neighbor in the full list. The confirmation shows both entries even when the neighbor is hidden. Search is also available in read-only scenes and during a connection.
+
 F6 → 添加规则映射 initially lists only enabled rules not yet bound in the chosen scene. Search by displayed name or source with space-separated terms. Uncheck 仅看可添加 to see disabled rules and the first mapping that already uses each bound rule. A rule used only in another scene remains available. Numbers match F8, where the same search and 仅看未引用 help locate unused rules. Search never reads matching content or download addresses and never changes the scene.
 
 Use F6 to inspect any scenario without activating it. Add an enabled rule from the library, change the destination, move a binding or remove it while keeping the shared rule. Imported interleaved match orders allow destination changes only. Subscription scenarios are read-only. Both menus allow inspection during a connection. In the sample, create a group with the two sample proxy lines and map the sample network to it. This exercises the editor entirely in memory.

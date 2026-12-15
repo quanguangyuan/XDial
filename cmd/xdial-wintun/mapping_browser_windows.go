@@ -1,0 +1,74 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+func mappingSearch(query string) string {
+	fields := []formField{{Label: "规则、线路、协议或来源", Value: query}}
+	if actionForm(tray.hwnd, "搜索已有映射", "用空格分隔关键词。编号和移动位置始终按完整列表计算。", fields, "搜索") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
+// Return the original binding index, or len(all) for an explicit add.
+func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
+	query := ""
+	for tray.catalog.revision == c.revision {
+		rows := filterMembers(all, query, nil, false)
+		items := []menuItem{
+			{title: title, disabled: true},
+			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
+			{title: "清除搜索", disabled: query == ""},
+			{title: "添加规则映射…", disabled: fixed}, {},
+		}
+		start := len(items)
+		for _, r := range rows {
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), disabled: locked})
+		}
+		if len(rows) == 0 {
+			empty := "没有匹配的映射"
+			if len(all) == 0 {
+				empty = "此场景暂无规则映射"
+			}
+			items = append(items, menuItem{title: empty, disabled: true})
+		}
+		i := menu(items)
+		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || tray.catalog.revision != c.revision {
+			break
+		}
+		switch i {
+		case 1:
+			query = search(query)
+		case 2:
+			query = ""
+		case 3:
+			if tray.canStart() {
+				return len(all)
+			}
+			return -1
+		default:
+			if tray.canStart() {
+				return rows[i-start].ordinal - 1
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+func mappingConfirmation(scene string, all []memberChoice, i, action int) string {
+	text := fmt.Sprintf("场景“%s” · 完整列表第 %d 条\n%s\n\n", scene, i+1, all[i].label)
+	if action == 3 {
+		text += "移除此映射？共享规则和线路将保留。"
+	} else {
+		j := i - 1
+		if action == 2 {
+			j = i + 1
+		}
+		text += fmt.Sprintf("与完整列表第 %d 条交换顺序？\n%s", j+1, all[j].label)
+	}
+	return text + "\n\n修改可能改变规则优先级和下次单目标拨号使用的 VPN。"
+}
