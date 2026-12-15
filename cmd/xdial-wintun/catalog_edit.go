@@ -241,15 +241,28 @@ func editScene(draft editObject, p *config.Profile, edit catalogEdit) error {
 		}
 		scenes = slices.Delete(scenes, i, i+1)
 	} else {
-		if line := p.FindLine(edit.lineID); !selectable(line) {
+		if !creating && edit.previousLineID != "" && edit.previousLineID != p.Scenarios[i].DefaultLineID {
+			return errChanged
+		}
+		changeLine := creating || edit.lineID != p.Scenarios[i].DefaultLineID
+		if changeLine && !creating && p.Scenarios[i].DefaultSubscriptionID != "" {
+			return errors.New("订阅默认出口仅可查看")
+		}
+		if changeLine && !selectable(p.FindLine(edit.lineID)) {
 			return errors.New("请选择已启用的默认线路")
 		}
 		if creating {
 			i = len(scenes)
 			scenes = append(scenes, editObject{"id": editJSON(edit.id), "bindings": json.RawMessage("[]")})
 		}
-		scenes[i]["name"] = editJSON(edit.name)
-		scenes[i]["default_line_id"] = editJSON(edit.lineID)
+		// A displayed name can be sanitized. Leave the stored name intact
+		// when the user only changes the outlet.
+		if creating || edit.name != safeLabel(p.Scenarios[i].Name) {
+			scenes[i]["name"] = editJSON(edit.name)
+		}
+		if changeLine {
+			scenes[i]["default_line_id"] = editJSON(edit.lineID)
+		}
 	}
 	draft["scenarios"] = editJSON(scenes)
 	return nil

@@ -241,32 +241,64 @@ func showVPNForm(l lineRow) {
 	}
 }
 func showSceneForm(sc sceneRow) {
-	title := "编辑场景 · " + tray.catalog.sceneLabel(sc)
+	c := tray.catalog
+	editSceneForm(c, sc, editForm, func(body string) bool {
+		return message("保存前预览 · "+c.sceneLabel(sc), body, 0x134)
+	}, applyChange)
+}
+
+func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []formField) bool, confirm func(string) bool, save func(catalogEdit) error) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
+	}
+	if !current() || c.mappings[sc.id].remote {
+		return
+	}
+	title := "编辑场景 · " + c.sceneLabel(sc)
+	hint := "保留规则绑定。更换默认线路时，保存前会预览单目标 VPN。"
+	selected := sc.defaultID
 	if sc.id == "" {
 		title = "新建并选择场景"
-	} else if tray.catalog.mappings[sc.id].remote {
-		return
+		hint = "保存后选中新场景并关闭自动选择。仅启用的 VPN 线路可用于单目标拨号。"
+		selected = c.selected().id
 	}
-	c := tray.catalog
+	fields := []formField{{Label: "场景名称", Value: sc.name}}
 	rows := c.outletChoices(sc.defaultID)
-	if len(rows) == 0 {
-		return
-	}
-	current := sc.defaultID
-	if sc.id == "" {
-		current = c.selected().id
-	}
-	fields := outletFields(formField{Label: "场景名称", Value: sc.name}, "默认线路", rows, current, sc.id == "")
-	for editForm(tray.hwnd, title, "保留已有规则绑定。单目标模式优先使用绑定中的 VPN，直连场景可保存但不能拨号。", fields) {
-		if c.revision != tray.catalog.revision {
-			showError(errChanged)
+	if sc.subscriptionDefault {
+		hint = "沿用订阅默认出口，仅修改场景名称。"
+	} else {
+		if len(rows) == 0 {
 			return
 		}
-		j := fields[2].Selected
-		if j < 0 || j >= len(rows) {
+		fields = outletFields(fields[0], "默认线路", rows, selected, sc.id == "")
+	}
+	for current() && form(tray.hwnd, title, hint, fields) {
+		if !current() {
 			return
 		}
-		e := applyChange(catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, lineID: rows[j].id})
+		edit := catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, previousLineID: sc.defaultID, lineID: sc.defaultID}
+		if !sc.subscriptionDefault {
+			j := fields[2].Selected
+			if j < 0 || j >= len(rows) {
+				return
+			}
+			edit.lineID = rows[j].id
+			if sc.id != "" && edit.lineID != sc.defaultID {
+				preview, ok := c.vpnPreview(edit)
+				if !ok {
+					return
+				}
+				body := fmt.Sprintf("场景名称　%s\n新默认线路　%s\n\n%s", safeLabel(edit.name), fields[2].Choices[j], preview)
+				if !confirm(body) {
+					continue
+				}
+				if !current() {
+					return
+				}
+			}
+		}
+		e := save(edit)
 		if e == nil {
 			return
 		}

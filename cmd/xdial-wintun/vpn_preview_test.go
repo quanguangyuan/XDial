@@ -107,3 +107,37 @@ func TestMappingBrowserVPNOrder(t *testing.T) {
 		t.Fatal("interleaved deletion preview")
 	}
 }
+
+func TestSceneBrowserVPNPreview(t *testing.T) {
+	lib := routeFixture(t)
+	check := func(line, want string) {
+		t.Helper()
+		c, err := projectLibrary(lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := catalogEdit{op: "scene", id: "b", name: "Office", previousLineID: c.scene("b").defaultID, lineID: line}
+		f6 := e
+		f6.op = "defaultOutlet"
+		body, ok := c.vpnPreview(e)
+		other, valid := c.vpnPreview(f6)
+		if !ok || !valid || body != other || strings.Contains(body, ".invalid") {
+			t.Fatal("F2 and F6 preview mismatch")
+		}
+		lib = editTestApply(t, lib, e)
+		editTestPreserved(t, lib)
+		after, err := projectLibrary(lib)
+		sc := after.scene("b")
+		if err != nil || sc.name != "Office" || sc.defaultID != line || sc.vpnID != want || after.active != c.active || after.automatic != c.automatic {
+			t.Fatal("wrong scene after save")
+		}
+		if _, ok := after.vpnPreview(e); ok {
+			t.Fatal("stale preview")
+		}
+		editTestReject(t, lib, e)
+	}
+	check("free", "free")
+	check("g", "")
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", ruleID: "one", lineID: "free"})
+	check("direct", "free")
+}

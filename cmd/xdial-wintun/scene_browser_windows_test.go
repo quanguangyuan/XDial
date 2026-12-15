@@ -132,3 +132,74 @@ func TestTrayRoutingScene(t *testing.T) {
 		t.Fatal("read-only selection became editable")
 	}
 }
+
+func TestTraySceneFormPreview(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	sc := c.scene("b")
+	forms, checks, saves := 0, 0, 0
+	form := func(_ uintptr, _, _ string, fields []formField) bool {
+		forms++
+		if forms == 1 {
+			fields[0].Value = "Office"
+			fields[1].Value = "Free"
+			for i, r := range c.outletChoices(sc.defaultID) {
+				if r.id == "free" {
+					fields[2].Selected = i
+				}
+			}
+		} else if fields[0].Value != "Office" || fields[1].Value != "Free" || !strings.Contains(fields[2].Choices[fields[2].Selected], "Free") {
+			t.Fatal("lost draft")
+		}
+		return true
+	}
+	save := func(e catalogEdit) error {
+		if e.name != "Office" || e.lineID != "free" || e.previousLineID != "direct" || e.id != "b" {
+			t.Fatal("wrong draft")
+		}
+		saves++
+		return nil
+	}
+	editSceneForm(c, sc, form, func(body string) bool {
+		checks++
+		if checks > 2 || !strings.Contains(body, "Office") || !strings.Contains(body, "Free") || strings.Contains(body, ".invalid") {
+			t.Fatal("unexpected confirmation")
+		}
+		return checks == 2
+	}, save)
+	if forms != 2 || checks != 2 || saves != 1 {
+		t.Fatal(forms, checks, saves)
+	}
+	forms = 0
+	editSceneForm(c, sc, form, func(string) bool { tray.catalog.revision[0]++; return true }, save)
+	if saves != 1 {
+		t.Fatal("stale save")
+	}
+	tray.catalog = c
+	for _, locked := range []bool{false, true} {
+		sc.subscriptionDefault = locked
+		editSceneForm(c, sc, func(_ uintptr, _, _ string, f []formField) bool {
+			if (len(f) == 1) != locked {
+				t.Fatal("wrong default access")
+			}
+			f[0].Value = "New"
+			return true
+		}, nil, func(e catalogEdit) error {
+			if e.name != "New" || e.lineID != "direct" {
+				t.Fatal("rename changed default")
+			}
+			saves++
+			return nil
+		})
+	}
+	if saves != 3 {
+		t.Fatal(saves)
+	}
+}

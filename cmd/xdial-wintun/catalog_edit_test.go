@@ -231,3 +231,22 @@ func TestEditGroupReferences(t *testing.T) {
 		}
 	}
 }
+
+func TestEditSceneDefaultProtection(t *testing.T) {
+	lib := strings.Replace(editFixture, `"name":"B"`, `"name":"B\u200b"`, 1)
+	out := editTestApply(t, lib, catalogEdit{op: "scene", id: "b", name: "B", previousLineID: "direct", lineID: "free"})
+	if editTestProfile(t, out).Scenarios[1].Name != "B\u200b" {
+		t.Fatal("display label overwrote stored name")
+	}
+	sc := config.Scenario{ID: "subscene", Name: "Local", DefaultSubscriptionID: "sub"}
+	p := config.Profile{Scenarios: []config.Scenario{sc}, Lines: []config.Line{{ID: "free", Type: config.LineTypeVPN, Enabled: true}}}
+	draft := editObject{"scenarios": editJSON(p.Scenarios)}
+	e := catalogEdit{op: "scene", id: sc.ID, name: "New", lineID: "free"}
+	if editScene(draft, &p, e) == nil {
+		t.Fatal("subscription fallback overwritten")
+	}
+	e.lineID = ""
+	if err := editScene(draft, &p, e); err != nil || !strings.Contains(string(draft["scenarios"]), `"default_subscription_id":"sub"`) || !strings.Contains(string(draft["scenarios"]), `"name":"New"`) {
+		t.Fatal("subscription rename failed")
+	}
+}
