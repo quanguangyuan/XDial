@@ -282,29 +282,22 @@ func mappingMenu(c catalog, sc sceneRow) {
 		}
 		e.ruleID = ids[j]
 	}
-	var choices, ids []string
-	selected := -1
-	for n, l := range c.lines {
-		if !l.enabled || l.emptyGroup {
-			continue
-		}
-		if l.id == e.lineID {
-			selected = len(ids)
-		}
-		choices = append(choices, fmt.Sprintf("%d. %s", n+1, l.label()))
-		ids = append(ids, l.id)
-	}
-	if len(ids) == 0 {
+	rows := c.outletChoices("")
+	if len(rows) == 0 {
+		message("暂无可用出口", "请先启用线路或添加组成员。", 0x40)
 		return
 	}
-	fields := []formField{{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, {Label: "出口", Choices: choices, Selected: selected}}
+	fields := outletFields(formField{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, "出口", rows, e.lineID, false)
 	if editForm(tray.hwnd, "场景规则映射 · "+sc.name, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields) {
-		j := fields[1].Selected
-		if j < 0 || j >= len(ids) {
-			message("未保存", "请先选择出口。", 0x30)
+		if c.revision != tray.catalog.revision {
+			showError(errChanged)
 			return
 		}
-		e.lineID = ids[j]
+		j := fields[2].Selected
+		if j < 0 || j >= len(rows) {
+			return
+		}
+		e.lineID = rows[j].id
 		changeOnce(e)
 	}
 }

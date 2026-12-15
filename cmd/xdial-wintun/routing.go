@@ -311,6 +311,10 @@ func (c catalog) memberChoices(g groupRow) []memberChoice {
 	}
 	return choices
 }
+func matchesMember(label string, words []string) bool {
+	label = strings.ToLower(label)
+	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(label, word) })
+}
 func filterMembers(all []memberChoice, query string, selection map[string]bool, selectedOnly bool) []memberChoice {
 	words := strings.Fields(strings.ToLower(query))
 	var result []memberChoice
@@ -318,8 +322,7 @@ func filterMembers(all []memberChoice, query string, selection map[string]bool, 
 		if selectedOnly && !selection[v.id] {
 			continue
 		}
-		label := strings.ToLower(v.label)
-		if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(label, word) }) {
+		if matchesMember(v.label, words) {
 			result = append(result, v)
 		}
 	}

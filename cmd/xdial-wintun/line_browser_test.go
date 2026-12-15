@@ -39,3 +39,22 @@ func TestLineBrowserFilteredIdentity(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestLineBrowserOutletChoices(t *testing.T) {
+	c := catalog{lines: []lineRow{
+		{id: "off", kind: config.LineTypeVPN, name: "Disabled"},
+		{id: "east", kind: config.LineTypeVPN, name: "Same", source: "East", enabled: true, server: "hidden.invalid"},
+		{id: "empty", enabled: true, emptyGroup: true},
+		{id: "west", kind: config.LineTypeVPN, name: "Same", source: "West", enabled: true},
+	}}
+	rows := c.outletChoices("")
+	if len(rows) != 2 || rows[0].ordinal != 2 || rows[1].ordinal != 4 || strings.Contains(fmt.Sprint(rows), "hidden.invalid") {
+		t.Fatal(rows)
+	}
+	if hits := filterMembers(rows, "WEST vpn", nil, false); len(hits) != 1 || hits[0].id != "west" {
+		t.Fatal(hits)
+	}
+	if kept := c.outletChoices("off"); len(kept) != 3 || kept[0].id != "off" {
+		t.Fatal(kept)
+	}
+}

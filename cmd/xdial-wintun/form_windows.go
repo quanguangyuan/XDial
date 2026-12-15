@@ -14,6 +14,9 @@ type formField struct {
 	Selected  int
 	ReadOnly  bool
 	Multiline bool
+	// A search field filters the following dropdown, never the stored value.
+	FilterNext bool
+	visible    []int
 }
 
 const (
@@ -48,6 +51,9 @@ func actionForm(owner uintptr, title, hint string, fields []formField, action st
 		uintptr(instance), uintptr(unsafe.Pointer(&template[0])), owner, formCallback, 0)
 	if result != formSave {
 		return false
+	}
+	for i := range formDraft {
+		formDraft[i].visible = nil
 	}
 	copy(fields, formDraft)
 	return true
@@ -131,7 +137,13 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 func initFormChoices(hwnd uintptr) bool {
 	send := user32.NewProc("SendDlgItemMessageW")
 	for i, f := range formDraft {
-		if len(f.Choices) == 0 {
+		if f.FilterNext {
+			if i+1 >= len(formDraft) || len(formDraft[i+1].Choices) == 0 || !refreshFilteredChoices(hwnd, i) {
+				return false
+			}
+			continue
+		}
+		if len(f.Choices) == 0 || i > 0 && formDraft[i-1].FilterNext {
 			continue
 		}
 		id := uintptr(formFirst + i)
@@ -150,6 +162,15 @@ func initFormChoices(hwnd uintptr) bool {
 	return true
 }
 
+func formText(ctrl uintptr) (string, bool) {
+	n, _, _ := user32.NewProc("GetWindowTextLengthW").Call(ctrl)
+	buf := make([]uint16, n+1)
+	if got, _, _ := user32.NewProc("GetWindowTextW").Call(ctrl, uintptr(unsafe.Pointer(&buf[0])), n+1); got != n {
+		return "", false
+	}
+	return windows.UTF16ToString(buf), true
+}
+
 func readForm(hwnd uintptr) bool {
 	for i := range formDraft {
 		f := &formDraft[i]
@@ -160,17 +181,22 @@ func readForm(hwnd uintptr) bool {
 		if ctrl == 0 {
 			return false
 		}
+		if i > 0 && formDraft[i-1].FilterNext {
+			if !rememberFilteredChoice(hwnd, i) {
+				return false
+			}
+			continue
+		}
 		if len(f.Choices) != 0 {
 			idx, _, _ := user32.NewProc("SendMessageW").Call(ctrl, 0x147, 0, 0) // CB_GETCURSEL
 			f.Selected = int(int32(idx))                                        // -1 when nothing is selected
 			continue
 		}
-		n, _, _ := user32.NewProc("GetWindowTextLengthW").Call(ctrl)
-		buf := make([]uint16, n+1)
-		if got, _, _ := user32.NewProc("GetWindowTextW").Call(ctrl, uintptr(unsafe.Pointer(&buf[0])), n+1); got != n {
+		value, ok := formText(ctrl)
+		if !ok {
 			return false
 		}
-		f.Value = windows.UTF16ToString(buf)
+		f.Value = value
 	}
 	return true
 }
@@ -183,6 +209,20 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 1 // focus the first tab stop
 		}
 	case 0x111: // WM_COMMAND
+		i := int(w&0xffff) - formFirst
+		if i >= 0 && i < len(formDraft) {
+			switch {
+			case w>>16 == 0x300 && formDraft[i].FilterNext: // EN_CHANGE
+				if !refreshFilteredChoices(hwnd, i) {
+					user32.NewProc("EndDialog").Call(hwnd, formCancel)
+				}
+			case w>>16 == 1 && i > 0 && formDraft[i-1].FilterNext: // CBN_SELCHANGE
+				enableFormSave(hwnd, rememberFilteredChoice(hwnd, i))
+			default:
+				return 0
+			}
+			return 1
+		}
 		switch w & 0xffff {
 		case formSave:
 			if readForm(hwnd) {

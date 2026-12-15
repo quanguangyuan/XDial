@@ -240,32 +240,26 @@ func showSceneForm(sc sceneRow) {
 	if sc.id == "" {
 		title = "新建并选择场景"
 	}
-	var choices, ids []string
-	selected := -1
-	for _, l := range tray.catalog.lines {
-		if (!l.enabled || l.emptyGroup) && l.id != sc.defaultID {
-			continue
-		}
-		if l.id == sc.defaultID || sc.id == "" && l.id == tray.catalog.selected().id {
-			selected = len(ids)
-		}
-		ids = append(ids, l.id)
-		choices = append(choices, fmt.Sprintf("%d. %s", len(ids), l.label()))
-	}
-	if len(ids) == 0 {
+	c := tray.catalog
+	rows := c.outletChoices(sc.defaultID)
+	if len(rows) == 0 {
 		return
 	}
-	if selected < 0 && sc.id == "" {
-		selected = 0
+	current := sc.defaultID
+	if sc.id == "" {
+		current = c.selected().id
 	}
-	fields := []formField{{Label: "场景名称", Value: sc.name}, {Label: "默认线路", Choices: choices, Selected: selected}}
+	fields := outletFields(formField{Label: "场景名称", Value: sc.name}, "默认线路", rows, current, sc.id == "")
 	for editForm(tray.hwnd, title, "保留已有规则绑定。单目标模式优先使用绑定中的 VPN，直连场景可保存但不能拨号。", fields) {
-		j := fields[1].Selected
-		if j < 0 || j >= len(ids) {
-			showError(errors.New("请选择默认线路"))
-			continue
+		if c.revision != tray.catalog.revision {
+			showError(errChanged)
+			return
 		}
-		e := applyChange(catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, lineID: ids[j]})
+		j := fields[2].Selected
+		if j < 0 || j >= len(rows) {
+			return
+		}
+		e := applyChange(catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, lineID: rows[j].id})
 		if e == nil {
 			return
 		}

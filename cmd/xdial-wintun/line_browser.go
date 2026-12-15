@@ -69,3 +69,16 @@ func (c catalog) lineChoices() []memberChoice {
 	}
 	return rows
 }
+
+// Preserve the full catalog numbering across both dialogs and F3. The
+// editable default may still refer to an unavailable line. It stays visible
+// for diagnosis but is never offered as a new binding.
+func (c catalog) outletChoices(keep string) []memberChoice {
+	var rows []memberChoice
+	for i, l := range c.lines {
+		if l.id != "" && (l.id == keep || l.enabled && !l.emptyGroup) {
+			rows = append(rows, memberChoice{l.id, l.label(), i + 1})
+		}
+	}
+	return rows
+}

@@ -153,6 +153,45 @@ func TestFormModal(t *testing.T) {
 			t.Fatal("timing save or cancellation")
 		}
 	}
+	// Exercise both forms with duplicate names from distinct sources. Filter
+	// changes must not select the first remaining row implicitly.
+	rows := []memberChoice{{"e", "Same · VPN · East", 2}, {"w", "Same · VPN · West", 4}}
+	for _, action := range []uintptr{formSave, formCancel} {
+		fields := outletFields(formField{Label: "规则", Value: "Rule", ReadOnly: true}, "出口", rows, "e", false)
+		onFormInit = func(hwnd uintptr) {
+			send := user32.NewProc("SendDlgItemMessageW")
+			button, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formSave)
+			check := func(query string, count int, enabled bool) {
+				user32.NewProc("SetDlgItemTextW").Call(hwnd, formFirst+1, uintptr(unsafe.Pointer(wide(query))))
+				on, _, _ := user32.NewProc("IsWindowEnabled").Call(button)
+				if (on != 0) != enabled || len(formDraft[2].visible) != count {
+					t.Error("filter state", query, formDraft[2].visible, on)
+				}
+			}
+			check("no-match", 0, false)
+			if rememberFilteredChoice(hwnd, 2) {
+				t.Error("placeholder selected")
+			}
+			check("WEST vpn", 1, false)
+			send.Call(hwnd, formFirst+2, 0x14e, 0, 0)
+			formProc(hwnd, 0x111, (1<<16)|(formFirst+2), 0)
+			check("east", 1, false)
+			check("", 2, true)
+			idx, _, _ := send.Call(hwnd, formFirst+2, 0x147, 0, 0)
+			if idx != 1 {
+				t.Error("selection not restored", idx)
+			}
+			check("West", 1, true)
+			formProc(hwnd, 0x111, action, 0)
+		}
+		saved := editForm(owner, "场景规则映射", "", fields)
+		if saved != (action == formSave) || saved && fields[2].Selected != 1 || !saved && fields[2].Selected != 0 {
+			t.Fatal("filtered selection changed identity", fields)
+		}
+	}
+	if outletFields(formField{}, "默认线路", rows, "", true)[2].Selected != 0 || outletFields(formField{}, "出口", rows, "", false)[2].Selected != -1 {
+		t.Fatal("wrong default for new scene or binding")
+	}
 	multi := []formField{{Label: "域名", Value: "one.invalid", Multiline: true}}
 	onFormInit = func(hwnd uintptr) {
 		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formFirst)
