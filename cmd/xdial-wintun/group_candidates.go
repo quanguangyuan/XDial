@@ -23,6 +23,7 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
+	transfer                 bool
 	createGroup, appendGroup bool
 	fixedOnly                map[string]bool
 	copyTo                   string

@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	targetGroupID                string
 	targetSceneID                string
 	ruleIDs                      []string
 	bindingTargets               []bindingTarget
@@ -154,6 +155,18 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return editManualRule(root, &p, sources, edit)
 	case "group", "groupFromLines", "copyGroup", "copyGroupSelection", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
+	case "transferMembers":
+		// Stage both validated edits in memory. The caller receives one final
+		// library or an error, never a partially changed source group.
+		from := p.FindLine(edit.id)
+		if edit.id == edit.targetGroupID || edit.targetGroupID == "" || from == nil || !from.IsGroup() || !validGroupSelection(&p, from.GroupMembers, edit.memberIDs) {
+			return "", errChanged
+		}
+		staged, err := updateGroup(root, &p, sources, catalogEdit{op: "removeMembers", id: edit.id, memberIDs: edit.memberIDs})
+		if err != nil {
+			return "", err
+		}
+		return editLibrary(staged, catalogEdit{op: "addMembers", id: edit.targetGroupID, memberIDs: edit.memberIDs})
 	case "select", "scene", "removeScene", "defaultOutlet", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding":
 		if edit.op == "select" {
 			apply = config.ApplyProfileLibrarySelection

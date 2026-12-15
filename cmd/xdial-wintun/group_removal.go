@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -147,4 +148,23 @@ func memberReviewList(title string, all []memberChoice, ids []string) string {
 		shown++
 	}
 	return body.String()
+}
+
+// Match an explicit member position as a phrase. A group size or a digit
+// elsewhere in its label must not satisfy the position filter.
+func filterMemberships(all []memberChoice, query string) []memberChoice {
+	fields := strings.Fields(query)
+	if len(fields) == 3 && fields[0] == "第" && fields[2] == "个成员" {
+		if n, err := strconv.Atoi(fields[1]); err == nil {
+			suffix := fmt.Sprintf(" · 第 %d 个成员", n)
+			var rows []memberChoice
+			for _, r := range all {
+				if strings.HasSuffix(r.label, suffix) {
+					rows = append(rows, r)
+				}
+			}
+			return rows
+		}
+	}
+	return filterMembers(all, query, nil, false)
 }

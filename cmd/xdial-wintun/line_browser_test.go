@@ -299,6 +299,9 @@ func TestLineBrowserRemoveGroup(t *testing.T) {
 		}
 	}
 	rows, blocked := c.removalDestinations("q")
+	if hits := filterMemberships(rows, "第 2 个成员"); len(hits) != 1 || hits[0].id != "g" || len(filterMemberships(rows, "group 2")) != 2 {
+		t.Fatal(hits)
+	}
 	if len(rows) != 2 || rows[0].id != "parent" || rows[1].id != "g" || blocked["parent"] == "" || blocked["g"] != "" {
 		t.Fatal(rows, blocked)
 	}

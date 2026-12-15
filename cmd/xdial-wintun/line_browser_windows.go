@@ -341,7 +341,12 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 	}
 	query := ""
 	for current() {
-		rows := filterMembers(all, query, nil, false)
+		var rows []memberChoice
+		if mode == removeGroupMember {
+			rows = filterMemberships(all, query)
+		} else {
+			rows = filterMembers(all, query, nil, false)
+		}
 		items := []menuItem{{title: fmt.Sprintf("%s · F3 第 %d 条 · %s", action, target.ordinal, l.label()), disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}, {}}
 		start := len(items)
 		for _, r := range rows {

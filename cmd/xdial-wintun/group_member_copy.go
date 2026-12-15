@@ -50,3 +50,31 @@ func (c catalog) copyReview(from, to groupRow, opts memberOptions, duplicates in
 	title := fmt.Sprintf("从“%s”按原顺序追加 %d 项到%s，源组不变。\n目标组已有 %d 项重复，另有 %d 项不可复制。\n%s\n确认复制以下成员？\n", groupTitle(c.line(from.id)), len(ids), opts.copyTo, duplicates, len(opts.blocked)-duplicates, c.appendImpact(to, ids))
 	return memberReviewList(title, opts.available, ids)
 }
+
+func transferChoices(from groupRow, opts memberOptions) memberOptions {
+	opts.transfer = true
+	eligible := opts.available
+	opts.available = nil
+	for _, r := range eligible {
+		if why := from.removalBlock(r.id); why != "" {
+			r.label += " · " + why
+			opts.blocked = append(opts.blocked, r)
+		} else {
+			opts.available = append(opts.available, r)
+		}
+	}
+	opts.keepOne = from.referenced && len(opts.available) == len(from.members)
+	return opts
+}
+
+func (c catalog) transferReview(from, to groupRow, opts memberOptions, ids []string) string {
+	number := 0
+	for i, g := range c.groups {
+		if g.id == from.id {
+			number = i + 1
+			break
+		}
+	}
+	title := fmt.Sprintf("从第 %d 组 · %s 移动 %d 项到%s，保持原顺序。\n", number, groupTitle(c.line(from.id)), len(ids), opts.copyTo)
+	return memberReviewList(title, opts.available, ids) + fmt.Sprintf("\n\n源组保留 %d 项\n%s\n\n目标组合计 %d 项\n%s\n\n确认同时保存两组？", len(from.members)-len(ids), c.memberChangeImpact(from, ids, false), len(to.members)+len(ids), c.appendImpact(to, ids))
+}

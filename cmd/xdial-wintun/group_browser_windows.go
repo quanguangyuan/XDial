@@ -95,7 +95,9 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 		row.label = fmt.Sprintf("F3 第 %d 条 · %s", row.ordinal, row.label)
 		rows[i] = row
 	}
-	return pickReplacement(title, "搜索替换线路或组", rows, c, menu, search, confirm, func(target memberChoice) (catalogEdit, string, bool) { return c.memberReplacementDraft(g, index, target) })
+	return pickReplacement(title, "搜索替换线路或组", rows, c, menu, search, confirm, func(target memberChoice) (catalogEdit, string, bool) {
+		return c.memberReplacementDraft(g, index, target)
+	})
 }
 
 // F3 fixes the incoming line. F5 fixes the old slot. Both paths review and
@@ -162,7 +164,14 @@ func pickReplacement(title, prompt string, available []memberChoice, c catalog, 
 	return catalogEdit{}, false
 }
 
-func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searchGroup, searchMember func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+func chooseMemberTransfer(c catalog, from groupRow, move bool, menu func([]menuItem) int, searchGroup, searchMember func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	verb := "复制成员"
+	if move {
+		if from.followed {
+			return catalogEdit{}, false
+		}
+		verb = "移动成员"
+	}
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
@@ -171,7 +180,7 @@ func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searc
 	query := ""
 	for current() {
 		rows := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: "复制成员 · " + groupTitle(c.line(from.id)) + " · 选择目标组", disabled: true}, {title: "搜索目标组…"}, {title: "清除搜索", disabled: query == ""}}
+		items := []menuItem{{title: verb + " · " + groupTitle(c.line(from.id)) + " · 选择目标组", disabled: true}, {title: "搜索目标组…"}, {title: "清除搜索", disabled: query == ""}}
 		start := len(items)
 		for _, r := range rows {
 			g := c.groups[r.ordinal-1]
@@ -199,6 +208,9 @@ func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searc
 		r := rows[i-start]
 		to := c.groups[r.ordinal-1]
 		options, duplicates := c.copyChoices(from, to, r.ordinal)
+		if move {
+			options = transferChoices(from, options)
+		}
 		ids := reviewGroupMembers(options, func(items []menuItem) int {
 			if !current() {
 				return -1
@@ -208,8 +220,16 @@ func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searc
 				return -1
 			}
 			return choice
-		}, searchMember, func(ids []string) bool { return confirm(c.copyReview(from, to, options, duplicates, ids)) })
+		}, searchMember, func(ids []string) bool {
+			if move {
+				return confirm(c.transferReview(from, to, options, ids))
+			}
+			return confirm(c.copyReview(from, to, options, duplicates, ids))
+		})
 		if len(ids) > 0 && current() {
+			if move {
+				return catalogEdit{op: "transferMembers", id: from.id, targetGroupID: to.id, memberIDs: ids}, true
+			}
 			return catalogEdit{op: "addMembers", id: to.id, memberIDs: ids}, true
 		}
 	}

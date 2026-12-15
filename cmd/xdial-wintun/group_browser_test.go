@@ -583,3 +583,61 @@ func TestGroupBrowserAppendReview(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func transferFixture(t *testing.T) (string, catalog) {
+	t.Helper()
+	lib := strings.Replace(routeFixture(t), `"groups":[`, `"groups":[{"id":"src","name":"Same","type":"selector","enabled":true,"group_members":["direct","q","p"]},{"id":"empty","name":"Same","type":"selector","enabled":true,"group_members":[]},`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib, c
+}
+
+func TestGroupBrowserTransferMembers(t *testing.T) {
+	lib, c := transferFixture(t)
+	from, to := c.groups[0], c.groups[1]
+	opts, _ := c.copyChoices(from, to, 2)
+	opts = transferChoices(from, opts)
+	if len(opts.blocked) != 1 || opts.blocked[0].id != "direct" || len(opts.available) != 2 {
+		t.Fatal(opts)
+	}
+	ids := []string{"q", "p"}
+	body := c.transferReview(from, to, opts, ids)
+	for _, part := range []string{"第 1 组", "第 2 组", "源组保留 1 项", "目标组合计 2 项", "固定出口不变", "首个新成员"} {
+		if !strings.Contains(body, part) {
+			t.Fatal(body)
+		}
+	}
+	e := catalogEdit{op: "transferMembers", id: "src", targetGroupID: "empty", memberIDs: ids}
+	next := editTestApply(t, lib, e)
+	editTestPreserved(t, next)
+	after, err := projectLibrary(next)
+	if err != nil || !slices.Equal(after.groups[0].members, []string{"direct"}) || !slices.Equal(after.groups[1].members, ids) || after.groups[1].selected != "q" || after.active != c.active {
+		t.Fatal(err)
+	}
+	editTestReject(t, next, e)
+	for _, dest := range []string{"src", "g", "missing", "direct", ""} {
+		bad := e
+		bad.targetGroupID = dest
+		editTestReject(t, lib, bad)
+	}
+	for _, badIDs := range [][]string{{"p", "q"}, {"direct"}, {"q", "q"}, {"missing"}, nil} {
+		bad := e
+		bad.memberIDs = badIDs
+		editTestReject(t, lib, bad)
+	}
+	lib = groupBrowserLibrary(t)
+	e.id = "auto"
+	e.targetGroupID = "draft"
+	e.memberIDs = []string{"q"}
+	after, err = projectLibrary(editTestApply(t, lib, e))
+	if err != nil || after.groups[1].automatic || len(after.groups[1].members) != 0 || after.groups[0].selected != "q" {
+		t.Fatal(err)
+	}
+	e.id = "g"
+	editTestReject(t, lib, e)
+	e.id = "auto"
+	e.targetGroupID = "g"
+	editTestReject(t, lib, e)
+}

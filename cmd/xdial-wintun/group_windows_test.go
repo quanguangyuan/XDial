@@ -412,7 +412,7 @@ func TestGroupBrowserMemberCopyWindows(t *testing.T) {
 		tray.options.dir = ""
 		tray.quitting = false
 		step, reviews := 0, 0
-		e, ok := chooseMemberCopy(c, c.groups[2], func(items []menuItem) int {
+		e, ok := chooseMemberTransfer(c, c.groups[2], false, func(items []menuItem) int {
 			step++
 			switch step {
 			case 1:
@@ -915,6 +915,88 @@ func TestGroupBrowserAppendReviewWindows(t *testing.T) {
 			wantChecks = 2
 		}
 		if mode == "save" || mode == "decline" {
+			wantSaves = 1
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}
+
+func TestGroupBrowserTransferWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	_, c := transferFixture(t)
+	for _, mode := range []string{"save", "cancel", "stale", "online", "quit", "sample", "locked", "followed"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		g := c.groups[0]
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		if mode == "followed" {
+			g.followed = true
+		}
+		step, checks, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if items[17].disabled != (mode == "locked" || mode == "followed") {
+					t.Fatal(mode)
+				}
+				return 17
+			case 2:
+				if !items[3].disabled || items[4].disabled {
+					t.Fatal(items)
+				}
+				return 4
+			case 3:
+				return 3
+			case 4:
+				if !strings.Contains(items[0].title, "移动 2 项") {
+					t.Fatal(items)
+				}
+				return 0
+			case 5:
+				if !items[2].checked {
+					t.Fatal(items)
+				}
+				return 5
+			case 6:
+				return -1
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "确认同时保存两组") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "sample":
+				tray.options.dir = "synthetic"
+			case "quit":
+				tray.quitting = true
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "transferMembers" || e.id != "src" || e.targetGroupID != "empty" || !slices.Equal(e.memberIDs, []string{"q", "p"}) {
+				t.Fatal(mode)
+			}
+		})
+		wantChecks, wantSaves := 1, 0
+		if mode == "locked" || mode == "followed" {
+			wantChecks = 0
+		}
+		if mode == "save" {
 			wantSaves = 1
 		}
 		if checks != wantChecks || saves != wantSaves {
