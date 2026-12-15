@@ -71,7 +71,7 @@ func groupMenu(c catalog, g groupRow) {
 	query := ""
 	for {
 		visible := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: title, disabled: true}, {title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0}, {title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))}, {title: "添加线路或组…", disabled: fixed}, {title: "重命名…", disabled: fixed}, {title: "删除线路组…", disabled: fixed || g.referenced}, {}}
+		items := []menuItem{{title: title, disabled: true}, {title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0}, {title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))}, {title: "添加线路或组…", disabled: fixed}, {title: "重命名…", disabled: fixed}, {title: "删除线路组…", disabled: fixed || g.referenced}, {title: "测速参数…", disabled: locked}, {}}
 		start := len(items)
 		for _, v := range visible {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id, disabled: locked})
@@ -94,6 +94,9 @@ func groupMenu(c catalog, g groupRow) {
 				return
 			}
 			e.op = "removeGroup"
+		case 6:
+			editGroupTiming(c, g)
+			return
 		default:
 			if i < start {
 				return
@@ -332,4 +335,37 @@ func showScenarioPlan() {
 		return
 	}
 	message("分流预览 · 离线计算", body, 0x40)
+}
+
+func groupTimingFields(g groupRow) []formField {
+	current := "默认地址"
+	if g.customURL {
+		current = "自定义地址（已隐藏）"
+	}
+	return []formField{
+		{Label: "自动测速间隔（留空默认 3m，最长 30m）", Value: g.interval},
+		{Label: "测速地址", Choices: []string{"保留" + current, "替换地址", "恢复默认地址"}},
+		{Label: "新地址（仅替换时填写，请勿包含凭据）"},
+	}
+}
+
+func editGroupTiming(c catalog, g groupRow) {
+	hint := "仅保存设置，不启动测速。固定选线时保留参数，供自动选择使用。"
+	if g.invalidInterval {
+		hint = "原间隔无效，保存时留空将恢复默认值。保存不启动测速。"
+	}
+	fields := groupTimingFields(g)
+	for editForm(tray.hwnd, "测速参数 · "+c.line(g.id).name, hint, fields) {
+		if c.revision != tray.catalog.revision {
+			showError(errChanged)
+			return
+		}
+		timing := groupTiming{interval: fields[0].Value, action: fields[1].Selected, address: fields[2].Value}
+		if err := timing.patch(editObject{}); err != nil {
+			showError(err)
+			continue
+		}
+		changeOnce(catalogEdit{op: "groupTiming", id: g.id, timing: timing})
+		return
+	}
 }

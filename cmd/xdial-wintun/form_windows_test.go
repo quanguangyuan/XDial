@@ -133,6 +133,26 @@ func TestFormModal(t *testing.T) {
 			t.Fatal("manual rule form round trip")
 		}
 	}
+	for _, action := range []uintptr{formSave, formCancel} {
+		fields := groupTimingFields(groupRow{interval: "4m", customURL: true, followed: true})
+		if len(fields) != 3 || fields[2].Value != "" || fields[1].Selected != keepTestURL {
+			t.Fatal("unexpected timing fields")
+		}
+		opened := false
+		onFormInit = func(hwnd uintptr) {
+			opened = true
+			user32.NewProc("SetDlgItemTextW").Call(hwnd, formFirst, uintptr(unsafe.Pointer(wide("90s"))))
+			user32.NewProc("SendDlgItemMessageW").Call(hwnd, formFirst+1, 0x14e, resetTestURL, 0)
+			formProc(hwnd, 0x111, action, 0)
+		}
+		saved := editForm(owner, "测速参数", "", fields)
+		if !opened || saved != (action == formSave) {
+			t.Fatal("timing form")
+		}
+		if saved && (fields[0].Value != "90s" || fields[1].Selected != resetTestURL) || !saved && (fields[0].Value != "4m" || fields[1].Selected != keepTestURL) {
+			t.Fatal("timing save or cancellation")
+		}
+	}
 	multi := []formField{{Label: "域名", Value: "one.invalid", Multiline: true}}
 	onFormInit = func(hwnd uintptr) {
 		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formFirst)

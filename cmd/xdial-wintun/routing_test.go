@@ -65,6 +65,11 @@ func TestRouteSubscriptionOwnership(t *testing.T) {
 	for _, e := range []catalogEdit{{op: "memberDown", id: "g", lineID: "p"}, {op: "addMember", id: "g", lineID: "direct"}, {op: "removeGroup", id: "g"}, {op: "group", id: "g", name: "changed"}, {op: "setBinding", id: "b", ruleID: "r", lineID: "direct"}, {op: "addBinding", id: "a", ruleID: "one", lineID: "g"}} {
 		editTestReject(t, lib, e)
 	}
+	lib = editTestApply(t, lib, timingEdit("6m", replaceTestURL, "https://probe.invalid/sub"))
+	if g := editTestProfile(t, lib).FindLine("g"); g.GroupURL != "https://probe.invalid/sub" || g.GroupInterval != "6m" {
+		t.Fatal("subscription override")
+	}
+	editTestReject(t, lib, catalogEdit{op: "removeMember", id: "g", lineID: "q"})
 	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
 	c, err := projectLibrary(lib)
 	if err != nil || !c.groups[0].followed || c.groups[0].selected != "q" || !c.mappings["b"].remote || !strings.Contains(lib, `"sourceMembers":["p","q"]`) {

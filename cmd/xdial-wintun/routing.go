@@ -17,6 +17,8 @@ type routingCatalog struct {
 	mappings map[string]mappingRow
 }
 type groupRow struct {
+	interval                        string
+	customURL, invalidInterval      bool
 	id, selected                    string
 	members                         []string
 	automatic, followed, referenced bool
@@ -69,7 +71,12 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 		if l.Type == config.LineTypeSelector && chosen == "" && len(l.GroupMembers) > 0 {
 			chosen = l.GroupMembers[0]
 		}
-		c.groups = append(c.groups, groupRow{id: l.ID, selected: chosen, members: l.GroupMembers, automatic: l.Type == config.LineTypeURLTest, followed: src.followed(l.ID), referenced: editReferenced(p, src.Profiles, l.ID)})
+		interval := l.GroupInterval
+		invalid := !validTestInterval(interval)
+		if invalid {
+			interval = ""
+		}
+		c.groups = append(c.groups, groupRow{interval: interval, invalidInterval: invalid, customURL: l.GroupURL != "", id: l.ID, selected: chosen, members: l.GroupMembers, automatic: l.Type == config.LineTypeURLTest, followed: src.followed(l.ID), referenced: editReferenced(p, src.Profiles, l.ID)})
 	}
 	c.mappings = map[string]mappingRow{}
 	for _, sc := range p.Scenarios {
@@ -120,14 +127,18 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 	if !line.IsGroup() || i < 0 {
 		return "", errors.New("线路组不存在")
 	}
-	if src.followed(e.id) && e.op != "chooseMember" {
-		return "", errors.New("订阅组仅允许选择出口")
+	if src.followed(e.id) && e.op != "chooseMember" && e.op != "groupTiming" {
+		return "", errors.New("订阅组仅允许选择出口或修改测速参数")
 	}
 	group := groups[i]
 	members := line.GroupMembers
 	j := slices.Index(members, e.lineID)
 	candidate := p.FindLine(e.lineID)
 	switch e.op {
+	case "groupTiming":
+		if err := e.timing.patch(group); err != nil {
+			return "", err
+		}
 	case "group":
 		group["name"] = editJSON(e.name)
 	case "removeGroup":
