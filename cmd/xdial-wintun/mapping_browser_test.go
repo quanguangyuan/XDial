@@ -266,3 +266,24 @@ func TestMappingBrowserScopedSave(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserReorderScope(t *testing.T) {
+	c := ruleUseFixture()
+	all := c.mappingChoices("a", nil)
+	keyed := []memberChoice{{"1", "A", 1}, {"2", "B", 2}, {"3", "C", 3}}
+	scope := c.filterMappings("a", all, "规则=#1")
+	movable := mappingReorderScope(all, keyed, scope)
+	if len(movable) != 2 || movable[0].id != "1" || movable[1].id != "3" {
+		t.Fatal(movable)
+	}
+	ids := chosenMembers(movable, map[string]bool{"1": true, "2": true, "3": true})
+	next, ok := reorderMembers([]string{"1", "2", "3"}, ids, "2", 1)
+	if !ok || strings.Join(next, ",") != "1,3,2" {
+		t.Fatal(next)
+	}
+	for _, bad := range [][]memberChoice{nil, {all[0], all[0]}, {all[2], all[0]}, {{"east", "wrong", 1}}, {{"east", "", 4}}, {{"east", "", 0}}} {
+		if got := mappingReorderScope(all, keyed, bad); len(got) > 0 {
+			t.Fatal(got)
+		}
+	}
+}

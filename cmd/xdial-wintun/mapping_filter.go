@@ -46,3 +46,21 @@ func (c catalog) filterMappings(sceneID string, all []memberChoice, query string
 		return false
 	})
 }
+
+// The reorder picker keys each row by position because rule IDs can repeat.
+// Only accept an ordered subset of the exact rows shown in this revision.
+func mappingReorderScope(all, keyed, scope []memberChoice) []memberChoice {
+	if len(all) != len(keyed) {
+		return nil
+	}
+	movable := make([]memberChoice, 0, len(scope))
+	previous := 0
+	for _, row := range scope {
+		if row.ordinal <= previous || row.ordinal > len(all) || all[row.ordinal-1] != row {
+			return nil
+		}
+		movable = append(movable, keyed[row.ordinal-1])
+		previous = row.ordinal
+	}
+	return movable
+}

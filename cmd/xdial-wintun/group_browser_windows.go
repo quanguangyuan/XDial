@@ -290,7 +290,7 @@ func chooseMemberReorder(c catalog, g groupRow, all []memberChoice, menu func([]
 	if g.followed || len(all) < 2 || len(all) != len(g.members) {
 		return catalogEdit{}, false
 	}
-	return chooseRowReorder(c, groupTitle(c.line(g.id)), g.members, all, menu, search, confirm, func(ids, next []string, anchor memberChoice) (catalogEdit, string, bool) {
+	return chooseRowReorder(c, groupTitle(c.line(g.id)), g.members, all, all, menu, search, confirm, func(ids, next []string, anchor memberChoice) (catalogEdit, string, bool) {
 		note := "保留自动选择，不启动测速。"
 		if !g.automatic {
 			note = "固定出口不变 · " + c.line(g.selected).label()
@@ -299,7 +299,7 @@ func chooseMemberReorder(c catalog, g groupRow, all []memberChoice, menu func([]
 	})
 }
 
-func chooseRowReorder(c catalog, title string, order []string, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, draft func([]string, []string, memberChoice) (catalogEdit, string, bool)) (catalogEdit, bool) {
+func chooseRowReorder(c catalog, title string, order []string, all, movable []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, draft func([]string, []string, memberChoice) (catalogEdit, string, bool)) (catalogEdit, bool) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
 		return tray.canStart() && !tray.quitting && phase == tray.phase && sample == previewOnly() && tray.catalog.revision == c.revision
@@ -313,7 +313,7 @@ func chooseRowReorder(c catalog, title string, order []string, all []memberChoic
 		return -1
 	}
 	var edit catalogEdit
-	ids := reviewGroupMembers(memberOptions{available: all, reorder: true}, pick, search, func(ids []string) bool {
+	ids := reviewGroupMembers(memberOptions{available: movable, reorderTotal: len(all)}, pick, search, func(ids []string) bool {
 		selected := map[string]bool{}
 		for _, id := range ids {
 			selected[id] = true

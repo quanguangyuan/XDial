@@ -303,7 +303,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.intervalLabel != "" {
 		verb = "设置"
 	}
-	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.reorder || options.replacement != "" {
+	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.reorderTotal > 0 || options.replacement != "" {
 		filter = filterNumberedRows
 	}
 	if options.sceneFilter != nil {
@@ -322,9 +322,12 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		if options.transfer {
 			confirm = fmt.Sprintf("预览移动 %d 项到 %s…", len(chosen), options.copyTo)
 		}
-		if options.reorder {
+		if options.reorderTotal > 0 {
 			confirm = fmt.Sprintf("为 %d 项选择插入位置…", len(chosen))
-			if len(chosen) == len(all) {
+			if len(all) < options.reorderTotal {
+				confirm += fmt.Sprintf(" · 可移动 %d/%d 项", len(all), options.reorderTotal)
+			}
+			if len(chosen) == options.reorderTotal {
 				confirm = "请至少留一项作为位置参照"
 			}
 		}
@@ -335,7 +338,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			confirm = fmt.Sprintf("用 %d 项新建线路组…", len(chosen))
 		}
 		empty := "没有匹配的成员"
-		if options.reorder {
+		if options.reorderTotal > 0 {
 			empty = "没有匹配的项目"
 		}
 		if ruleScene != "" {
@@ -375,7 +378,7 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			confirm = "使用中的组至少保留一项"
 		}
 		items := []menuItem{
-			{title: confirm, disabled: len(chosen) == 0 || full || options.reorder && len(chosen) == len(all)},
+			{title: confirm, disabled: len(chosen) == 0 || full || options.reorderTotal > 0 && len(chosen) == options.reorderTotal},
 			{title: fmt.Sprintf("搜索…（可选 %d/%d）", len(rows), len(all))},
 			{title: "仅看已选", checked: selectedOnly},
 			{title: "全选当前结果", disabled: len(rows) == 0 || selectedOnly},
@@ -472,7 +475,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
 	}
 	if i == len(all)+5 {
-		if edit, ok := chooseMappingReorder(c, sc, all, pick, mappingSearch, func(body string) bool { return message("批量调整映射顺序", body, 0x134) }); ok {
+		if edit, ok := chooseMappingReorder(c, sc, all, scope, pick, mappingSearch, func(body string) bool { return message("批量调整映射顺序", body, 0x134) }); ok {
 			changeOnce(edit)
 		}
 		return

@@ -472,7 +472,7 @@ func TestMappingBrowserReorderWindows(t *testing.T) {
 			t.Fatal(mode, action)
 		}
 		step := 0
-		e, ok := chooseMappingReorder(c, sc, all, func(items []menuItem) int {
+		e, ok := chooseMappingReorder(c, sc, all, all, func(items []menuItem) int {
 			step++
 			switch step {
 			case 1:
@@ -529,7 +529,7 @@ func TestMappingBrowserNumberedReorderWindows(t *testing.T) {
 	tray.phase = trayIdle
 	all := []memberChoice{{"r", "A", 1}, {"r", "B", 2}, {"r", "C", 3}, {"r", "D", 4}}
 	step, search := 0, 0
-	e, ok := chooseMappingReorder(c, sc, all, func(items []menuItem) int {
+	e, ok := chooseMappingReorder(c, sc, all, all, func(items []menuItem) int {
 		step++
 		switch step {
 		case 1:
@@ -861,5 +861,75 @@ func TestMappingBrowserBatchScopeWindows(t *testing.T) {
 	}, func(string) string { return "#99" })
 	if i != -1 || len(scope) != 0 {
 		t.Fatal(i, scope)
+	}
+}
+
+func TestMappingBrowserScopedReorderWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	sc := c.scene("a")
+	m := c.mappings[sc.id]
+	m.remote = false
+	c.mappings[sc.id] = m
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	all := c.mappingChoices(sc.id, map[string]string{"east": "Match", "west": "Anchor"})
+	for _, q := range []string{"#99", "规则=#1"} {
+		step := 0
+		action, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 1
+			}
+			return 7
+		}, func(string) string { return q })
+		if q == "#99" {
+			if action != -1 || len(scope) != 0 {
+				t.Fatal(action, scope)
+			}
+			continue
+		}
+		if action != len(all)+5 || len(scope) != 2 {
+			t.Fatal(action, scope)
+		}
+		step = 0
+		edit, ok := chooseMappingReorder(c, sc, all, scope, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if len(items) != 9 || !strings.HasPrefix(items[7].title, "1.") || !strings.HasPrefix(items[8].title, "3.") {
+					t.Fatal(items)
+				}
+				return 1
+			case 2:
+				if !items[3].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			case 3:
+				return 3
+			case 4:
+				if len(items) != 9 || items[0].disabled || !items[7].checked || !items[8].checked {
+					t.Fatal(items)
+				}
+				return 0
+			case 5:
+				if len(items) != 6 || !strings.Contains(items[5].title, "原第 2 项之前") || !strings.Contains(items[5].title, "Anchor") {
+					t.Fatal(items)
+				}
+				return 5
+			}
+			return -1
+		}, func(prev string) string {
+			if prev == "" {
+				return "#2"
+			}
+			return ""
+		}, func(body string) bool { return strings.Contains(body, "原第 2 条 → 第 3 条") })
+		if !ok || len(edit.bindingTargets) != 3 || edit.bindingTargets[0].index != 0 || edit.bindingTargets[1].index != 2 || edit.bindingTargets[2].index != 1 {
+			t.Fatal(step, edit)
+		}
 	}
 }

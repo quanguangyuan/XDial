@@ -28,7 +28,8 @@ type memberOptions struct {
 	replacement                string
 	groupReplacement           bool
 	sceneFilter                func([]memberChoice, string, map[string]bool, bool) []memberChoice
-	transfer, reorder          bool
+	transfer                   bool
+	reorderTotal               int
 	createGroup, appendGroup   bool
 	fixedOnly                  map[string]bool
 	copyTo                     string

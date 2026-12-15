@@ -47,7 +47,7 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 			{title: "批量更换出口…", disabled: locked || len(all) < 2 || len(rows) == 0},
 			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
 			{title: "批量添加映射…", disabled: locked || fixed || len(c.rules) == 0},
-			{title: "批量调整映射顺序…", disabled: locked || fixed || len(all) < 2},
+			{title: "批量调整映射顺序…", disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
 		}
 		start := len(items)
 		for _, r := range rows {
@@ -72,7 +72,7 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 		case 2:
 			query = ""
 		case 7:
-			return len(all) + 5, nil
+			return len(all) + 5, rows
 		case 3, 4, 5, 6:
 			if tray.canStart() && !tray.quitting {
 				return len(all) + i - 3, rows
@@ -269,7 +269,7 @@ func confirmOutlet(c catalog, e catalogEdit, body string) {
 	reviewOutlet(c, e, body, func(text string) bool { return message("保存前预览 · "+c.sceneLabel(c.scene(e.id)), text, 0x134) }, changeOnce)
 }
 
-func chooseMappingReorder(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+func chooseMappingReorder(c catalog, sc sceneRow, all, scope []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
 	m := c.mappings[sc.id]
 	if m.remote || m.interleaved || len(all) < 2 || len(all) != len(m.bindings) {
 		return catalogEdit{}, false
@@ -286,7 +286,11 @@ func chooseMappingReorder(c catalog, sc sceneRow, all []memberChoice, menu func(
 		rows[i] = memberChoice{key, all[i].label, i + 1}
 		targets[key] = bindingTarget{i, b.rule, b.line}
 	}
-	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, menu, search, confirm, func(ids, next []string, _ memberChoice) (catalogEdit, string, bool) {
+	movable := mappingReorderScope(all, rows, scope)
+	if len(movable) == 0 {
+		return catalogEdit{}, false
+	}
+	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, movable, menu, search, confirm, func(ids, next []string, _ memberChoice) (catalogEdit, string, bool) {
 		e := catalogEdit{op: "reorderBindings", id: sc.id}
 		for _, key := range next {
 			e.bindingTargets = append(e.bindingTargets, targets[key])
