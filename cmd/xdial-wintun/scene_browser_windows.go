@@ -29,12 +29,14 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 		title := "选择场景 · 手动选择会关闭自动模式"
 		if op == "edit" {
 			title = "编辑场景 · 保存不切换场景"
+		} else if op == "copy" {
+			title = "复制本地场景 · 不切换场景"
 		} else if op == "remove" {
 			title = "删除场景 · 当前场景和订阅场景不可删除"
 		}
 		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}}
 		if op == "select" {
-			items = append(items, menuItem{title: "新建并选择场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2})
+			items = append(items, menuItem{title: "新建并选择场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2}, menuItem{title: "复制场景…", disabled: len(all) == 0})
 		} else {
 			items = append(items, menuItem{title: "返回场景列表"})
 		}
@@ -67,6 +69,8 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 			op = "edit"
 		case 5:
 			op = "remove"
+		case 6:
+			op = "copy"
 		}
 	}
 	return sceneChoice{}

@@ -182,6 +182,26 @@ func catalogMenu(lines bool) {
 		}
 	case "edit":
 		showSceneForm(choice.scene)
+	case "copy":
+		fields := []formField{{Label: "副本名称", Value: choice.scene.name + " 副本"}}
+		for actionForm(tray.hwnd, "复制场景 · "+c.sceneLabel(choice.scene), "沿用默认线路和规则映射，共享线路与规则。不复制自动匹配条件，不切换当前场景。", fields, "复制") {
+			if c.revision != tray.catalog.revision || !tray.canStart() {
+				showError(errChanged)
+				return
+			}
+			err := applyChange(catalogEdit{op: "copyScene", id: choice.scene.id, name: fields[0].Value})
+			if err == nil {
+				return
+			}
+			showError(err)
+			if errors.Is(err, errChanged) {
+				reloadCatalog()
+				return
+			}
+			if !errors.Is(err, errCopyName) {
+				return
+			}
+		}
 	case "remove":
 		if message("删除场景", "确定删除场景“"+c.sceneLabel(choice.scene)+"”及其中的绑定？线路将保留。", 0x134) && c.revision == tray.catalog.revision && tray.canStart() {
 			changeOnce(catalogEdit{op: "removeScene", id: choice.scene.id})

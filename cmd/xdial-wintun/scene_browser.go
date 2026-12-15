@@ -38,7 +38,7 @@ func (c catalog) sceneAllowed(op, id string) bool {
 	switch op {
 	case "select":
 		return true
-	case "edit":
+	case "edit", "copy":
 		return !c.mappings[id].remote
 	case "remove":
 		return id != c.active && !c.mappings[id].remote

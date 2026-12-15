@@ -123,7 +123,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		json.Unmarshal([]byte(runtime), &draft) != nil || json.Unmarshal([]byte(runtime), &p) != nil {
 		return "", editInvalid
 	}
-	if edit.op == "scene" || edit.op == "vpn" || edit.op == "group" || edit.op == "manualRule" {
+	if edit.op == "scene" || edit.op == "copyScene" || edit.op == "vpn" || edit.op == "group" || edit.op == "manualRule" {
 		if !utf8.ValidString(edit.name) || strings.IndexFunc(edit.name, unicode.IsControl) >= 0 {
 			return "", errors.New("名称含无效字符")
 		}
@@ -134,6 +134,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "copyScene":
+		return copyScene(root, sources, edit)
 	case "activation":
 		return editActivation(root, &p, sources, edit)
 	case "automatic":
