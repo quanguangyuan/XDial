@@ -23,15 +23,15 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
-	replacement              string
-	sceneDefaults            bool
-	transfer, reorder        bool
-	createGroup, appendGroup bool
-	fixedOnly                map[string]bool
-	copyTo                   string
-	available, blocked       []memberChoice
-	containsDirect           bool
-	removal, keepOne         bool
+	replacement                     string
+	sceneDefaults, groupReplacement bool
+	transfer, reorder               bool
+	createGroup, appendGroup        bool
+	fixedOnly                       map[string]bool
+	copyTo                          string
+	available, blocked              []memberChoice
+	containsDirect                  bool
+	removal, keepOne                bool
 }
 
 // This is a menu preflight. The complete edited library still goes through

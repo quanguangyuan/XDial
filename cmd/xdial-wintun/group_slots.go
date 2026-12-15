@@ -1,0 +1,111 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+type groupSlot struct {
+	index     int
+	selected  string
+	automatic bool
+}
+
+// Only the detached group array changes until every selected slot checks out.
+func replaceAcrossGroups(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
+	var groups []editObject
+	candidate := p.FindLine(e.lineID)
+	if len(e.groupSlots) == 0 || e.previousLineID == "" || !selectable(candidate) || json.Unmarshal(root["groups"], &groups) != nil {
+		return "", errChanged
+	}
+	changed := 0
+	for _, group := range groups {
+		var id string
+		if json.Unmarshal(group["id"], &id) != nil {
+			return "", errChanged
+		}
+		slot, ok := e.groupSlots[id]
+		if !ok {
+			continue
+		}
+		line := p.FindLine(id)
+		if line == nil || !line.IsGroup() || src.followed(id) || slot.automatic != (line.Type == config.LineTypeURLTest) {
+			return "", errChanged
+		}
+		selected := line.GroupDefault
+		if !slot.automatic && selected == "" && len(line.GroupMembers) > 0 {
+			selected = line.GroupMembers[0]
+		}
+		if selected != slot.selected {
+			return "", errChanged
+		}
+		e.index = slot.index
+		if err := patchGroupSlot(group, line, candidate, e); err != nil {
+			return "", err
+		}
+		changed++
+	}
+	if changed != len(e.groupSlots) {
+		return "", errChanged
+	}
+	root["groups"] = editJSON(groups)
+	return checkedResources(root)
+}
+
+func (c catalog) groupSlotOptions(old string, target memberChoice) memberOptions {
+	opts := memberOptions{groupReplacement: true, replacement: fmt.Sprintf("F3 #%d · %s", target.ordinal, target.label)}
+	rows, blocked := c.memberDestinations(c.line(target.id))
+	for i, row := range rows {
+		g := c.groups[i]
+		pos := slices.Index(g.members, old)
+		if pos < 0 {
+			continue
+		}
+		row.label += fmt.Sprintf(" · 第 %d 个成员", pos+1)
+		if why := blocked[g.id]; why != "" {
+			if !g.followed {
+				row.label += " · " + why
+			}
+			opts.blocked = append(opts.blocked, row)
+		} else {
+			opts.available = append(opts.available, row)
+		}
+	}
+	return opts
+}
+
+func (c catalog) groupSlotDraft(old, target memberChoice, ids []string) (catalogEdit, []string, bool) {
+	for _, row := range []memberChoice{old, target} {
+		if row.ordinal < 1 || row.ordinal > len(c.lines) || c.lines[row.ordinal-1].id != row.id {
+			return catalogEdit{}, nil, false
+		}
+	}
+	selected := map[string]bool{}
+	for _, id := range ids {
+		selected[id] = true
+	}
+	e := catalogEdit{op: "replaceAcrossGroups", previousLineID: old.id, lineID: target.id, groupSlots: map[string]groupSlot{}}
+	var pages []string
+	for _, row := range c.groupSlotOptions(old.id, target).available {
+		if !selected[row.id] {
+			continue
+		}
+		g := c.groups[row.ordinal-1]
+		pos := slices.Index(g.members, old.id)
+		e.groupSlots[g.id] = groupSlot{pos, g.selected, g.automatic}
+		page := fmt.Sprintf("F5 第 %d 组 · %s · 第 %d 个成员\n原成员 F3 #%d · %s\n新成员 F3 #%d · %s\n%s", row.ordinal, reviewLabel(groupTitle(c.line(g.id))), pos+1, old.ordinal, reviewLabel(old.label), target.ordinal, reviewLabel(target.label), c.memberChangeImpact(g, []string{old.id}, true))
+		lines := strings.Split(page, "\n")
+		for i := 3; i < len(lines); i++ {
+			lines[i] = reviewLabel(lines[i])
+		}
+		pages = append(pages, strings.Join(lines, "\n"))
+	}
+	if len(ids) == 0 || len(e.groupSlots) != len(ids) {
+		return catalogEdit{}, nil, false
+	}
+	return e, pages, true
+}

@@ -335,7 +335,10 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		if options.replacement != "" {
 			confirm = fmt.Sprintf("预览 %d 条映射改用 %s…", len(chosen), options.replacement)
 			empty = "没有匹配的引用"
-			if options.sceneDefaults {
+			if options.groupReplacement {
+				confirm = fmt.Sprintf("预览 %d 个组替换为 %s…", len(chosen), options.replacement)
+				empty = "没有匹配的线路组"
+			} else if options.sceneDefaults {
 				confirm = fmt.Sprintf("预览 %d 个场景默认改用 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的场景"
 			}

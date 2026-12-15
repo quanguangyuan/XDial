@@ -260,20 +260,9 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		}
 		group["group_members"] = editJSON(append(slices.Clone(members), ids...))
 	case "replaceMember":
-		if e.index < 0 || e.index >= len(members) || members[e.index] != e.previousLineID {
-			return "", errChanged
+		if err := patchGroupSlot(group, line, candidate, e); err != nil {
+			return "", err
 		}
-		if e.lineID == "" || e.lineID == e.id || j >= 0 || !selectable(candidate) || !memberType(candidate.Type) {
-			return "", errors.New("请选择尚未加入本组的可用成员")
-		}
-		// Keep an implicit first choice implicit. An explicit choice follows
-		// the replaced slot in the same validated library transaction.
-		if line.Type == config.LineTypeSelector && line.GroupDefault == e.previousLineID {
-			group["group_default"] = editJSON(e.lineID)
-		}
-		next := slices.Clone(members)
-		next[e.index] = e.lineID
-		group["group_members"] = editJSON(next)
 	case "removeMember", "removeMembers":
 		ids := e.memberIDs
 		if e.op == "removeMember" {
@@ -586,4 +575,24 @@ func reorderedBindings[T any](rows []T, bindings []config.RuleBinding, order []b
 		changed = changed || i != t.index
 	}
 	return next, changed
+}
+
+func patchGroupSlot(group editObject, line, candidate *config.Line, e catalogEdit) error {
+	members := line.GroupMembers
+	j := slices.Index(members, e.lineID)
+	if e.index < 0 || e.index >= len(members) || members[e.index] != e.previousLineID {
+		return errChanged
+	}
+	if e.lineID == "" || e.lineID == line.ID || j >= 0 || !selectable(candidate) || !memberType(candidate.Type) {
+		return errors.New("请选择尚未加入本组的可用成员")
+	}
+	// Keep an implicit first choice implicit. An explicit choice follows
+	// the replaced slot in the same validated library transaction.
+	if line.Type == config.LineTypeSelector && line.GroupDefault == e.previousLineID {
+		group["group_default"] = editJSON(e.lineID)
+	}
+	next := slices.Clone(members)
+	next[e.index] = e.lineID
+	group["group_members"] = editJSON(next)
+	return nil
 }

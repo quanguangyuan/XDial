@@ -1,0 +1,38 @@
+package main
+
+import "fmt"
+
+func changeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, dir := tray.phase, tray.options.dir
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+	}
+	if !current() {
+		return
+	}
+	var choices []memberChoice
+	for _, line := range c.outletChoices("") {
+		if line.id != old.id && memberType(c.lines[line.ordinal-1].kind) {
+			choices = append(choices, line)
+		}
+	}
+	if len(choices) == 0 {
+		notify("暂无可用成员", "请先添加其他可用线路。", 0x40)
+		return
+	}
+	fields := outletFields(formField{Label: "原成员", Value: fmt.Sprintf("F3 #%d · %s", old.ordinal, old.label), ReadOnly: true}, "新成员", choices, "", false)
+	if !form(tray.hwnd, "跨组替换成员", "下一步选择直接包含原成员的线路组。", fields, "下一步") || !current() {
+		return
+	}
+	i := fields[2].Selected
+	if i < 0 || i >= len(choices) {
+		return
+	}
+	target := choices[i]
+	reviewOutletBatch(c.groupSlotOptions(old.id, target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+		e, pages, ok := c.groupSlotDraft(old, target, ids)
+		total := fmt.Sprintf("%d 个线路组", len(ids))
+		summary := fmt.Sprintf("在 %s 将 F3 #%d 原位替换为 F3 #%d · %s。\n保留其他成员的位置及原线路，不连接或测速。\n确认全部保存？选“否”返回改选。", total, old.ordinal, target.ordinal, reviewLabel(target.label))
+		return e, ok && reviewChangePages(pages, total, "确认跨组替换", summary, current, menu, notify)
+	})
+}

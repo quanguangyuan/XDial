@@ -84,11 +84,24 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				}
 			}
 		}
+		groupIndex := len(actions)
+		if !locked {
+			for _, u := range c.lineUses[l.id] {
+				if u.kind == "group" {
+					actions = append(actions, menuItem{title: "跨组替换此成员…"})
+					break
+				}
+			}
+		}
 		a := menu(actions)
 		if a < 0 {
 			continue
 		}
 		if a >= len(actions) || actions[a].disabled || !current() {
+			return
+		}
+		if a == groupIndex {
+			changeGroupSlots(c, rows[i-start], menu, groupSearch, actionForm, message, changeOnce)
 			return
 		}
 		if a == migrationIndex {
