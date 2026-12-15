@@ -12,7 +12,7 @@ func TestTrayMappingBrowser(t *testing.T) {
 	tray.catalog = c
 	rows := []memberChoice{{"a", "First", 1}, {"b", "Hidden", 2}, {"a", "Last", 3}}
 	step := 0
-	i := chooseMapping(c, rows, "test", false, false, func(items []menuItem) int {
+	i := chooseMapping(c, c.active, rows, "test", false, false, func(items []menuItem) int {
 		step++
 		if step == 1 {
 			return 1
@@ -29,13 +29,13 @@ func TestTrayMappingBrowser(t *testing.T) {
 	if !strings.Contains(body, "原第 2 条 → 第 3 条 · Hidden") || !strings.Contains(body, "Last") || strings.Contains(body, "First") {
 		t.Fatal(body)
 	}
-	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
+	if chooseMapping(c, c.active, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
 		t.Fatal("add in interleaved mode")
 	}
-	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 8 }, nil) != 0 {
+	if chooseMapping(c, c.active, rows, "test", true, true, func([]menuItem) int { return 8 }, nil) != 0 {
 		t.Fatal("missing read-only inspection")
 	}
-	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 8 }, nil) != -1 {
+	if chooseMapping(c, c.active, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 8 }, nil) != -1 {
 		t.Fatal("stale choice")
 	}
 }
@@ -49,10 +49,10 @@ func TestTrayMappingBatch(t *testing.T) {
 	tray.catalog = c
 	tray.phase = trayIdle
 	all := []memberChoice{{"r", "First", 1}, {"x", "Middle", 2}, {"r", "Last", 3}}
-	if chooseMapping(c, all, "scene", false, true, func([]menuItem) int { return 4 }, nil) != len(all)+1 {
+	if chooseMapping(c, c.active, all, "scene", false, true, func([]menuItem) int { return 4 }, nil) != len(all)+1 {
 		t.Fatal("interleaved outlet replacement")
 	}
-	if chooseMapping(c, all, "scene", true, true, func([]menuItem) int { return 4 }, nil) != -1 {
+	if chooseMapping(c, c.active, all, "scene", true, true, func([]menuItem) int { return 4 }, nil) != -1 {
 		t.Fatal("locked batch")
 	}
 	step := 0
@@ -107,7 +107,7 @@ func TestTrayMappingRemoval(t *testing.T) {
 	tray.phase = trayIdle
 	all := []memberChoice{{"r", "Match east", 1}, {"x", "Middle", 2}, {"r", "Match north", 3}}
 	for _, fixed := range []bool{true, false} {
-		i := chooseMapping(c, all, "scene", false, fixed, func([]menuItem) int { return 5 }, nil)
+		i := chooseMapping(c, c.active, all, "scene", false, fixed, func([]menuItem) int { return 5 }, nil)
 		if fixed && i != -1 || !fixed && i != len(all)+2 {
 			t.Fatal("remove action", i)
 		}
@@ -170,10 +170,10 @@ func TestTrayBatchAddMappings(t *testing.T) {
 	sc := sceneRow{id: "a", name: "Test"}
 	tray.catalog = c
 	tray.phase = trayIdle
-	if chooseMapping(c, nil, "test", false, false, func([]menuItem) int { return 6 }, nil) != 3 {
+	if chooseMapping(c, c.active, nil, "test", false, false, func([]menuItem) int { return 6 }, nil) != 3 {
 		t.Fatal("empty scene cannot add")
 	}
-	if chooseMapping(c, nil, "test", false, true, func([]menuItem) int { return 6 }, nil) != -1 {
+	if chooseMapping(c, c.active, nil, "test", false, true, func([]menuItem) int { return 6 }, nil) != -1 {
 		t.Fatal("interleaved add")
 	}
 	step := 0
@@ -272,7 +272,7 @@ func TestTrayMappingInspect(t *testing.T) {
 	tray.phase = trayOnline
 	all := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Alt"})
 	for _, action := range []int{3, 4, 5, 6, 7, 10} {
-		got := chooseMapping(c, all, "test", true, true, func(items []menuItem) int {
+		got := chooseMapping(c, c.active, all, "test", true, true, func(items []menuItem) int {
 			if items[10].disabled {
 				t.Fatal("inspection blocked")
 			}
@@ -299,7 +299,7 @@ func TestTrayMappingInspect(t *testing.T) {
 	if next.kind != "mapping" || next.owner != "b" || next.index != 0 || tray.catalog.active != "a" || tray.phase != trayOnline {
 		t.Fatal(next)
 	}
-	if chooseMapping(c, all, "test", true, true, func([]menuItem) int { tray.phase = trayIdle; return 7 }, nil) != -1 {
+	if chooseMapping(c, c.active, all, "test", true, true, func([]menuItem) int { tray.phase = trayIdle; return 7 }, nil) != -1 {
 		t.Fatal("phase change")
 	}
 	if inspectMapping(c, c.scene("a"), 0, func([]menuItem) int { tray.catalog.revision[0]++; return 7 }, nil).kind != "" {
@@ -354,7 +354,7 @@ func TestTrayDefaultOutlet(t *testing.T) {
 	tray.catalog = c
 	tray.phase = trayIdle
 	sc := c.scene("a")
-	if chooseMapping(c, nil, "默认出口", false, false, func(items []menuItem) int {
+	if chooseMapping(c, c.active, nil, "默认出口", false, false, func(items []menuItem) int {
 		if items[0].disabled {
 			t.Fatal("empty scene")
 		}
@@ -462,7 +462,7 @@ func TestMappingBrowserReorderWindows(t *testing.T) {
 			tray.phase = trayOnline
 		}
 		blocked := m.remote || m.interleaved || mode == "locked"
-		action := chooseMapping(c, all, "scene", m.remote, m.interleaved, func(items []menuItem) int { return 7 }, nil)
+		action := chooseMapping(c, c.active, all, "scene", m.remote, m.interleaved, func(items []menuItem) int { return 7 }, nil)
 		if blocked && action != -1 || !blocked && action != len(all)+5 {
 			t.Fatal(mode, action)
 		}
@@ -729,5 +729,52 @@ func TestMappingBrowserSingleOutletWindows(t *testing.T) {
 				t.Fatal(mode, original.op, previews, saves, unchanged)
 			}
 		}
+	}
+}
+
+func TestMappingBrowserStructuredWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	c.active = "b"
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	all := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Same"})
+	step := 0
+	result := chooseMapping(c, "a", all, "test", true, true, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if len(items) != 9 || !strings.HasPrefix(items[8].title, "3.") {
+			t.Fatal(items)
+		}
+		return 8
+	}, func(string) string { return "规则=#1 出口=#2 条件=有" })
+	if result != 2 || tray.catalog.active != "b" {
+		t.Fatal(result)
+	}
+	m := c.mappings["a"]
+	m.remote = false
+	c.mappings["a"] = m
+	step = 0
+	targets := reviewBindingBatch(c, c.scene("a"), all, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 2
+		case 2:
+			if len(items) != 10 || !strings.HasPrefix(items[9].title, "3.") {
+				t.Fatal(items)
+			}
+			return 5
+		case 3:
+			return 1
+		}
+		return -1
+	}, func(string) string { return "规则=#1" }, nil, "p", nil)
+	if len(targets) != 1 || targets[0] != (bindingTarget{2, "east", "q"}) {
+		t.Fatal(targets)
 	}
 }

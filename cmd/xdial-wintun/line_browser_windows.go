@@ -157,7 +157,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				case 4:
 					addLineMappings(c, rows[i-start], menu, sceneFilterSearch, ruleSearch, confirm, changeOnce)
 				case 5:
-					replaceLineMappings(c, rows[i-start], menu, sceneFilterSearch, mappingSearch, confirm, changeOnce)
+					replaceLineMappings(c, rows[i-start], menu, sceneFilterSearch, mappingFilterSearch, confirm, changeOnce)
 				}
 			}
 			return

@@ -5,6 +5,14 @@ import (
 	"strings"
 )
 
+func mappingFilterSearch(query string) string {
+	fields := []formField{{Label: "编号、关键词或筛选条件", Value: query}}
+	if actionForm(tray.hwnd, "筛选已有映射", "如 #1,3 规则=#2 出口=#4 条件=有。规则用 F8 编号，出口用 F3 编号，条件可填有、无或数量。", fields, "筛选") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
 func mappingSearch(query string) string {
 	return numberedSearch(query, "搜索已有映射", "规则、线路、协议或来源")
 }
@@ -22,7 +30,7 @@ func numberedSearch(query, title, label string) string {
 }
 
 // Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default, 5 for batch reorder.
-func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
+func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
 	query := ""
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
@@ -30,7 +38,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 	}
 	locked = locked || !tray.canStart()
 	for current() {
-		rows := filterNumberedRows(all, query, nil, false)
+		rows := c.filterMappings(sceneID, all, query)
 		items := []menuItem{
 			{title: title + "…"},
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},

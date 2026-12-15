@@ -192,3 +192,33 @@ func TestMappingBrowserSingleOutletDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserStructuredFilters(t *testing.T) {
+	c := ruleUseFixture()
+	all := c.mappingChoices("a", map[string]string{"east": "Same", "west": "Same"})
+	for query, want := range map[string]int{
+		"规则=#1 出口=#2 条件=有 same": 3, "条件=2": 3, "#1,2 规则=#1 条件=有": 1, "出口=#2 条件=无": 2, "规则=#2 条件=0": 2, "条件=1": 1,
+		"#3,0 条件=2": 0, "规则=#0": 0, "规则=": 0, "出口=#3": 0, "条件=-1": 0, "条件=有 条件=无": 0, "规则=#1 SENSITIVE": 0,
+	} {
+		rows := c.filterMappings("a", all, query)
+		if want == 0 && len(rows) == 0 {
+			continue
+		}
+		if len(rows) != 1 || rows[0].ordinal != want {
+			t.Fatal(query, rows)
+		}
+	}
+	if got := c.filterMappings("a", all, "规则=#1"); len(got) != 2 || got[0].ordinal != 1 || got[1].ordinal != 3 {
+		t.Fatal(got)
+	}
+	if got := c.filterMappings("b", all, "条件=有"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	m := c.mappings["a"]
+	m.remote = false
+	c.mappings["a"] = m
+	eligible := c.differentMappings("a", "p", all)
+	if got := c.filterMappings("a", eligible, "规则=#1"); len(got) != 1 || got[0].ordinal != 3 {
+		t.Fatal(got)
+	}
+}

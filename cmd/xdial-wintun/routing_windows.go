@@ -461,7 +461,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	if locked {
 		title += " · 选择映射查看规则或出口"
 	}
-	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
+	i := chooseMapping(c, sc.id, all, title, locked, fixed, pick, mappingFilterSearch)
 	if i < 0 {
 		return
 	}
@@ -482,14 +482,14 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	if i == len(all)+2 {
-		targets := pickBindingBatch(c, sc, all, pick, mappingSearch, func(body string) bool { return message("批量移除映射", body, 0x134) })
+		targets := pickBindingBatch(c, sc, all, pick, mappingFilterSearch, func(body string) bool { return message("批量移除映射", body, 0x134) })
 		if len(targets) > 0 {
 			changeOnce(catalogEdit{op: "removeBindings", id: sc.id, bindingTargets: targets})
 		}
 		return
 	}
 	if i == len(all)+1 {
-		editMappingBatch(c, sc, all, false, pick, mappingSearch, actionForm, message, changeOnce)
+		editMappingBatch(c, sc, all, false, pick, mappingFilterSearch, actionForm, message, changeOnce)
 		return
 	}
 	e := catalogEdit{id: sc.id, index: i, op: "addBinding"}
