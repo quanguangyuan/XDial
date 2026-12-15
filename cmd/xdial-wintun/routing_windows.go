@@ -71,7 +71,17 @@ func groupMenu(c catalog, g groupRow) {
 	query := ""
 	for {
 		visible := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: title, disabled: true}, {title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0}, {title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))}, {title: "添加线路或组…", disabled: fixed}, {title: "重命名…", disabled: fixed}, {title: "删除线路组…", disabled: fixed || g.referenced}, {title: "测速参数…", disabled: locked}, {}}
+		items := []menuItem{
+			{title: title, disabled: true},
+			{title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0},
+			{title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))},
+			{title: "添加线路或组…", disabled: fixed},
+			{title: "重命名…", disabled: fixed},
+			{title: "删除线路组…", disabled: fixed || g.referenced},
+			{title: "测速参数…", disabled: locked},
+			{title: "整组测速范围（仅预览）…"},
+			{title: "当前列表测速范围（仅预览）…"}, {},
+		}
 		start := len(items)
 		for _, v := range visible {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id, disabled: locked})
@@ -97,6 +107,12 @@ func groupMenu(c catalog, g groupRow) {
 		case 6:
 			editGroupTiming(c, g)
 			return
+		case 7:
+			showLatencyScope("整组", c.latencyScope(all))
+			continue
+		case 8:
+			showLatencyScope("当前列表", c.latencyScope(visible))
+			continue
 		default:
 			if i < start {
 				return
@@ -368,4 +384,15 @@ func editGroupTiming(c catalog, g groupRow) {
 		changeOnce(catalogEdit{op: "groupTiming", id: g.id, timing: timing})
 		return
 	}
+}
+
+func showLatencyScope(label string, s latencyScope) {
+	items := []menuItem{{title: label + " · 离线预览，未发起测速", disabled: true}, {title: s.summary(), disabled: true}, {title: "返回"}, {}}
+	if len(s.rows) == 0 {
+		items = append(items, menuItem{title: "没有匹配的成员", disabled: true})
+	}
+	for _, row := range s.rows {
+		items = append(items, menuItem{title: row, disabled: true})
+	}
+	pick(items)
 }

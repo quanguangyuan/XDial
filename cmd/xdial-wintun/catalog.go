@@ -15,6 +15,7 @@ import (
 // Retain only the display fields in the tray. Neither the profile nor the
 // account fields belong in menu state, errors or the child command line.
 type lineRow struct {
+	standalone                                       bool
 	id, name, source, server                         string
 	kind                                             config.LineType
 	enabled, insecure, protected, remote, emptyGroup bool
@@ -143,7 +144,7 @@ func projectLibrary(lib string) (catalog, error) {
 		refs[r.EffectiveFetchLineID()]++
 	}
 	for _, l := range p.Lines {
-		row := lineRow{id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
+		row := lineRow{standalone: standaloneCandidate(&l), id: l.ID, name: safeLabel(l.Name), kind: l.Type, enabled: l.Enabled, emptyGroup: l.IsGroup() && len(l.GroupMembers) == 0, insecure: l.AllowInsecure, protected: l.VPNUsername != "" || l.VPNPassword != "", refs: refs[l.ID]}
 		if owner, ok := owners[l.IdentityProfileID]; ok {
 			row.source = safeLabel(owner.Name)
 			row.remote = owner.Remote

@@ -161,13 +161,21 @@ func catalogMenu(lines bool) {
 		for i, l := range c.lines {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处引用", i+1, l.label(), l.refs), checked: l.id == c.selected().id})
 		}
-		items = append(items, menuItem{}, menuItem{title: "新增 VPN 线路…", disabled: c.remoteEditor})
+		items = append(items, menuItem{}, menuItem{title: "新增 VPN 线路…", disabled: c.remoteEditor}, menuItem{title: "全部线路测速范围（仅预览）…"})
 		i := pick(items)
 		if i < 0 {
 			return
 		}
 		if i == len(c.lines)+1 {
 			showVPNForm(lineRow{})
+			return
+		}
+		if i == len(c.lines)+2 {
+			rows := make([]memberChoice, 0, len(c.lines))
+			for _, l := range c.lines {
+				rows = append(rows, memberChoice{id: l.id})
+			}
+			showLatencyScope("全部线路", c.latencyScope(rows))
 			return
 		}
 		l := c.lines[i]

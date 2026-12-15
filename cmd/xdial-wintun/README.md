@@ -70,6 +70,10 @@ Use F5 to create or rename a line group, add members, reorder them, choose a fix
 
 In F5 select a group and open 测速参数 while disconnected. The interval accepts positive sing-box durations up to 30 minutes, the URLTest default idle timeout. Leave it blank for the default interval of 3 minutes. Keep the existing test URL hidden, replace it with an HTTP or HTTPS URL without credentials or a fragment, or restore the default. A fixed selection retains these settings for later use in automatic mode. Saving updates the group configuration only. It does not issue requests, measure latency or change the running route.
 
+Use F5 to preview the whole group (整组测速范围) or only the rows currently matching the search (当前列表测速范围). A matching subgroup contributes its members recursively, including unselected members. Repeated line IDs count once. The whole group ignores the current filter. F3 also offers a preview for all lines. These menus only inspect the catalog snapshot. They never start a probe, select an exit or change the profile.
+
+Direct and supported proxy lines with a constructible outbound count as standalone candidates. VPN and Tailscale require a connected runtime. Disabled entries, missing or incomplete lines and empty groups are unavailable. Counts describe configuration eligibility only. No address resolution, reachability or latency is inferred.
+
 Use 搜索成员 to filter a group's existing members by name, protocol or source. The original positions remain visible. Move up and down act on the full member order. Use 添加线路或组 to select multiple references while disconnected. Search terms separated by spaces must all match. Selections persist across searches. 全选当前结果 adds visible matches to the selection. 仅看已选 clears the filter and shows all selected members. Cancel or dismiss to discard. Confirm once to append in catalog order, keeping the existing selection. The shared library validates the entire change before saving. A duplicate, cycle, stale snapshot or invalid automatic group prevents the batch from being saved. No connection or latency probe is started.
 
 
