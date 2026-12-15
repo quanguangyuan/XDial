@@ -1,10 +1,14 @@
 package main
 
-import "github.com/kafeifei/xdial/core/config"
+import (
+	"slices"
 
-// Walk reverse membership edges, including unselected selector branches.
+	"github.com/kafeifei/xdial/core/config"
+)
+
+// Walk membership edges, including unselected selector branches.
 // A shared subgroup may have more than one automatic ancestor.
-func parentClosure(parents map[string][]string, seeds ...string) map[string]bool {
+func membershipClosure(edges map[string][]string, seeds ...string) map[string]bool {
 	seen := map[string]bool{}
 	for len(seeds) > 0 {
 		id := seeds[0]
@@ -13,7 +17,7 @@ func parentClosure(parents map[string][]string, seeds ...string) map[string]bool
 			continue
 		}
 		seen[id] = true
-		seeds = append(seeds, parents[id]...)
+		seeds = append(seeds, edges[id]...)
 	}
 	return seen
 }
@@ -33,7 +37,7 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 			parents[id] = append(parents[id], group.id)
 		}
 	}
-	ancestors := parentClosure(parents, g.id)
+	ancestors := membershipClosure(parents, g.id)
 	automatic := g.automatic
 	for _, group := range c.groups {
 		if group.automatic && ancestors[group.id] {
@@ -47,7 +51,7 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 			direct = append(direct, l.id)
 		}
 	}
-	containsDirect := parentClosure(parents, direct...)
+	containsDirect := membershipClosure(parents, direct...)
 	opts := memberOptions{containsDirect: containsDirect[g.id]}
 	if g.followed {
 		return opts
@@ -60,19 +64,7 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 		if used[l.id] {
 			continue
 		}
-		reason := ""
-		switch {
-		case !l.enabled:
-			reason = "线路已停用"
-		case l.emptyGroup:
-			reason = "请先添加组成员"
-		case !memberType(l.kind):
-			reason = "请直接绑定到场景"
-		case ancestors[l.id]:
-			reason = "会形成循环引用"
-		case automatic && containsDirect[l.id]:
-			reason = "自动组及其子组不能包含直连"
-		}
+		reason := memberBlockReason(l, ancestors[l.id], automatic && containsDirect[l.id])
 		row := memberChoice{l.id, l.label(), i + 1}
 		if reason != "" {
 			row.label += " · " + reason
@@ -82,4 +74,57 @@ func (c catalog) memberChoices(g groupRow) memberOptions {
 		}
 	}
 	return opts
+}
+
+func memberBlockReason(l lineRow, cycle, autoDirect bool) string {
+	reason := ""
+	switch {
+	case !l.enabled:
+		reason = "线路已停用"
+	case l.emptyGroup:
+		reason = "请先添加组成员"
+	case !memberType(l.kind):
+		reason = "请直接绑定到场景"
+	case cycle:
+		reason = "会形成循环引用"
+	case autoDirect:
+		reason = "自动组及其子组不能包含直连"
+	}
+	return reason
+}
+
+// F3 fixes the member instead of the group. Traverse down the graph once
+// for that member and once for all automatic roots, including inactive paths.
+func (c catalog) memberDestinations(l lineRow) ([]memberChoice, map[string]string) {
+	children := map[string][]string{}
+	var roots []string
+	for _, g := range c.groups {
+		children[g.id] = g.members
+		if g.automatic {
+			roots = append(roots, g.id)
+		}
+	}
+	nested := membershipClosure(children, l.id)
+	automatic := membershipClosure(children, roots...)
+	direct := nested["direct"]
+	for _, line := range c.lines {
+		if nested[line.id] && line.kind == config.LineTypeDirect {
+			direct = true
+			break
+		}
+	}
+	blocked := map[string]string{}
+	for _, g := range c.groups {
+		switch {
+		case g.followed:
+			blocked[g.id] = "订阅成员只读"
+		case slices.Contains(g.members, l.id):
+			blocked[g.id] = "已是成员"
+		default:
+			if why := memberBlockReason(l, nested[g.id], direct && automatic[g.id]); why != "" {
+				blocked[g.id] = why
+			}
+		}
+	}
+	return c.groupChoices(), blocked
 }

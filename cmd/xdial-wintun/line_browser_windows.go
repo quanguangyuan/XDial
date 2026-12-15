@@ -91,7 +91,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			}
 			return
 		case 6:
-			if tray.canStart() {
+			if memberType(l.kind) {
+				if !locked && tray.phase == phase && sample == previewOnly() {
+					addLineToGroup(c, rows[i-start], menu, groupSearch, func(body string) bool { return message("加入线路组", body, 0x134) }, changeOnce)
+				}
+			} else if tray.canStart() {
 				showVPNForm(l)
 			}
 			return
@@ -110,7 +114,9 @@ func lineActions(l lineRow, locked bool) []menuItem {
 		return items
 	}
 	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路批量添加规则映射…", disabled: !l.canStartScene()}, menuItem{title: "将已有映射改用此线路…", disabled: !l.canStartScene()})
-	if l.kind == "vpn" && !l.remote {
+	if memberType(l.kind) {
+		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()})
+	} else if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
 	return items
@@ -245,5 +251,69 @@ func replaceLineMappings(c catalog, target memberChoice, menu func([]menuItem) i
 	})
 	if len(chosen) > 0 && current() {
 		save(draft)
+	}
+}
+
+func addLineToGroup(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	if !current() || target.ordinal < 1 || target.ordinal > len(c.lines) {
+		return
+	}
+	l := c.lines[target.ordinal-1]
+	if l.id != target.id || !l.canStartScene() || !memberType(l.kind) {
+		return
+	}
+	all, blocked := c.memberDestinations(l)
+	query := ""
+	for current() {
+		rows := filterMembers(all, query, nil, false)
+		items := []menuItem{{title: fmt.Sprintf("加入线路组 · F3 第 %d 条 · %s", target.ordinal, l.label()), disabled: true}, {title: fmt.Sprintf("搜索线路组…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}, {}}
+		start := len(items)
+		for _, r := range rows {
+			title := fmt.Sprintf("%d. %s", r.ordinal, r.label)
+			why := blocked[r.id]
+			if why != "" {
+				title += " · " + why
+			}
+			items = append(items, menuItem{title: title, disabled: why != ""})
+		}
+		if len(rows) == 0 {
+			hint := "没有匹配的线路组"
+			if len(all) == 0 {
+				hint = "请先用 F5 新建线路组"
+			}
+			items = append(items, menuItem{title: hint, disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
+			return
+		}
+		if i == 1 {
+			query = search(query)
+			continue
+		}
+		if i == 2 {
+			query = ""
+			continue
+		}
+		r := rows[i-start]
+		g := c.groups[r.ordinal-1]
+		note := "保持原固定出口。"
+		if g.automatic {
+			note = "保留自动选择，不启动测速。"
+		} else if len(g.members) == 0 {
+			note = "首个成员将成为固定出口。"
+		}
+		body := fmt.Sprintf("F3 第 %d 条 · %s\n加入 F5 第 %d 组 · %s\n\n追加为第 %d 个成员。%s仅保存配置，确认加入？", target.ordinal, l.label(), r.ordinal, r.label, len(g.members)+1, note)
+		if !confirm(body) {
+			continue
+		}
+		if current() {
+			save(catalogEdit{op: "addMember", id: g.id, lineID: l.id})
+		}
+		return
 	}
 }

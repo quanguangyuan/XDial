@@ -380,3 +380,59 @@ func TestTrayReplaceLineMappings(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayLineGroup(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c := groupBrowserFixture(t)
+	target := filterMembers(c.lineChoices(), "River", nil, false)[0]
+	for _, mode := range []string{"save", "cancel", "stale", "online"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		step, checks, saves := 0, 0, 0
+		addLineToGroup(c, target, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				if len(items) != 7 || !items[6].disabled || items[5].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			}
+			if step > 3 || len(items) != 5 || !strings.HasPrefix(items[4].title, "2.") {
+				t.Fatal(items)
+			}
+			if mode == "cancel" && step == 3 {
+				return -1
+			}
+			return 4
+		}, func(string) string { return "自动选择" }, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "River") || !strings.Contains(body, "保留自动选择") || strings.Contains(body, ".invalid") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "online" {
+				tray.phase = trayOnline
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "addMember" || e.id != "auto" || e.lineID != "p" {
+				t.Fatal("wrong edit")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if step != 3 || saves != want {
+			t.Fatal(mode, step, saves)
+		}
+	}
+}
