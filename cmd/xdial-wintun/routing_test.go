@@ -442,3 +442,73 @@ func TestRouteBatchMapping(t *testing.T) {
 		t.Fatal("unselected row changed")
 	}
 }
+
+func TestRouteBatchRemoveMappings(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), "\"rule_sets\":[", "\"rule_sets\":[{\"id\":\"three\",\"type\":\"manual\",\"enabled\":true},", 1)
+	for _, b := range []struct{ scene, rule, line string }{{"a", "one", "g"}, {"b", "one", "free"}, {"b", "two", "g"}, {"b", "three", "p"}} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: b.scene, ruleID: b.rule, lineID: b.line})
+	}
+	before, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(rows ...bindingTarget) catalogEdit {
+		return catalogEdit{op: "removeBindings", id: "b", bindingTargets: rows}
+	}
+	one := bindingTarget{1, "one", "free"}
+	three := bindingTarget{3, "three", "p"}
+	change := remove(three, one)
+	for _, bad := range []catalogEdit{remove(), remove(one, one), remove(three, bindingTarget{1, "one", "g"}), remove(one, bindingTarget{3, "two", "p"}), remove(three, bindingTarget{4, "one", "free"})} {
+		if _, err = before.commit(store, bad, trayView{}); err == nil {
+			t.Fatal("invalid removal accepted")
+		}
+	}
+	if _, err = before.commit(store, change, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if data, e := store.Text(); e != nil || data != lib {
+		t.Fatal("partial removal")
+	}
+	if _, err = before.commit(store, change, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = before.commit(store, change, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale removal")
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	after, err := projectLibrary(data)
+	if err != nil || !slices.Equal(after.mappings["a"].bindings, before.mappings["a"].bindings) || !slices.Equal(after.mappings["b"].bindings, []bindingRow{{"r", "other", 0}, {"two", "g", 0}}) {
+		t.Fatal("wrong rows or order", err)
+	}
+	refs := map[string]int{}
+	for _, r := range after.rules {
+		refs[r.id] = r.refs
+	}
+	if len(refs) != 4 || refs["one"] != 1 || refs["three"] != 0 || after.line("free").refs != 0 || after.line("p").refs != 1 || after.line("g").refs != 2 || after.automatic != before.automatic || after.active != before.active {
+		t.Fatal("references or selection changed", refs)
+	}
+	empty := editTestApply(t, data, remove(bindingTarget{1, "two", "g"}, bindingTarget{0, "r", "other"}))
+	p := editTestProfile(t, empty)
+	if len(p.Scenarios[1].Bindings) != 0 || p.Scenarios[1].DefaultLineID != "direct" || p.FindRuleSet("three") == nil || p.FindLine("free") == nil {
+		t.Fatal("shared resources or default lost")
+	}
+	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
+	editTestReject(t, interleavedFixture(t), remove(bindingTarget{0, "one", "direct"}, bindingTarget{1, "r", "other"}))
+}

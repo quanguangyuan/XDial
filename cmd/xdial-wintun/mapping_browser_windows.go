@@ -13,7 +13,7 @@ func mappingSearch(query string) string {
 	return query
 }
 
-// Return the original binding index, len(all) for add or len(all)+1 for batch replacement.
+// Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal.
 func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
 	query := ""
 	for tray.catalog.revision == c.revision {
@@ -24,6 +24,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			{title: "清除搜索", disabled: query == ""},
 			{title: "添加规则映射…", disabled: fixed},
 			{title: "批量更换出口…", disabled: locked || len(all) < 2},
+			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2},
 		}
 		start := len(items)
 		for _, r := range rows {
@@ -45,7 +46,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			query = search(query)
 		case 2:
 			query = ""
-		case 3, 4:
+		case 3, 4, 5:
 			if tray.canStart() && !tray.quitting {
 				return len(all) + i - 3
 			}

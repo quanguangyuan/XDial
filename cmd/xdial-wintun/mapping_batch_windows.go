@@ -6,18 +6,30 @@ import (
 )
 
 func chooseBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string) []bindingTarget {
+	return pickBindingBatch(c, sc, all, menu, search, nil)
+}
+
+func pickBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]menuItem) int, search func(string) string, confirmRemoval func(string) bool) []bindingTarget {
 	m := c.mappings[sc.id]
-	if m.remote || len(all) != len(m.bindings) {
+	removing := confirmRemoval != nil
+	if m.remote || removing && m.interleaved || len(all) != len(m.bindings) {
 		return nil
 	}
-	current := func() bool { return !tray.quitting && tray.canStart() && c.revision == tray.catalog.revision }
+	sample := previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
+	title, action := "批量更换出口", "为已选 %d 条映射选择出口…"
+	if removing {
+		title, action = "批量移除映射", "核对并移除 %d 条映射…"
+	}
 	selected := map[int]bool{}
 	query, only := "", false
 	for current() {
 		rows := filterMembers(all, query, nil, false)
 		items := []menuItem{
-			{title: "批量更换出口 · " + c.sceneLabel(sc), disabled: true},
-			{title: fmt.Sprintf("为已选 %d 条映射选择出口…", len(selected)), disabled: len(selected) == 0},
+			{title: title + " · " + c.sceneLabel(sc), disabled: true},
+			{title: fmt.Sprintf(action, len(selected)), disabled: len(selected) == 0},
 			{title: "搜索映射…"}, {title: "清除搜索", disabled: query == ""},
 			{title: "仅看已选", checked: only}, {title: "全选当前结果", disabled: only || len(rows) == 0},
 			{title: "清空全部选择", disabled: len(selected) == 0}, {title: "取消"}, {},
@@ -45,6 +57,15 @@ func chooseBindingBatch(c catalog, sc sceneRow, all []memberChoice, menu func([]
 			for j, b := range m.bindings {
 				if selected[j] {
 					targets = append(targets, bindingTarget{j, b.rule, b.line})
+				}
+			}
+			if removing {
+				if !confirmRemoval(mappingRemovalSummary(c.sceneLabel(sc), all, targets)) {
+					only, query = true, ""
+					continue
+				}
+				if !current() {
+					return nil
 				}
 			}
 			return targets
@@ -123,4 +144,22 @@ func replaceMappingOutlets(c catalog, sc sceneRow, all []memberChoice) {
 		return
 	}
 	changeOnce(catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: changes})
+}
+
+func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTarget) string {
+	var body strings.Builder
+	fmt.Fprintf(&body, "从场景“%s”移除 %d 条映射，保留 %d 条？\n", scene, len(targets), len(all)-len(targets))
+	for i, target := range targets {
+		if i == 8 {
+			fmt.Fprintf(&body, "\n另有 %d 条，选“否”返回已选列表核对。", len(targets)-i)
+			break
+		}
+		row := all[target.index]
+		fmt.Fprintf(&body, "\n%d. %s", row.ordinal, row.label)
+	}
+	if len(targets) == len(all) {
+		body.WriteString("\n\n将清空此场景的映射，保留默认出口。")
+	}
+	body.WriteString("\n\n保留共享规则、线路和其他场景。仅保存配置，可能改变下次拨号使用的 VPN。")
+	return body.String()
 }

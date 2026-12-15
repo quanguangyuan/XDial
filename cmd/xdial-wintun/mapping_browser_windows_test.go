@@ -17,10 +17,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 		if step == 1 {
 			return 1
 		}
-		if step != 2 || len(items) != 6 || !strings.HasPrefix(items[5].title, "3.") {
+		if step != 2 || len(items) != 7 || !strings.HasPrefix(items[6].title, "3.") {
 			t.Fatal(items)
 		}
-		return 5
+		return 6
 	}, func(string) string { return "last" })
 	if i != 2 {
 		t.Fatal(i)
@@ -32,10 +32,10 @@ func TestTrayMappingBrowser(t *testing.T) {
 	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
 		t.Fatal("add in interleaved mode")
 	}
-	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 5 }, nil) != -1 {
+	if chooseMapping(c, rows, "test", true, true, func([]menuItem) int { return 6 }, nil) != -1 {
 		t.Fatal("locked edit")
 	}
-	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 5 }, nil) != -1 {
+	if chooseMapping(c, rows, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 6 }, nil) != -1 {
 		t.Fatal("stale choice")
 	}
 }
@@ -94,4 +94,71 @@ func TestTrayMappingBatch(t *testing.T) {
 	if chooseBindingBatch(c, sc, all, func([]menuItem) int { t.Fatal("subscription edit"); return -1 }, nil) != nil {
 		t.Fatal("subscription")
 	}
+}
+
+func TestTrayMappingRemoval(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	sc := sceneRow{id: "s", name: "Sample"}
+	c := catalog{}
+	m := mappingRow{bindings: []bindingRow{{"r", "east", 1}, {"x", "west", 0}, {"r", "north", 1}}}
+	c.mappings = map[string]mappingRow{"s": m}
+	tray.catalog = c
+	tray.phase = trayIdle
+	all := []memberChoice{{"r", "Match east", 1}, {"x", "Middle", 2}, {"r", "Match north", 3}}
+	for _, fixed := range []bool{true, false} {
+		i := chooseMapping(c, all, "scene", false, fixed, func([]menuItem) int { return 5 }, nil)
+		if fixed && i != -1 || !fixed && i != len(all)+2 {
+			t.Fatal("remove action", i)
+		}
+	}
+	step, reviews := 0, 0
+	got := pickBindingBatch(c, sc, all, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 2
+		case 2:
+			return 5
+		case 3:
+			return 1
+		case 4:
+			if !items[4].checked || len(items) != 11 || !items[9].checked || !items[10].checked {
+				t.Fatal(items)
+			}
+			return 1
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, func(string) string { return "Match" }, func(body string) bool {
+		reviews++
+		if !strings.Contains(body, "3. Match north") || strings.Contains(body, "Middle") || !strings.Contains(body, "保留 1 条") {
+			t.Fatal(body)
+		}
+		return reviews == 2
+	})
+	if len(got) != 2 || got[0].index != 0 || got[1].index != 2 {
+		t.Fatal(got)
+	}
+	step = 0
+	got = pickBindingBatch(c, sc, all, func([]menuItem) int {
+		step++
+		if step == 1 {
+			return 5
+		}
+		return 1
+	}, nil, func(body string) bool {
+		if !strings.Contains(body, "清空") {
+			t.Fatal(body)
+		}
+		tray.catalog.revision[0]++
+		return true
+	})
+	if got != nil {
+		t.Fatal("stale confirmation")
+	}
+	tray.catalog = c
+	m.interleaved = true
+	c.mappings["s"] = m
+	pickBindingBatch(c, sc, all, func([]menuItem) int { t.Fatal("interleaved removal"); return -1 }, nil, func(string) bool { return true })
 }

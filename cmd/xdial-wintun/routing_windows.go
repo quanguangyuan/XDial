@@ -291,6 +291,13 @@ func mappingMenuAt(c catalog, sc sceneRow, focus int) {
 	if i < 0 {
 		return
 	}
+	if i == len(all)+2 {
+		targets := pickBindingBatch(c, sc, all, pick, mappingSearch, func(body string) bool { return message("批量移除映射", body, 0x134) })
+		if len(targets) > 0 {
+			changeOnce(catalogEdit{op: "removeBindings", id: sc.id, bindingTargets: targets})
+		}
+		return
+	}
 	if i == len(all)+1 {
 		replaceMappingOutlets(c, sc, all)
 		return

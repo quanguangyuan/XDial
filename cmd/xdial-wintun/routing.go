@@ -253,7 +253,8 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 	if len(rows) != len(sc.Bindings) {
 		return "", editInvalid
 	}
-	if e.op != "addBinding" && e.op != "setBindings" && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
+	batch := e.op == "setBindings" || e.op == "removeBindings"
+	if e.op != "addBinding" && !batch && (e.index < 0 || e.index >= len(rows) || sc.Bindings[e.index].RuleSetID != e.ruleID) {
 		return "", errors.New("规则映射已变化")
 	}
 	if e.op == "addBinding" || e.op == "setBinding" || e.op == "setBindings" {
@@ -269,7 +270,7 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 			return "", errors.New("请选择尚未绑定的启用规则")
 		}
 		rows = append(rows, editObject{"rule_set_id": editJSON(e.ruleID), "line_id": editJSON(e.lineID)})
-	case "setBindings":
+	case "setBindings", "removeBindings":
 		if len(e.bindingTargets) == 0 {
 			return "", errors.New("请先选择映射")
 		}
@@ -281,8 +282,20 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 			}
 			seen[j] = true
 		}
-		for j := range seen {
-			rows[j]["line_id"] = editJSON(e.lineID)
+		if e.op == "removeBindings" {
+			// Filter once by original position. A repeated rule can have multiple
+			// condition rows, and deleting earlier rows must not shift later targets.
+			kept := make([]editObject, 0, len(rows)-len(seen))
+			for j, row := range rows {
+				if !seen[j] {
+					kept = append(kept, row)
+				}
+			}
+			rows = kept
+		} else {
+			for j := range seen {
+				rows[j]["line_id"] = editJSON(e.lineID)
+			}
 		}
 	case "setBinding":
 		rows[e.index]["line_id"] = editJSON(e.lineID)
