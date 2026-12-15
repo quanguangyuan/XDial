@@ -9,10 +9,13 @@ import (
 // Resolve a filtered result by its original row in the same catalog snapshot.
 func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
 	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && sample == previewOnly()
+	}
 	all := c.lineChoices()
 	query := ""
 	selected := c.selected().id
-	for {
+	for current() {
 		rows := filterMembers(all, query, nil, false)
 		title := "线路管理 · 勾选表示场景单目标 VPN"
 		if locked {
@@ -29,13 +32,13 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		}
 		start := len(items)
 		for _, row := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处引用", row.ordinal, row.label, len(c.lineUses[row.id])), checked: row.id == selected})
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处直接引用", row.ordinal, row.label, len(c.lineUses[row.id])), checked: row.id == selected})
 		}
 		if len(rows) == 0 {
 			items = append(items, menuItem{title: "没有匹配的线路", disabled: true})
 		}
 		i := menu(items)
-		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || tray.catalog.revision != c.revision {
+		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || !current() {
 			return
 		}
 		switch i {
@@ -68,16 +71,13 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		if a < 0 {
 			continue
 		}
-		if a >= len(actions) || actions[a].disabled || tray.catalog.revision != c.revision {
+		if a >= len(actions) || actions[a].disabled || !current() {
 			return
 		}
 		switch a {
 		case 0:
-			if use := chooseLineUse(c, l, menu); use.kind != "" {
+			if use := chooseLineReferences(c, l, menu, referenceSearch); use.kind != "" {
 				openLineUse(c, use)
-				return
-			}
-			if tray.catalog.revision != c.revision || tray.quitting {
 				return
 			}
 		case 1:
@@ -125,7 +125,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 }
 
 func lineActions(l lineRow, locked bool) []menuItem {
-	items := []menuItem{{title: fmt.Sprintf("查看引用（%d）…", l.refs)}, {title: "单条出口预览…"}}
+	items := []menuItem{{title: fmt.Sprintf("查看引用（直接 %d 处）…", l.refs)}, {title: "单条出口预览…"}}
 	if locked {
 		return items
 	}
@@ -136,6 +136,16 @@ func lineActions(l lineRow, locked bool) []menuItem {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
 	return items
+}
+
+func chooseLineReferences(c catalog, l lineRow, menu func([]menuItem) int, search func(string) string) lineUse {
+	uses := c.lineBrowserUses(l.id)
+	direct := len(c.lineUses[l.id])
+	if len(uses) == direct {
+		return chooseReference(c, l.label(), uses, menu, search)
+	}
+	title := fmt.Sprintf("%s · 直接引用 %d 处 · 经线路组 %d 处（按已保存配置）", l.label(), direct, len(uses)-direct)
+	return browseReferences(c, title, "暂无引用", uses, menu, search)
 }
 
 func chooseLineUse(c catalog, l lineRow, menu func([]menuItem) int) lineUse {

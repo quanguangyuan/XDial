@@ -229,3 +229,63 @@ func TestLineBrowserReplaceInterleaved(t *testing.T) {
 		t.Fatal("subscription edit")
 	}
 }
+
+func TestLineBrowserIndirectReferences(t *testing.T) {
+	lib, c := lineBrowserGroupFixture(t)
+	for _, id := range []string{"p", "q"} {
+		direct := c.lineUses[id]
+		refs := c.lineBrowserUses(id)
+		if len(refs) != len(direct)+2 || c.line(id).refs != len(direct) {
+			t.Fatal(id, refs)
+		}
+		for i, d := range direct {
+			if d != refs[i] {
+				t.Fatal("direct row changed")
+			}
+		}
+		want := "父组已选"
+		if id == "q" {
+			want = "未选或停用分支"
+		}
+		for _, r := range refs[len(direct):] {
+			if !strings.Contains(r.label, want) || !strings.Contains(r.label, "F3 第") || strings.Contains(r.label, "SENSITIVE") {
+				t.Fatal(r)
+			}
+		}
+	}
+	// The same scene now has a direct default and a nested mapping. The
+	// parent reaches q directly and through g. Neither path adds another row.
+	lib = editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "g", lineID: "q"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "parent"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.active = "a"
+	refs := c.lineBrowserUses("q")
+	if len(refs) != 5 || refs[0].kind != "default" || refs[0].owner != "a" || refs[3].owner != "a" || refs[3].index != 0 || refs[4].owner != "b" || refs[4].index != 1 {
+		t.Fatal(refs)
+	}
+	if !strings.Contains(refs[3].label, "父组已选") || !strings.Contains(refs[4].label, "未选或停用分支") {
+		t.Fatal(refs)
+	}
+	for n, l := range c.lines {
+		if l.id == "q" {
+			c.lines[n].enabled = false
+		}
+		if l.id == "parent" && !strings.Contains(refs[3].label, fmt.Sprintf("F3 第 %d 条", n+1)) {
+			t.Fatal("wrong same-name parent")
+		}
+	}
+	refs = c.lineBrowserUses("q")
+	if len(refs) != 5 || !strings.Contains(refs[3].label, "未选或停用分支") || len(c.lineUses["q"]) != 3 {
+		t.Fatal(refs)
+	}
+	if got := c.lineBrowserUses("direct"); len(got) != len(c.lineUses["direct"]) || got[len(got)-1].kind != "" || !strings.Contains(got[len(got)-1].label, "下载线路") {
+		t.Fatal(got)
+	}
+	c = groupLinksFixture(t)
+	if got := filterMembers(c.referenceChoices(c.lineBrowserUses("p")), "经线路组 自动组候选 River", nil, false); len(got) != 1 {
+		t.Fatal(got)
+	}
+}

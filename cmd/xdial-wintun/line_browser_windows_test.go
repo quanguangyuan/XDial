@@ -699,3 +699,101 @@ func TestLineBrowserGroupSceneWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserIndirectReferencesWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	_, c := lineBrowserGroupFixture(t)
+	c.active = "b"
+	for _, mode := range []string{"online", "default", "group", "cancel", "phase", "sample", "quit", "stale"} {
+		tray.catalog = c
+		tray.quitting = false
+		tray.options.dir = ""
+		tray.phase = trayIdle
+		if mode == "online" {
+			tray.phase = trayOnline
+		}
+		step := 0
+		use := chooseLineReferences(c, c.line("p"), func(items []menuItem) int {
+			step++
+			if step == 1 {
+				if len(items) != 7 || !strings.Contains(items[0].title, "直接引用 1 处 · 经线路组 2 处") || !items[5].checked || items[6].checked {
+					t.Fatal(mode, items)
+				}
+				if mode == "group" {
+					return 4
+				}
+				if mode == "cancel" {
+					return 1
+				}
+				return 2
+			}
+			if step != 2 || len(items) != 5 {
+				t.Fatal(mode, items)
+			}
+			switch mode {
+			case "phase":
+				tray.phase = trayOnline
+			case "sample":
+				tray.options.dir = "synthetic"
+			case "quit":
+				tray.quitting = true
+			case "stale":
+				tray.catalog.revision[0]++
+			}
+			return 4
+		}, func(string) string {
+			if mode == "default" {
+				return "经线路组 默认出口"
+			}
+			return "经线路组 映射 父组已选"
+		})
+		switch mode {
+		case "group":
+			if use.kind != "group" || use.owner != "g" || use.index != 0 {
+				t.Fatal(mode, use)
+			}
+		case "online":
+			if use.kind != "mapping" || use.owner != "b" || use.index != 1 {
+				t.Fatal(mode, use)
+			}
+		case "default":
+			if use.kind != "default" || use.owner != "a" || use.index != -1 {
+				t.Fatal(mode, use)
+			}
+		default:
+			if use.kind != "" {
+				t.Fatal(mode, use)
+			}
+		}
+	}
+	tray.catalog = c
+	tray.quitting = false
+	tray.phase = trayOnline
+	tray.options.dir = ""
+	step := 0
+	browseLines(c, true, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			for n, l := range c.lines {
+				if l.id == "p" {
+					return 7 + n
+				}
+			}
+		case 2:
+			return 0
+		case 3:
+			if !strings.Contains(items[0].title, "经线路组 2 处") {
+				t.Fatal(items)
+			}
+			tray.phase = trayIdle
+			return 5
+		}
+		t.Fatal("stale list")
+		return -1
+	}, nil, nil)
+	if step != 3 {
+		t.Fatal(step)
+	}
+}

@@ -88,10 +88,15 @@ func (c catalog) groupSceneImpact(id string) string {
 // Keep every matching binding, including repeated rules and inactive paths.
 // Navigation uses saved IDs and original positions even after a search.
 func (c catalog) groupSceneUses(id string) []lineUse {
-	rank := c.groupOutletRanks(id)
+	return c.sceneUsesByOutlet(c.groupOutletRanks(id))
+}
+
+func (c catalog) sceneUsesByOutlet(rank map[string]int) []lineUse {
 	lines, rules := map[string]string{}, map[string]string{}
-	for _, l := range c.lines {
-		lines[l.id] = l.label()
+	for i, l := range c.lines {
+		if rank[l.id] != 0 {
+			lines[l.id] = fmt.Sprintf("F3 第 %d 条 · %s", i+1, l.label())
+		}
 	}
 	for _, r := range c.rules {
 		rules[r.id] = r.label

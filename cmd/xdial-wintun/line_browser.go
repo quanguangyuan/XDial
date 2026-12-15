@@ -71,6 +71,25 @@ func lineReferences(p *config.Profile, sources []editRecord) map[string][]lineUs
 	return uses
 }
 
+// The direct index also drives deletion protection. Keep it intact and only
+// expand parent-group paths for the line the user actually inspects.
+func (c catalog) lineBrowserUses(id string) []lineUse {
+	direct := c.lineUses[id]
+	for _, ref := range direct {
+		if ref.kind != "group" {
+			continue
+		}
+		ranks := c.groupOutletRanks(id)
+		delete(ranks, id) // Direct scene rows already have their own saved positions.
+		indirect := c.sceneUsesByOutlet(ranks)
+		for i := range indirect {
+			indirect[i].label = "经线路组 · " + indirect[i].label
+		}
+		return append(direct[:len(direct):len(direct)], indirect...)
+	}
+	return direct
+}
+
 func (c catalog) lineChoices() []memberChoice {
 	rows := make([]memberChoice, 0, len(c.lines))
 	for i, l := range c.lines {
