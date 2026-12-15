@@ -150,7 +150,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule", "copyRule":
 		return editManualRule(root, &p, sources, edit)
-	case "group", "copyGroup", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "chooseMember":
+	case "group", "copyGroup", "groupTiming", "removeGroup", "addMember", "addMembers", "removeMember", "removeMembers", "memberUp", "memberDown", "moveMember", "replaceMember", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "select", "scene", "removeScene", "defaultOutlet", "addBinding", "addBindings", "setBinding", "setBindings", "removeBindings", "removeBinding", "bindingUp", "bindingDown", "moveBinding":
 		if edit.op == "select" {

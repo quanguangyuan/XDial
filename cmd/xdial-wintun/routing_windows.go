@@ -153,6 +153,9 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			e.lineID = v.id
 			canFix := c.line(v.id).canStartScene() && (g.automatic || v.id != g.selected)
 			actions := groupMemberActions(locked, g.followed, canFix, j, len(g.members))
+			if len(choices.available) == 0 && !fixed {
+				actions[6] = menuItem{title: "替换成员 · 暂无可用线路或组", disabled: true}
+			}
 			action := pick(actions)
 			if !current() || action < 0 || action >= len(actions) || actions[action].disabled {
 				return
@@ -160,6 +163,14 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			if action == 4 {
 				message("成员单条出口预览", c.latencyExit(v.id).description(), 0x40)
 				continue
+			}
+			if action == 6 {
+				replacement, ok := chooseReplacement(c, g, j, choices.available, pick, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) })
+				if !ok {
+					return
+				}
+				e = replacement
+				break
 			}
 			if action == 5 {
 				move, ok := chooseMemberMove(c, g, all, j, pick, memberSearch, func(body string) bool { return message("移动组成员", body, 0x134) })
@@ -520,5 +531,6 @@ func groupMemberActions(locked, followed, enabled bool, index, count int) []menu
 		{title: "从组中移除…", disabled: fixed},
 		{title: "单条出口预览…"},
 		{title: "移动到指定位置…", disabled: fixed || count < 2},
+		{title: "替换成员…", disabled: fixed},
 	}
 }

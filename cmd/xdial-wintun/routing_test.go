@@ -771,3 +771,85 @@ func TestMappingBrowserDefaultOutlet(t *testing.T) {
 		t.Fatal("lost bound VPN")
 	}
 }
+
+func TestRouteMemberReplace(t *testing.T) {
+	base := strings.Replace(routeFixture(t), `"lines":[`, `"lines":[{"id":"z","type":"trojan","enabled":true},`, 1)
+	base = editTestApply(t, base, catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "g"})
+	replace := func(i int, old, newID string) catalogEdit {
+		return catalogEdit{op: "replaceMember", id: "g", index: i, previousLineID: old, lineID: newID}
+	}
+	for _, tc := range []struct {
+		name, selected, old, order, want string
+		pos                              int
+	}{
+		{"implicit", "", "p", "z,q", "z", 0}, {"explicit", "q", "q", "p,z", "z", 1}, {"other", "q", "p", "z,q", "q", 0}, {"auto", "auto", "p", "z,q", "", 0}, {"single", "single", "p", "z", "z", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lib := base
+			switch tc.selected {
+			case "single":
+				lib = editTestApply(t, lib, catalogEdit{op: "removeMember", id: "g", lineID: "q"})
+			case "auto":
+				lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+			case "q":
+				lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+			}
+			c, err := projectLibrary(lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			keys := &windowsdesktop.MemoryKeys{}
+			store, err := windowsdesktop.LoadOrCreate(dir, keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = store.Save(lib); err != nil {
+				t.Fatal(err)
+			}
+			e := replace(tc.pos, tc.old, "z")
+			for _, bad := range []catalogEdit{replace(-1, "p", "z"), replace(1, "p", "z"), replace(0, "q", "z"), replace(0, "p", "p"), replace(0, "p", "g"), replace(0, "p", "off"), replace(0, "p", "other"), replace(0, "p", "free"), replace(0, "p", "missing")} {
+				if _, err = c.commit(store, bad, trayView{}); err == nil {
+					t.Fatal("invalid replacement")
+				}
+			}
+			if _, err = c.commit(store, e, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+				t.Fatal(err)
+			}
+			if data, err := store.Text(); err != nil || data != lib {
+				t.Fatal("unexpected write")
+			}
+			if _, err = c.commit(store, e, trayView{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = c.commit(store, e, trayView{}); !errors.Is(err, errChanged) {
+				t.Fatal("stale write")
+			}
+			fresh, err := windowsdesktop.Load(dir, keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := fresh.Text()
+			if err != nil {
+				t.Fatal(err)
+			}
+			editTestPreserved(t, text)
+			after, err := projectLibrary(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := after.groups[0]
+			if strings.Join(g.members, ",") != tc.order || g.selected != tc.want || g.automatic != c.groups[0].automatic || after.line(tc.old).id == "" || after.line(tc.old).refs != c.line(tc.old).refs-1 || after.line("z").refs != 1 || len(after.lineUses["g"]) != 1 || after.active != c.active || after.automatic != c.automatic || !g.customURL || !strings.Contains(text, `"more":9007199254740993`) {
+				t.Fatal("replacement did not preserve state")
+			}
+		})
+	}
+	editTestReject(t, base, replace(0, "p", "q"))
+	followed := strings.Replace(base, `"profiles":[`, `"groupSources":{"g":{"profileID":"local","followsMembers":true,"sourceMembers":["p","q"]}},"profiles":[`, 1)
+	editTestReject(t, followed, replace(0, "p", "z"))
+	nested := strings.Replace(base, `"groups":[`, `"groups":[{"id":"parent","type":"urltest","enabled":true,"group_members":["g"]},{"id":"child","type":"selector","enabled":true,"group_members":["z","direct"]},`, 1)
+	editTestProfile(t, nested)
+	for _, id := range []string{"direct", "child", "parent"} {
+		editTestReject(t, nested, replace(0, "p", id))
+	}
+}

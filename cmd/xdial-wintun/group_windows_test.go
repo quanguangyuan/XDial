@@ -47,9 +47,9 @@ func TestRouteMemberPreviewReadOnly(t *testing.T) {
 		locked, followed, enabled bool
 		disabled                  []bool
 	}{
-		{true, false, true, []bool{true, true, true, true, false, true}},
-		{false, true, true, []bool{false, true, true, true, false, true}},
-		{false, false, false, []bool{true, false, false, false, false, false}},
+		{true, false, true, []bool{true, true, true, true, false, true, true}},
+		{false, true, true, []bool{false, true, true, true, false, true, true}},
+		{false, false, false, []bool{true, false, false, false, false, false, false}},
 	} {
 		items := groupMemberActions(tc.locked, tc.followed, tc.enabled, 1, 3)
 		if len(items) != len(tc.disabled) {
@@ -345,5 +345,59 @@ func TestGroupBrowserReviewWindows(t *testing.T) {
 		if reviews != wantReviews || saves != wantSaves {
 			t.Fatal(mode, reviews, saves)
 		}
+	}
+}
+
+func TestGroupBrowserReplacement(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupBrowserFixture(t)
+	g := c.groups[1]
+	available := c.memberChoices(g).available
+	for _, mode := range []string{"save", "stale", "quit", "online", "cancel", "sample"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		step, reviews := 0, 0
+		e, ok := chooseReplacement(c, g, 0, available, func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 1
+			}
+			if step > 3 || len(items) != 4 || !strings.Contains(items[3].title, "River") {
+				t.Fatal(mode, items)
+			}
+			if step == 3 && mode == "cancel" {
+				return -1
+			}
+			return 3
+		}, func(string) string { return "river" }, func(body string) bool {
+			reviews++
+			if !strings.Contains(body, "保留自动选择") || !strings.Contains(body, "River") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(mode)
+			}
+			if reviews == 1 {
+				return false
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "quit":
+				tray.quitting = true
+			case "online":
+				tray.phase = trayOnline
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		})
+		if ok != (mode == "save") || (ok && (e.id != "auto" || e.lineID != "p" || e.previousLineID != "q" || e.index != 0 || e.op != "replaceMember")) {
+			t.Fatal(mode)
+		}
+	}
+	tray.options.dir = ""
+	if _, ok := chooseReplacement(c, c.groups[2], 0, available, nil, nil, nil); ok {
+		t.Fatal("followed group")
 	}
 }

@@ -83,3 +83,56 @@ func showGroupCopy(c catalog, g groupRow, form func(uintptr, string, string, []f
 	hint := fmt.Sprintf("共享 %d 个成员，顺序和出口选择可独立修改。使用默认测速地址，不测速，不改变场景。", len(g.members))
 	showCopyForm(c, catalogEdit{op: "copyGroup", id: g.id, name: c.groupCopyName(g.id)}, title, hint, errGroupCopyName, form, save, report)
 }
+
+// Use the same candidate set as Add, including restrictions from automatic ancestors.
+func chooseReplacement(c catalog, g groupRow, index int, available []memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool) (catalogEdit, bool) {
+	if g.followed || index < 0 || index >= len(g.members) || len(available) == 0 {
+		return catalogEdit{}, false
+	}
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	old := g.members[index]
+	title := fmt.Sprintf("%s · 第 %d 个成员 · %s", groupTitle(c.line(g.id)), index+1, c.line(old).label())
+	note := "固定出口不变 · " + c.line(g.selected).label()
+	if g.automatic {
+		note = "保留自动选择，不启动测速。"
+	} else if old == g.selected {
+		note = "固定出口将同步改为新成员。"
+	}
+	query := ""
+	for current() {
+		rows := filterMembers(available, query, nil, false)
+		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("搜索替换线路或组…（%d/%d）", len(rows), len(available))}, {title: "清除搜索", disabled: query == ""}}
+		start := len(items)
+		for _, r := range rows {
+			items = append(items, menuItem{title: fmt.Sprintf("F3 第 %d 条 · %s", r.ordinal, r.label)})
+		}
+		if len(rows) == 0 {
+			items = append(items, menuItem{title: "没有匹配的线路或组", disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 0 || i >= len(items) || items[i].disabled {
+			break
+		}
+		switch i {
+		case 1:
+			query = search(query)
+			continue
+		case 2:
+			query = ""
+			continue
+		}
+		target := rows[i-start]
+		body := fmt.Sprintf("%s\n替换为 %s\n\n%s\n本组有 %d 处直接引用。其他成员位置不变，原线路或组仍保留。确认替换？", title, items[i].title, note, len(c.lineUses[g.id]))
+		if !confirm(body) {
+			continue
+		}
+		if !current() {
+			break
+		}
+		return catalogEdit{op: "replaceMember", id: g.id, previousLineID: old, index: index, lineID: target.id}, true
+	}
+	return catalogEdit{}, false
+}
