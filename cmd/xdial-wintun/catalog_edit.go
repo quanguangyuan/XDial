@@ -82,6 +82,7 @@ type editObject map[string]json.RawMessage
 type editRecord struct {
 	Name    string
 	Profile struct {
+		Lines []struct{ ID string } `json:"lines"`
 		Rules []struct{ ID string } `json:"rule_sets"`
 	}
 	ID     string `json:"id"`

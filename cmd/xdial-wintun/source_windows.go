@@ -58,3 +58,34 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 		return
 	}
 }
+
+func removeCurrentSource() {
+	c, dir, phase := tray.catalog, tray.options.dir, tray.phase
+	current := func() bool {
+		return !tray.quitting && !tray.previewLocked && dir != "" && tray.options.dir == dir && tray.canStart() && phase == tray.phase && c.revision == tray.catalog.revision
+	}
+	if tray.menu || !current() || c.remoteEditor {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false }()
+	s, err := loadStore(dir)
+	if err != nil {
+		showError(errLibrary)
+		return
+	}
+	after, err := c.reviewSourceRemoval(s, current, func(body string) bool { return message("移除当前本地来源", body, 0x134) })
+	if err != nil {
+		if current() {
+			showError(err)
+			if err == errChanged {
+				reloadCatalog()
+			}
+		}
+		return
+	}
+	if after.revision != c.revision {
+		tray.catalog = after
+		refreshTray()
+	}
+}
