@@ -145,3 +145,96 @@ func TestRouteMappingInterleaved(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteMemberSearch(t *testing.T) {
+	c := catalog{lines: []lineRow{
+		{id: "a", name: "同名", kind: config.LineTypeTrojan, source: "East", enabled: true, server: "hidden.invalid"},
+		{id: "b", name: "同名", kind: config.LineTypeTrojan, source: "West", enabled: true},
+		{id: "g", kind: config.LineTypeSelector, enabled: true},
+		{id: "existing", kind: config.LineTypeTrojan, enabled: true},
+		{id: "off", kind: config.LineTypeTrojan},
+		{id: "draft", kind: config.LineTypeSelector, emptyGroup: true, enabled: true},
+		{id: "vpn", kind: config.LineTypeVPN, enabled: true},
+		{id: "direct", kind: config.LineTypeDirect, enabled: true},
+	}}
+	g := groupRow{id: "g", members: []string{"existing"}}
+	all := c.memberChoices(g)
+	if len(all) != 3 || len(filterMembers(all, "hidden.invalid", nil, false)) != 0 {
+		t.Fatal("candidate bounds")
+	}
+	chosen := map[string]bool{}
+	for i, q := range []string{"west 同名 TROJAN", "  EAST  "} {
+		rows := filterMembers(all, q, chosen, false)
+		if len(rows) != 1 || rows[0].ordinal != 2-i {
+			t.Fatal("search")
+		}
+		chosen[rows[0].id] = true
+	}
+	if !slices.Equal(chosenMembers(all, chosen), []string{"a", "b"}) || len(filterMembers(all, "", chosen, true)) != 2 {
+		t.Fatal("selection order")
+	}
+	g.automatic = true
+	if len(c.memberChoices(g)) != 2 {
+		t.Fatal("direct offered to automatic group")
+	}
+	g.followed = true
+	if len(c.memberChoices(g)) != 0 {
+		t.Fatal("subscription editable")
+	}
+}
+
+func TestRouteBatchCommit(t *testing.T) {
+	lib := routeFixture(t)
+	lib = editTestApply(t, lib, catalogEdit{op: "group", name: "Target"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := c.groups[1].id
+	change := func(ids ...string) catalogEdit { return catalogEdit{op: "addMembers", id: id, memberIDs: ids} }
+	for _, e := range []catalogEdit{change(), change("p", "p"), change("p", "off"), change("q", "free"), change("p", "missing"), change("q", id)} {
+		editTestReject(t, lib, e)
+	}
+	keys := &windowsdesktop.MemoryKeys{}
+	dir := t.TempDir()
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	batch := change("q", "g")
+	if _, err = c.commit(store, batch, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal("online edit")
+	}
+	if _, err = c.commit(store, change("p", "p"), trayView{}); err == nil {
+		t.Fatal("duplicate saved")
+	}
+	if data, e := store.Text(); e != nil || data != lib {
+		t.Fatal("partial save")
+	}
+	next, err := c.commit(store, batch, trayView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, change("p"), trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale edit")
+	}
+	reopened, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := reopened.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.groups[1].selected != "q" || !slices.Equal(editTestProfile(t, data).FindLine(id).GroupMembers, batch.memberIDs) {
+		t.Fatal("order or implicit selection changed")
+	}
+	editTestReject(t, data, catalogEdit{op: "addMembers", id: "g", memberIDs: []string{"direct", id}})
+	editTestReject(t, data, change("p", "q"))
+	data = editTestApply(t, data, catalogEdit{op: "chooseMember", id: id})
+	editTestReject(t, data, change("p", "direct"))
+	editTestPreserved(t, data)
+}

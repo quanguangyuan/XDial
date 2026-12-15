@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	memberIDs                    []string
 	ssids, regions               string
 	domains, networks            string
 	op, id, name, server, lineID string
@@ -138,7 +139,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		return automaticSelection(lib, root, draft, &p, sources, edit)
 	case "manualRule", "removeRule":
 		return editManualRule(root, &p, sources, edit)
-	case "group", "removeGroup", "addMember", "removeMember", "memberUp", "memberDown", "chooseMember":
+	case "group", "removeGroup", "addMember", "addMembers", "removeMember", "memberUp", "memberDown", "chooseMember":
 		return updateGroup(root, &p, sources, edit)
 	case "select", "scene", "removeScene", "addBinding", "setBinding", "removeBinding", "bindingUp", "bindingDown":
 		if edit.op == "select" {

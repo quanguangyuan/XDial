@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
 )
@@ -156,11 +157,29 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 			group["type"] = editJSON(config.LineTypeSelector)
 			group["group_default"] = editJSON(e.lineID)
 		}
-	case "addMember":
-		if j >= 0 || e.lineID == e.id || !selectable(candidate) || !memberType(candidate.Type) {
-			return "", errors.New("不能添加此成员")
+	case "addMember", "addMembers":
+		ids := e.memberIDs
+		if e.op == "addMember" {
+			ids = []string{e.lineID}
 		}
-		group["group_members"] = editJSON(append(members, e.lineID))
+		if len(ids) == 0 {
+			return "", errors.New("请至少选择一项")
+		}
+		lines := make(map[string]*config.Line, len(p.Lines))
+		for i := range p.Lines {
+			lines[p.Lines[i].ID] = &p.Lines[i]
+		}
+		for _, id := range members {
+			delete(lines, id)
+		}
+		for _, id := range ids {
+			l := lines[id]
+			if id == "" || id == e.id || !selectable(l) || !memberType(l.Type) {
+				return "", errors.New("包含重复或不可用成员，本次未添加")
+			}
+			delete(lines, id)
+		}
+		group["group_members"] = editJSON(append(slices.Clone(members), ids...))
 	case "memberUp", "memberDown", "removeMember":
 		if j < 0 {
 			return "", errors.New("成员不存在")
@@ -255,4 +274,51 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 	scenes[i]["bindings"] = editJSON(rows)
 	root["scenarios"] = editJSON(scenes)
 	return checkedResources(root)
+}
+
+// Keep a stable list across filters. Search only the displayed label, never
+// an endpoint or raw subscription data. A selection follows the resource ID.
+type memberChoice struct {
+	id, label string
+	ordinal   int
+}
+
+func (c catalog) memberChoices(g groupRow) []memberChoice {
+	if g.followed {
+		return nil
+	}
+	used := map[string]bool{g.id: true}
+	for _, id := range g.members {
+		used[id] = true
+	}
+	var choices []memberChoice
+	for i, l := range c.lines {
+		if !used[l.id] && l.enabled && !l.emptyGroup && memberType(l.kind) && !(g.automatic && l.kind == config.LineTypeDirect) {
+			choices = append(choices, memberChoice{l.id, l.label(), i + 1})
+		}
+	}
+	return choices
+}
+func filterMembers(all []memberChoice, query string, selection map[string]bool, selectedOnly bool) []memberChoice {
+	words := strings.Fields(strings.ToLower(query))
+	var result []memberChoice
+	for _, v := range all {
+		if selectedOnly && !selection[v.id] {
+			continue
+		}
+		label := strings.ToLower(v.label)
+		if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(label, word) }) {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+func chosenMembers(all []memberChoice, selection map[string]bool) []string {
+	var ids []string
+	for _, v := range all {
+		if selection[v.id] {
+			ids = append(ids, v.id)
+		}
+	}
+	return ids
 }
