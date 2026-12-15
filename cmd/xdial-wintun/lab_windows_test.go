@@ -42,7 +42,8 @@ func TestWintunLab(t *testing.T) {
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
 		modes := []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
-		for _, mode := range append(modes, streamCases...) {
+		modes = append(modes, streamCases...)
+		for _, mode := range append(modes, fallbackCases...) {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -88,12 +89,14 @@ func TestWintunLab(t *testing.T) {
 	var cfg string
 	blocked := mode == "rule-block" || mode == "rule-wide-first" || mode == "rule-default-block" || mode == "rule-invert-default" || mode == "rule-invert-block"
 	payload := []byte("wintun-test")
-	stream := strings.HasPrefix(mode, "http-") || strings.HasPrefix(mode, "tls-")
+	stream := mode == "tcp-opaque" || strings.HasPrefix(mode, "http-") || strings.HasPrefix(mode, "tls-")
+	var parts [][]byte
 	var peer *channel.Endpoint
 	if stream {
 		_, order, _ := strings.Cut(mode, "-")
-		blocked = order != "first"
-		payload, _ = streamPayload(t, mode)
+		blocked = order != "first" && order != "split"
+		parts = streamParts(t, mode)
+		payload = bytes.Join(parts, nil)
 		if !blocked {
 			peer = labStreamPeer(t, target.Addr(), payload)
 		}
@@ -166,7 +169,7 @@ func TestWintunLab(t *testing.T) {
 		meter.observe(time.Now(), sample)
 	}
 	if stream {
-		checkStream(t, target, name, blocked, payload)
+		checkStream(t, target, name, blocked, parts, strings.HasSuffix(mode, "-incomplete"))
 		if !blocked {
 			t.Log(mode, "TCP payload echoed through Wintun and CSTP")
 		}

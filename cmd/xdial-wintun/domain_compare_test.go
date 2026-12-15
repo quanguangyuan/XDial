@@ -135,3 +135,42 @@ func domainLabConfig(target netip.Prefix, name string, ipFirst bool) (string, er
 	doc["route"] = editJSON(route)
 	return string(editJSON(doc)), nil
 }
+
+func TestDomainFallbackWarning(t *testing.T) {
+	target := netip.MustParsePrefix("10.1.2.3/32")
+	for _, tc := range []struct{ domain, ip, want string }{
+		{"one", "direct", "从走 VPN 变为阻断"},
+		{"direct", "one", "从阻断变为走 VPN"},
+		{"direct", "direct", "不影响此目标的出口"},
+		{"one", "one", "不影响此目标的出口"},
+		{"direct", "", "从阻断变为走 VPN"},
+	} {
+		p := domainFixture(target, false)
+		sc := &p.Scenarios[0]
+		sc.Bindings[0].LineID = tc.domain
+		if tc.ip == "" {
+			sc.Bindings = sc.Bindings[:1]
+		} else {
+			sc.Bindings[1].LineID = tc.ip
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lib, err := config.NewProfileLibrary(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := projectLibrary(lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := c.compareDomain(lib, c.active, "app.example.invalid", target.Addr().String())
+		if err != nil || !strings.Contains(body, tc.want) || strings.Contains(body, "example.invalid") || strings.Contains(body, "10.1.2.3") {
+			t.Fatal(tc, body, err)
+		}
+		if _, err := scopedRules(p, target, "test"); err == nil {
+			t.Fatal("live dial admitted a domain mapping")
+		}
+	}
+}

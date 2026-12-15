@@ -37,6 +37,18 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 }
 
 func previewWithName(cfg string, target netip.Prefix, bindings int, host string) (string, error) {
+	decision, err := matchPreview(cfg, target, bindings, host)
+	return decision.text, err
+}
+
+// Keep the outcome separate from the localized description. Two different
+// rules can still lead to the same outlet.
+type previewOutcome struct {
+	text string
+	vpn  bool
+}
+
+func matchPreview(cfg string, target netip.Prefix, bindings int, host string) (previewOutcome, error) {
 	var doc struct {
 		Route struct {
 			Final string
@@ -49,25 +61,25 @@ func previewWithName(cfg string, target netip.Prefix, bindings int, host string)
 		}
 	}
 	if json.Unmarshal([]byte(cfg), &doc) != nil || doc.Route.Final != "vpn" || bindings < 1 || len(doc.Route.Rules) < bindings || len(doc.Route.Rules) > bindings+1 {
-		return "", errScopedRules
+		return previewOutcome{}, errScopedRules
 	}
 	excluded := 0
-	result := func(text string) string {
+	result := func(text string, vpn bool) previewOutcome {
 		if excluded > 0 {
-			return fmt.Sprintf("第 %d 条排除该目标，继续匹配\n%s", excluded, text)
+			text = fmt.Sprintf("第 %d 条排除该目标，继续匹配\n%s", excluded, text)
 		}
-		return text
+		return previewOutcome{text: text, vpn: vpn}
 	}
 	for i, row := range doc.Route.Rules {
 		if (len(row.CIDRs) == 0) == (len(row.Suffixes) == 0) || len(row.Suffixes) > 0 && row.Invert {
-			return "", errScopedRules
+			return previewOutcome{}, errScopedRules
 		}
 		var metadata adapter.InboundContext
 		metadata.Destination.Addr = target.Addr()
 		metadata.Domain = host
 		item, err := rule.NewDefaultHeadlessRule(context.Background(), option.DefaultHeadlessRule{DomainSuffix: row.Suffixes, IPCIDR: row.CIDRs, Invert: row.Invert})
 		if err != nil {
-			return "", errScopedRules
+			return previewOutcome{}, errScopedRules
 		}
 		if !item.Match(&metadata) {
 			if row.Invert && excluded == 0 {
@@ -76,10 +88,10 @@ func previewWithName(cfg string, target netip.Prefix, bindings int, host string)
 			continue
 		}
 		if i == bindings && row.Action == "reject" && row.Outbound == "" {
-			return result("未命中映射 → 默认直连改为阻断"), nil
+			return result("未命中映射 → 默认直连改为阻断", false), nil
 		}
 		if i >= bindings {
-			return "", errScopedRules
+			return previewOutcome{}, errScopedRules
 		}
 		label := fmt.Sprintf("命中第 %d 条映射", i+1)
 		if len(row.Suffixes) > 0 {
@@ -90,15 +102,15 @@ func previewWithName(cfg string, target netip.Prefix, bindings int, host string)
 		}
 		switch {
 		case row.Action == "reject" && row.Outbound == "":
-			return result(label + " → 直连改为阻断"), nil
+			return result(label+" → 直连改为阻断", false), nil
 		case row.Action == "" && row.Outbound == "vpn":
-			return result(label + " → VPN"), nil
+			return result(label+" → VPN", true), nil
 		default:
-			return "", errScopedRules
+			return previewOutcome{}, errScopedRules
 		}
 	}
 	if len(doc.Route.Rules) != bindings {
-		return "", errScopedRules
+		return previewOutcome{}, errScopedRules
 	}
-	return result("未命中映射 → 默认 VPN"), nil
+	return result("未命中映射 → 默认 VPN", true), nil
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
 	"golang.org/x/sys/windows"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -94,7 +95,7 @@ func pumpStream(ep *channel.Endpoint, send func(byte, []byte) error) func() {
 	return func() { cancel(); <-done }
 }
 
-func checkStream(t *testing.T, target netip.Prefix, name string, blocked bool, payload []byte) {
+func checkStream(t *testing.T, target netip.Prefix, name string, blocked bool, parts [][]byte, incomplete bool) {
 	t.Helper()
 	if !ownsRoute(name, target) {
 		t.Fatal("capture route missing before TCP dial")
@@ -108,12 +109,27 @@ func checkStream(t *testing.T, target netip.Prefix, name string, blocked bool, p
 	if err = c.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if n, e := c.Write(payload); e != nil || n != len(payload) {
-		t.Fatal("incomplete TCP write", n, e)
+	started := time.Now()
+	for index, part := range parts {
+		if index > 0 {
+			time.Sleep(40 * time.Millisecond)
+		}
+		if n, e := c.Write(part); e != nil || n != len(part) {
+			t.Fatal("incomplete TCP write", n, e)
+		}
 	}
+	payload := bytes.Join(parts, nil)
 	b := make([]byte, len(payload))
 	n, err := io.ReadFull(c, b)
 	if blocked {
+		if incomplete {
+			elapsed := time.Since(started)
+			// Allow for the sniffer starting just before the local client writes.
+			if elapsed < C.ReadPayloadTimeout/2 {
+				t.Fatal("TCP closed before waiting for the missing fragment", elapsed)
+			}
+			t.Log("incomplete stream closed after", elapsed)
+		}
 		if n != 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, windows.WSAECONNRESET)) {
 			t.Fatal("expected explicit TCP closure", n, err)
 		}

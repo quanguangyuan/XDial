@@ -139,3 +139,9 @@ Choose 域名与 IP 对比（仅离线） at the end of F7, then a scene. Enter 
 The disposable Windows lab enables protocol detection only on its numeric test destination. For QUIC Initial, HTTP Host and TLS ClientHello SNI, it checks suffix-first routing, IP-first routing, a nonmatching hostname and missing name information. TCP uses a private in-memory echo peer behind the simulated CSTP gateway. The two allowed TCP cases require an exact payload echo. Blocked TCP cases require a complete client write, closure without a reply, and no target packets at the gateway through EOF. A timeout fails the test.
 
 These checks exercise routing of synthetic bytes. They do not complete an application TLS handshake, query DNS or visit a website. F7 compares two hypothetical inputs and cannot establish that a hostname is visible in real traffic. The Windows dialog test also covers saving and cancelling the fifth F8 field.
+
+### Missing or incomplete host information
+
+F7 compares the predicted outlets, even when different rules select the same outlet. If the domain would be blocked but the address alone would use VPN, the preview warns about this change. Check the later address rules and default outlet. Missing names do not universally imply rejection. The real single-target rule mode continues to reject domain mappings before login.
+
+The in-memory tests force two reads by splitting HTTP Host and TLS SNI inside the name. They also hold the second part back until detection times out and test opaque bytes. The Windows lab repeats this with separate TCP writes or an incomplete stream left open. Its fixture has a blocking address rule. Only the two completed names should reach its echo peer. TCP write boundaries do not guarantee packet boundaries.
