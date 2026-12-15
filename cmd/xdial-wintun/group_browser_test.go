@@ -497,3 +497,57 @@ func TestGroupBrowserReplacementDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLineBrowserBatchAppend(t *testing.T) {
+	lib := groupBrowserLibrary(t)
+	c := groupBrowserFixture(t)
+	ids := []string{"p", "q"}
+	rows, blocked := c.batchDestinations(ids)
+	if len(rows) != 3 || blocked["draft"] != "" || blocked["auto"] != "已是成员" || blocked["g"] != "订阅成员只读" {
+		t.Fatal(blocked)
+	}
+	body := c.batchAppendReview(c.groups[0], 1, c.lineChoices(), ids)
+	if !strings.Contains(body, "首个新成员") || !strings.Contains(body, "合计 2 项") || strings.Contains(body, "SENSITIVE") {
+		t.Fatal(body)
+	}
+	after, err := projectLibrary(editTestApply(t, lib, catalogEdit{op: "addMembers", id: "draft", memberIDs: ids}))
+	if err != nil || after.groups[0].selected != "p" || !slices.Equal(after.groups[0].members, ids) || !after.groups[1].automatic || after.active != c.active {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"p", "p"}, {"p", "missing"}, {"p", "free"}, {"p", "draft"}} {
+		rows, blocked = c.batchDestinations(bad)
+		if len(rows) > 0 && blocked["draft"] == "" {
+			t.Fatal(bad)
+		}
+		editTestReject(t, lib, catalogEdit{op: "addMembers", id: "draft", memberIDs: bad})
+	}
+	_, blocked = c.batchDestinations([]string{"p", "direct"})
+	if blocked["auto"] == "" || blocked["draft"] != "" {
+		t.Fatal(blocked)
+	}
+	_, c = lineBrowserGroupFixture(t)
+	_, blocked = c.batchDestinations([]string{"direct", "parent"})
+	if !strings.Contains(blocked["g"], "循环") {
+		t.Fatal(blocked)
+	}
+	// A batch is allowed precisely when F5 would accept every selected row.
+	for _, a := range c.memberChoices(groupRow{}).available {
+		for _, b := range c.memberChoices(groupRow{}).available {
+			if a.id == b.id {
+				continue
+			}
+			_, blocked = c.batchDestinations([]string{a.id, b.id})
+			for _, g := range c.groups {
+				n := 0
+				for _, r := range c.memberChoices(g).available {
+					if r.id == a.id || r.id == b.id {
+						n++
+					}
+				}
+				if (n == 2) != (blocked[g.id] == "") {
+					t.Fatal(a.id, b.id, g.id)
+				}
+			}
+		}
+	}
+}

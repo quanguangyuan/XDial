@@ -1,7 +1,7 @@
 package main
 
 import (
-	"slices"
+	"fmt"
 
 	"github.com/kafeifei/xdial/core/config"
 )
@@ -23,12 +23,12 @@ func membershipClosure(edges map[string][]string, seeds ...string) map[string]bo
 }
 
 type memberOptions struct {
-	createGroup        bool
-	fixedOnly          map[string]bool
-	copyTo             string
-	available, blocked []memberChoice
-	containsDirect     bool
-	removal, keepOne   bool
+	createGroup, appendGroup bool
+	fixedOnly                map[string]bool
+	copyTo                   string
+	available, blocked       []memberChoice
+	containsDirect           bool
+	removal, keepOne         bool
 }
 
 // This is a menu preflight. The complete edited library still goes through
@@ -107,6 +107,33 @@ func memberBlockReason(l lineRow, cycle, autoDirect bool) string {
 // F3 fixes the member instead of the group. Traverse down the graph once
 // for that member and once for all automatic roots, including inactive paths.
 func (c catalog) memberDestinations(l lineRow) ([]memberChoice, map[string]string) {
+	return c.batchDestinations([]string{l.id})
+}
+
+// Check the entire selection against every destination in one graph walk.
+// Only the destination gains edges. A cycle exists if any selected line
+// already reaches it, even along an unselected branch.
+func (c catalog) batchDestinations(ids []string) ([]memberChoice, map[string]string) {
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || selected[id] {
+			return nil, nil
+		}
+		selected[id] = true
+	}
+	valid := 0
+	for _, l := range c.lines {
+		if selected[l.id] && l.canStartScene() && memberType(l.kind) {
+			valid++
+		}
+	}
+	if valid == 0 || valid != len(ids) {
+		blocked := map[string]string{}
+		for _, g := range c.groups {
+			blocked[g.id] = "包含不可用成员"
+		}
+		return c.groupChoices(), blocked
+	}
 	children := map[string][]string{}
 	var roots []string
 	for _, g := range c.groups {
@@ -115,7 +142,7 @@ func (c catalog) memberDestinations(l lineRow) ([]memberChoice, map[string]strin
 			roots = append(roots, g.id)
 		}
 	}
-	nested := membershipClosure(children, l.id)
+	nested := membershipClosure(children, ids...)
 	automatic := membershipClosure(children, roots...)
 	direct := nested["direct"]
 	for _, line := range c.lines {
@@ -126,16 +153,34 @@ func (c catalog) memberDestinations(l lineRow) ([]memberChoice, map[string]strin
 	}
 	blocked := map[string]string{}
 	for _, g := range c.groups {
+		duplicate := false
+		for _, id := range g.members {
+			if selected[id] {
+				duplicate = true
+				break
+			}
+		}
 		switch {
 		case g.followed:
 			blocked[g.id] = "订阅成员只读"
-		case slices.Contains(g.members, l.id):
+		case duplicate:
 			blocked[g.id] = "已是成员"
-		default:
-			if why := memberBlockReason(l, nested[g.id], direct && automatic[g.id]); why != "" {
-				blocked[g.id] = why
-			}
+		case nested[g.id]:
+			blocked[g.id] = "会形成循环引用"
+		case direct && automatic[g.id]:
+			blocked[g.id] = "自动组及其子组不能包含直连"
 		}
 	}
 	return c.groupChoices(), blocked
+}
+
+func (c catalog) batchAppendReview(g groupRow, number int, all []memberChoice, ids []string) string {
+	note := "保留固定出口 · " + c.line(g.selected).label()
+	if g.automatic {
+		note = "保留自动选择，不启动测速。"
+	} else if len(g.members) == 0 && len(ids) > 0 {
+		note = "首个新成员将成为固定出口 · " + c.line(ids[0]).label()
+	}
+	title := fmt.Sprintf("F5 第 %d 组 · %s\n按 F3 原顺序追加 %d 项，合计 %d 项。%s\n", number, groupTitle(c.line(g.id)), len(ids), len(g.members)+len(ids), note)
+	return memberReviewList(title, all, ids) + "\n\n" + c.groupSceneImpact(g.id) + "\n确认全部加入？"
 }

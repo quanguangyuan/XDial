@@ -293,6 +293,9 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		if options.copyTo != "" {
 			confirm = fmt.Sprintf("预览复制 %d 项到 %s…", len(chosen), options.copyTo)
 		}
+		if options.appendGroup {
+			confirm = fmt.Sprintf("为 %d 项选择已有线路组…", len(chosen))
+		}
 		if options.createGroup {
 			confirm = fmt.Sprintf("用 %d 项新建线路组…", len(chosen))
 		}

@@ -29,6 +29,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			{title: "全部线路测速范围（仅预览）…"},
 			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0},
 			{title: "多选线路新建组…", disabled: locked || len(all) == 0},
+			{title: "多选线路加入已有组…", disabled: locked || len(all) == 0 || len(c.groups) == 0},
 		}
 		start := len(items)
 		for _, row := range rows {
@@ -56,6 +57,9 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		case 4:
 			showLatencyScope("全部线路", c.latencyScope(all))
 			continue
+		case 7:
+			appendLinesToGroup(c, menu, search, groupSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
+			return
 		case 6:
 			if !locked && tray.phase == phase && sample == previewOnly() {
 				createLineGroup(c, menu, search, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
@@ -499,5 +503,67 @@ func createLineGroup(c catalog, menu func([]menuItem) int, search func(string) s
 		if err != errGroupCopyName {
 			return
 		}
+	}
+}
+
+func appendLinesToGroup(c catalog, menu func([]menuItem) int, searchLine, searchGroup func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return tray.canStart() && !tray.quitting && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
+	pickCurrent := func(items []menuItem) int {
+		if current() {
+			if i := menu(items); current() {
+				return i
+			}
+		}
+		return -1
+	}
+	opts := c.memberChoices(groupRow{})
+	opts.createGroup = false
+	opts.appendGroup = true
+	var destination string
+	query := ""
+	ids := reviewGroupMembers(opts, pickCurrent, searchLine, func(ids []string) bool {
+		all, blocked := c.batchDestinations(ids)
+		for current() {
+			rows := filterMembers(all, query, nil, false)
+			items := []menuItem{{title: fmt.Sprintf("追加 %d 项 · 选择已有线路组", len(ids)), disabled: true}, {title: "搜索目标组…"}, {title: "清除搜索", disabled: query == ""}, {title: "返回已选线路"}}
+			start := len(items)
+			for _, row := range rows {
+				title := fmt.Sprintf("F5 第 %d 组 · %s", row.ordinal, row.label)
+				why := blocked[row.id]
+				if why != "" {
+					title += " · " + why
+				}
+				items = append(items, menuItem{title: title, disabled: why != ""})
+			}
+			if len(rows) == 0 {
+				items = append(items, menuItem{title: "没有匹配的线路组", disabled: true})
+			}
+			i := pickCurrent(items)
+			if i < 0 || i >= len(items) || items[i].disabled || i == 3 {
+				return false
+			}
+			if i == 1 {
+				query = searchGroup(query)
+				continue
+			}
+			if i == 2 {
+				query = ""
+				continue
+			}
+			row := rows[i-start]
+			g := c.groups[row.ordinal-1]
+			if !confirm(c.batchAppendReview(g, row.ordinal, opts.available, ids)) {
+				return false
+			}
+			destination = g.id
+			return current()
+		}
+		return false
+	})
+	if len(ids) > 0 && destination != "" && current() {
+		save(catalogEdit{op: "addMembers", id: destination, memberIDs: ids})
 	}
 }

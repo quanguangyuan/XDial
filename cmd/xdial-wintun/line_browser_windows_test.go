@@ -18,15 +18,15 @@ func TestTrayLineBrowser(t *testing.T) {
 		step++
 		switch step {
 		case 1:
-			if !items[3].disabled || !items[6].disabled {
+			if !items[3].disabled || !items[6].disabled || !items[7].disabled {
 				t.Fatal("offered add while locked")
 			}
 			return 1
 		case 2:
-			if len(items) != 8 || !strings.Contains(items[7].title, "Free") {
+			if len(items) != 9 || !strings.Contains(items[8].title, "Free") {
 				t.Fatal(items)
 			}
-			return 7
+			return 8
 		case 3:
 			if len(items) != 2 {
 				t.Fatal("offered changes while locked")
@@ -38,12 +38,12 @@ func TestTrayLineBrowser(t *testing.T) {
 			}
 			return 1
 		case 5:
-			if len(items) != 8 {
+			if len(items) != 9 {
 				t.Fatal("lost search")
 			}
 			return 2
 		case 6:
-			if len(items) != 7+len(c.lines) {
+			if len(items) != 8+len(c.lines) {
 				t.Fatal("reset failed")
 			}
 			return -1
@@ -121,10 +121,10 @@ func TestTrayLineScene(t *testing.T) {
 			case 1:
 				return 1
 			case 2:
-				if len(items) != 8 || !strings.Contains(items[7].title, "Same") {
+				if len(items) != 9 || !strings.Contains(items[8].title, "Same") {
 					t.Fatal(items)
 				}
-				return 7
+				return 8
 			case 3:
 				if !strings.Contains(items[2].title, "新建场景") || items[2].disabled {
 					t.Fatal(items)
@@ -778,7 +778,7 @@ func TestLineBrowserIndirectReferencesWindows(t *testing.T) {
 		case 1:
 			for n, l := range c.lines {
 				if l.id == "p" {
-					return 7 + n
+					return 8 + n
 				}
 			}
 		case 2:
@@ -879,6 +879,96 @@ func TestLineBrowserReplaceMemberWindows(t *testing.T) {
 		}
 		if saves != want {
 			t.Fatal(mode, saves)
+		}
+	}
+}
+
+func TestLineBrowserBatchAppendWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupBrowserFixture(t)
+	for _, mode := range []string{"save", "back", "cancel", "phase", "stale", "quit", "sample", "locked"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.options.dir = ""
+		tray.quitting = false
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		step, searches, checks, saves := 0, 0, 0, 0
+		appendLinesToGroup(c, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1, 3:
+				return 1
+			case 2, 4:
+				if len(items) != 8 {
+					t.Fatal(step, items)
+				}
+				return 7
+			case 5:
+				if !strings.Contains(items[0].title, "为 2 项") {
+					t.Fatal(items)
+				}
+				return 0
+			case 6:
+				if len(items) != 7 || items[4].disabled || !items[5].disabled || !items[6].disabled {
+					t.Fatal(items)
+				}
+				return 1
+			case 7, 9:
+				if len(items) != 5 || items[4].disabled || !strings.Contains(items[4].title, "F5 第 1 组") {
+					t.Fatal(items)
+				}
+				if mode == "back" && step == 7 {
+					return 3
+				}
+				return 4
+			case 8:
+				if !items[2].checked || !items[7].checked || !items[8].checked {
+					t.Fatal(items)
+				}
+				if mode == "cancel" {
+					return 5
+				}
+				return 0
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(string) string {
+			searches++
+			if searches == 1 {
+				return "vmess"
+			}
+			return "River"
+		}, func(string) string { return "空组" }, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "首个新成员") || strings.Index(body, "River") > strings.Index(body, "vmess") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			switch mode {
+			case "phase":
+				tray.phase = trayOnline
+			case "stale":
+				tray.catalog.revision[0]++
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return mode != "cancel" && (mode != "save" || checks == 2)
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "addMembers" || e.id != "draft" || strings.Join(e.memberIDs, ",") != "p,q" {
+				t.Fatal(mode)
+			}
+		})
+		want := 0
+		if mode == "save" || mode == "back" {
+			want = 1
+		}
+		if saves != want || mode == "locked" && step != 0 {
+			t.Fatal(mode, step, checks, saves)
 		}
 	}
 }
