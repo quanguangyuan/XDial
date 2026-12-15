@@ -19,18 +19,18 @@ func TestCatalogSourceMenuWindows(t *testing.T) {
 		chooseSource(c, func(items []menuItem) int {
 			steps++
 			if steps == 1 {
-				if !items[3].checked || !items[3].disabled {
+				if !items[4].checked || !items[4].disabled {
 					t.Fatal(items)
 				}
 				return 1
 			}
-			if len(items) != 5 || !strings.HasPrefix(items[3].title, "2.") || items[4].title != "重命名当前本地来源…" {
+			if len(items) != 6 || !strings.HasPrefix(items[4].title, "2.") || items[5].title != "重命名当前本地来源…" {
 				t.Fatal(items)
 			}
 			if steps > 2 {
 				return -1
 			}
-			return 3
+			return 4
 		}, func(string) string { return "#2" }, func(body string) bool {
 			reviews++
 			if !strings.Contains(body, "订阅来源只读") {
@@ -132,6 +132,99 @@ func TestCatalogSourceRenameWindows(t *testing.T) {
 		})
 		if (mode == "save" || mode == "invalid") != (saves == 1) || saves > 1 || (reports == 1) != (mode == "invalid") || (forms == 0) != (mode == "remote") {
 			t.Fatal(mode, forms, saves, reports)
+		}
+	}
+}
+
+func TestCatalogSourceInspectWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := sourceResourceFixture(t)
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.options.dir = "synthetic"
+	tray.quitting = false
+	tray.previewLocked = false
+	step := 0
+	chooseSource(c, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 3
+		case 2:
+			if !items[3].checked || items[5].disabled {
+				t.Fatal(items)
+			}
+			return 4
+		case 3:
+			if len(items) != 7 || !strings.Contains(items[0].title, "来源 1") || !strings.Contains(items[0].title, "订阅") {
+				t.Fatal(items)
+			}
+			return 1
+		case 4:
+			return 5
+		case 5:
+			if !strings.Contains(items[0].title, "来源 2") {
+				t.Fatal(items)
+			}
+			return 1
+		case 6:
+			return -1
+		default:
+			t.Fatal(step)
+			return -1
+		}
+	}, nil, func(string) bool { t.Fatal("unexpected confirmation"); return false }, func(catalogEdit) { t.Fatal("unexpected edit") })
+	if step != 6 || tray.catalog.editorID != "local" {
+		t.Fatal(step)
+	}
+	for _, stale := range []bool{false, true} {
+		step = 0
+		valid := true
+		queries := 0
+		use := browseSourceResources(c, c.sourceChoices()[1], func() bool { return valid }, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 4
+			case 2:
+				if len(items) != 7 || !strings.Contains(items[6].title, "Free") {
+					t.Fatal(items)
+				}
+				return 3
+			case 3:
+				if len(items) != 9 || !items[5].disabled {
+					t.Fatal(items)
+				}
+				return 4
+			case 4:
+				if len(items) != 7 || !strings.Contains(items[6].title, "F8 #4") {
+					t.Fatal(items)
+				}
+				return 2
+			case 5:
+				if len(items) != 7 || !strings.Contains(items[6].title, "Free") {
+					t.Fatal(items)
+				}
+				return 3
+			case 6:
+				return 6
+			case 7:
+				valid = !stale
+				return 4
+			default:
+				t.Fatal(step)
+				return -1
+			}
+		}, func(string) string {
+			queries++
+			if queries == 1 {
+				return "Free"
+			}
+			return "#4"
+		}, nil)
+		if step != 7 || stale && use.kind != "" || !stale && (use.kind != "mapping" || use.owner != "b" || use.index != 0) {
+			t.Fatal(step, stale, use)
 		}
 	}
 }

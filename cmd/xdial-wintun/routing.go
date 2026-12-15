@@ -13,9 +13,12 @@ import (
 // Keep the projection limited to labels, references and editing constraints.
 // In particular neither a rule URL nor a test URL belongs in menu state.
 type routingCatalog struct {
-	groups   []groupRow
-	rules    []ruleRow
-	mappings map[string]mappingRow
+	// Membership follows stored resource IDs. Display names can collide, and
+	// a global group may refer to a source without belonging to its profile.
+	lineSources, ruleSources map[string]string
+	groups                   []groupRow
+	rules                    []ruleRow
+	mappings                 map[string]mappingRow
 }
 type groupRow struct {
 	interval                        string
@@ -44,13 +47,18 @@ type bindingRow struct {
 func (c *catalog) projectRouting(src editSources, p *config.Profile) {
 	c.automatic = src.RuntimeMetadata.Automatic
 	c.lineUses = lineReferences(p, src.Profiles)
+	c.lineSources, c.ruleSources = map[string]string{}, map[string]string{}
 	sourceNames := map[string]string{}
 	names := map[string]string{}
 	local := map[string]bool{}
 	refs := ruleReferences(p)
 	for _, r := range src.Profiles {
 		sourceNames[r.ID] = safeLabel(r.Name)
+		for _, l := range r.Profile.Lines {
+			c.lineSources[l.ID] = r.ID
+		}
 		for _, rule := range r.Profile.Rules {
+			c.ruleSources[rule.ID] = r.ID
 			names[rule.ID] = safeLabel(r.Name)
 			local[rule.ID] = r.Source == nil
 		}

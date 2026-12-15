@@ -23,19 +23,21 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 	}
 	all := c.sourceChoices()
 	query := ""
+	inspect := false
 	for current() {
 		rows := filterNumberedRows(all, query, nil, false)
 		items := []menuItem{{title: "勾选表示当前编辑来源 · 不切换场景", disabled: true}, {title: "搜索来源…"}, {title: "清除搜索", disabled: query == ""}}
+		items = append(items, menuItem{title: "查看线路和规则（不切换来源）", checked: inspect})
 		start := len(items)
 		for _, row := range rows {
 			same := row.id == c.editorID
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", row.ordinal, row.label), checked: same, disabled: same})
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", row.ordinal, row.label), checked: same, disabled: same && !inspect})
 		}
 		if len(rows) == 0 {
 			items = append(items, menuItem{title: "没有匹配的来源", disabled: true})
 		}
 		rename := len(items)
-		if !c.remoteEditor && c.editorID != "" {
+		if !inspect && !c.remoteEditor && c.editorID != "" {
 			items = append(items, menuItem{title: "重命名当前本地来源…"})
 		}
 		i := menu(items)
@@ -47,6 +49,9 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 			return
 		}
 		switch i {
+		case 3:
+			inspect = !inspect
+			continue
 		case 1:
 			query = search(query)
 			continue
@@ -55,6 +60,14 @@ func chooseSource(c catalog, menu func([]menuItem) int, search func(string) stri
 			continue
 		}
 		row := rows[i-start]
+		if inspect {
+			use := browseSourceResources(c, row, current, menu, func(q string) string { return numberedSearch(q, "搜索来源资源", "原编号、名称或类型") }, referenceSearch)
+			if current() && use.kind != "" {
+				openLineUse(c, use)
+				return
+			}
+			continue
+		}
 		note := "新增线路和规则将保存到该本地来源。"
 		if c.sources[row.ordinal-1].Remote {
 			note = "订阅来源只读。新增线路或规则前请切回本地来源。"
