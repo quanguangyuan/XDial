@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -84,7 +84,18 @@ func TestWintunLab(t *testing.T) {
 	mode := os.Getenv("XDIAL_LAB_CHILD")
 	var cfg string
 	blocked := mode == "rule-block" || mode == "rule-wide-first" || mode == "rule-default-block" || mode == "rule-invert-default" || mode == "rule-invert-block"
-	if strings.HasPrefix(mode, "rule-") {
+	payload := []byte("wintun-test")
+	if strings.HasPrefix(mode, "domain-") {
+		blocked = mode != "domain-first"
+		if mode != "domain-absent" {
+			host := "app.example.invalid"
+			if mode == "domain-miss" {
+				host = "notexample.invalid"
+			}
+			payload = domainDatagram(t, host)
+		}
+		cfg, err = domainLabConfig(target, name, mode == "domain-ip-first")
+	} else if strings.HasPrefix(mode, "rule-") {
 		cfg, err = labScenarioConfig(target, name, mode)
 	} else {
 		cfg, err = packetConfig(target, name)
@@ -95,7 +106,7 @@ func TestWintunLab(t *testing.T) {
 	var calls atomic.Int32
 	closed := make(chan error, 1)
 	transport := make(chan net.Conn, 1)
-	server := labGateway(t, &calls, closed, transport, target.Addr(), blocked)
+	server := labGateway(t, &calls, closed, transport, target.Addr(), blocked, payload)
 	defer server.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
@@ -142,7 +153,7 @@ func TestWintunLab(t *testing.T) {
 		meter.observe(time.Now(), sample)
 	}
 	if blocked {
-		checkUDP(t, target.Addr(), true)
+		checkUDP(t, target.Addr(), true, payload)
 		if !ownsRoute(name, target) {
 			t.Fatal("capture route lost during rejection")
 		}
@@ -152,7 +163,10 @@ func TestWintunLab(t *testing.T) {
 		default:
 		}
 	} else {
-		testUDP(t, target.Addr())
+		checkUDP(t, target.Addr(), false, payload)
+		if mode == "domain-first" {
+			t.Log("domain-first: synthetic QUIC initial echoed on numeric destination")
+		}
 		t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
 	}
 	if mode == "traffic" {
@@ -443,8 +457,11 @@ func routeIndex(t *testing.T, target netip.Prefix) uint32 {
 	}
 	return 0
 }
-func testUDP(t *testing.T, addr netip.Addr) { t.Helper(); checkUDP(t, addr, false) }
-func checkUDP(t *testing.T, addr netip.Addr, blocked bool) {
+func testUDP(t *testing.T, addr netip.Addr) {
+	t.Helper()
+	checkUDP(t, addr, false, []byte("wintun-test"))
+}
+func checkUDP(t *testing.T, addr netip.Addr, blocked bool, payload []byte) {
 	t.Helper()
 	conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(addr, 12345)))
 	if err != nil {
@@ -457,7 +474,7 @@ func checkUDP(t *testing.T, addr netip.Addr, blocked bool) {
 	if err = conn.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = conn.Write([]byte("wintun-test")); err != nil {
+	if _, err = conn.Write(payload); err != nil {
 		t.Fatal(err)
 	}
 	if blocked {
@@ -471,13 +488,13 @@ func checkUDP(t *testing.T, addr netip.Addr, blocked bool) {
 		}
 		return
 	}
-	var buf [64]byte
+	var buf [1500]byte
 	n, err := conn.Read(buf[:])
-	if err != nil || string(buf[:n]) != "wintun-test" {
+	if err != nil || !bytes.Equal(buf[:n], payload) {
 		t.Fatal("UDP echo missing", err)
 	}
 }
-func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transport chan<- net.Conn, dst netip.Addr, blocked bool) *httptest.Server {
+func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transport chan<- net.Conn, dst netip.Addr, blocked bool, payload []byte) *httptest.Server {
 	token := rand.Text()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		step := calls.Add(1)
@@ -526,10 +543,10 @@ func labGateway(t *testing.T, calls *atomic.Int32, closed chan<- error, transpor
 			return
 		}
 		transport <- c
-		closed <- echoLab(rw, dst, blocked)
+		closed <- echoLab(rw, dst, blocked, payload)
 	}))
 }
-func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool) error {
+func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte) error {
 	var h [8]byte
 	echoed := false
 	for {
@@ -553,7 +570,7 @@ func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool) error {
 			if blocked && len(b) >= 20 && bytes.Equal(b[16:20], dst.AsSlice()) {
 				return errors.New("blocked target reached gateway")
 			}
-			if len(b) < 28 || b[0] != 0x45 || b[9] != 17 || !bytes.Equal(b[16:20], dst.AsSlice()) || binary.BigEndian.Uint16(b[22:24]) != 12345 || string(b[28:]) != "wintun-test" {
+			if len(b) < 28 || b[0] != 0x45 || b[9] != 17 || !bytes.Equal(b[16:20], dst.AsSlice()) || binary.BigEndian.Uint16(b[22:24]) != 12345 || !bytes.Equal(b[28:], payload) {
 				continue
 			}
 			for i := 12; i < 16; i++ {

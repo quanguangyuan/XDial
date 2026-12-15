@@ -33,12 +33,17 @@ func scopedPreview(p *config.Profile, target netip.Prefix) string {
 }
 
 func previewDecision(cfg string, target netip.Prefix, bindings int) (string, error) {
+	return previewWithName(cfg, target, bindings, "")
+}
+
+func previewWithName(cfg string, target netip.Prefix, bindings int, host string) (string, error) {
 	var doc struct {
 		Route struct {
 			Final string
 			Rules []struct {
 				Action, Outbound string
 				Invert           bool
+				Suffixes         []string `json:"domain_suffix"`
 				CIDRs            []string `json:"ip_cidr"`
 			}
 		}
@@ -54,12 +59,13 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 		return text
 	}
 	for i, row := range doc.Route.Rules {
-		if len(row.CIDRs) == 0 {
+		if (len(row.CIDRs) == 0) == (len(row.Suffixes) == 0) || len(row.Suffixes) > 0 && row.Invert {
 			return "", errScopedRules
 		}
 		var metadata adapter.InboundContext
 		metadata.Destination.Addr = target.Addr()
-		item, err := rule.NewDefaultHeadlessRule(context.Background(), option.DefaultHeadlessRule{IPCIDR: row.CIDRs, Invert: row.Invert})
+		metadata.Domain = host
+		item, err := rule.NewDefaultHeadlessRule(context.Background(), option.DefaultHeadlessRule{DomainSuffix: row.Suffixes, IPCIDR: row.CIDRs, Invert: row.Invert})
 		if err != nil {
 			return "", errScopedRules
 		}
@@ -76,6 +82,9 @@ func previewDecision(cfg string, target netip.Prefix, bindings int) (string, err
 			return "", errScopedRules
 		}
 		label := fmt.Sprintf("命中第 %d 条映射", i+1)
+		if len(row.Suffixes) > 0 {
+			label += "（域名后缀）"
+		}
 		if row.Invert {
 			label += "（排除范围外）"
 		}

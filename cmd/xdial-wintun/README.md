@@ -131,3 +131,9 @@ A failed eligibility check identifies the first unsupported condition. No probe,
 In F8 choose 排除所列 IPv4 网段 for a local manual rule containing only IPv4 hosts or networks. This inverts the entire list. A destination inside any listed network skips this binding and continues in F6 order, falling back to the scene default when no binding matches. Outside all listed networks the binding applies. Exclusion alone never selects an outbound. In single-host network mode Direct remains blocked. The ordinary dial is unchanged.
 
 F7 uses the sing-box headless matcher with the compiled inversion flag. It shows the first exclusion skipped and the resulting mapping or default. Mixed, domain, IPv6 and compound exclusions stay read-only and cannot be used in this mode. The Windows lab verifies VPN and reject outcomes on both sides of exclusions, including a later host rule.
+
+## F7 offline domain comparison
+
+Choose 域名与 IP 对比（仅离线） at the end of F7, then a scene. Enter one hostname and a private IPv4 address. Compare the result with a known hostname against the same address alone. The comparison uses the shared compiler and sing-box matcher, without resolving the name, opening a connection or saving inputs. Use separate domain suffix and IPv4 mappings in F6. Direct is represented as reject. Live connections still reject domain mappings.
+
+Only the disposable lab enables QUIC detection on its numeric test destination. A memory-only packet connection provides a synthetic QUIC Initial. The lab compares suffix-first routing, IP-first routing, a nonmatching hostname and a datagram with no name. It does not perform a QUIC handshake with any external service or change system DNS. The Windows dialog test also covers saving and cancelling the fifth F8 field.

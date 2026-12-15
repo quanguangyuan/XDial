@@ -12,12 +12,12 @@ import (
 )
 
 func TestFormBounds(t *testing.T) {
-	for _, n := range []int{0, 5} {
+	for _, n := range []int{0, maxFormFields + 1} {
 		if editForm(0, "编辑", "", make([]formField, n)) {
 			t.Fatalf("accepted %d fields", n)
 		}
 	}
-	for n := 1; n <= 4; n++ {
+	for n := 1; n <= maxFormFields; n++ {
 		fields := make([]formField, n)
 		plain := formTemplate("编辑", "", fields)
 		withHint := formTemplate("编辑", "说明", fields)
@@ -111,6 +111,28 @@ func TestFormModal(t *testing.T) {
 		}
 	}
 
+	// Exercise the production F8 field list. A previous four-field cap
+	// silently discarded this dialog before it ever reached WM_INITDIALOG.
+	for _, action := range []uintptr{formSave, formCancel} {
+		fields := manualFields(catalogEdit{name: "Lab", networks: "192.0.2.0/24", enabled: true, invert: true}, 1)
+		if len(fields) != 5 {
+			t.Fatal("missing match mode")
+		}
+		opened := false
+		onFormInit = func(hwnd uintptr) {
+			opened = true
+			send := user32.NewProc("SendDlgItemMessageW")
+			if selected, _, _ := send.Call(hwnd, formFirst+4, 0x147, 0, 0); selected != 1 {
+				t.Error("exclusion not restored")
+			}
+			send.Call(hwnd, formFirst+4, 0x14e, 0, 0)
+			formProc(hwnd, 0x111, action, 0)
+		}
+		saved := editForm(owner, "编辑手动规则", "", fields)
+		if !opened || saved != (action == formSave) || fields[4].Selected != int(action-formSave) || fields[3].Selected != 0 {
+			t.Fatal("manual rule form round trip")
+		}
+	}
 	multi := []formField{{Label: "域名", Value: "one.invalid", Multiline: true}}
 	onFormInit = func(hwnd uintptr) {
 		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, formFirst)

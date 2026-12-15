@@ -223,13 +223,38 @@ func showScenarioPlan() {
 	for i, s := range c.scenes {
 		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, s.name, c.summary(s)), checked: c.active == s.id})
 	}
+	count := len(items)
+	items = append(items, menuItem{}, menuItem{title: "域名与 IP 对比（仅离线）…"})
 	i := pick(items)
-	if i < 0 {
+	compare := i == count+1
+	if compare {
+		i = pick(items[:count])
+	}
+	if i < 0 || i >= count {
 		return
 	}
 	lib, err := currentLibrary()
 	if err != nil {
 		showError(err)
+		return
+	}
+	if compare {
+		fields := []formField{{Label: "测试域名", Value: "app.example.invalid"}, {Label: "测试私网 IPv4 地址", Value: "10.1.2.3"}}
+		if tray.options.target.IsValid() {
+			fields[1].Value = tray.options.target.Addr().String()
+		}
+		for actionForm(tray.hwnd, "域名与 IP 对比", "仅内存计算，不解析域名，不保存输入，不改变连接。", fields, "对比") {
+			body, e := c.compareDomain(lib, c.scenes[i].id, fields[0].Value, fields[1].Value)
+			if e != nil {
+				showError(e)
+				if e == errCompareInput {
+					continue
+				}
+				return
+			}
+			message("离线对比 · 未应用", body, 0x40)
+			return
+		}
 		return
 	}
 	body, err := c.scenarioPlan(lib, c.scenes[i].id, tray.options.target)

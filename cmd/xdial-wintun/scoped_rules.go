@@ -23,6 +23,12 @@ func (e scopeIssue) Unwrap() error { return errScopedRules }
 // pass credentials, unrelated profiles or remote resources to the packet plan.
 // The shared compiler orders rules and sing-box performs all matching.
 func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, error) {
+	return compileScope(p, target, name, false)
+}
+
+// Domain conditions are permitted only for offline comparison and synthetic
+// test fixtures. Worker startup always calls scopedRules, which rejects them.
+func compileScope(p *config.Profile, target netip.Prefix, name string, compare bool) (string, error) {
 	if p == nil {
 		return "", errScopedRules
 	}
@@ -56,9 +62,9 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 			return "", issue("重复绑定了同一条规则。")
 		case len(b.ConditionIDs) > 0 || !simpleManual(r):
 			return "", issue("需要普通手动规则，不支持订阅或复合条件。")
-		case len(r.Domains) != 0:
+		case len(r.Domains) != 0 && (!compare || len(r.CIDRs) != 0):
 			return "", issue("含域名，单目标模式仅支持 IPv4 网段。")
-		case len(r.CIDRs) == 0:
+		case len(r.CIDRs) == 0 && len(r.Domains) == 0:
 			return "", issue("没有 IPv4 网段。")
 		}
 		for _, block := range r.CIDRs {
@@ -67,7 +73,7 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 				return "", issue("含无效网段或 IPv6，请改用 IPv4 网络地址。")
 			}
 		}
-		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, Invert: r.Invert, CIDRs: slices.Clone(r.CIDRs)})
+		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, Invert: r.Invert, Domains: slices.Clone(r.Domains), CIDRs: slices.Clone(r.CIDRs)})
 	}
 	if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
 		return "", scopeIssue("请在 F4 设置单个私网 IPv4 目标后再预览。")
@@ -108,8 +114,12 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 		} else if len(row) != 2 {
 			return "", errScopedRules
 		}
-		var blocks []string
-		if json.Unmarshal(row["ip_cidr"], &blocks) != nil || !slices.Equal(blocks, expected.CIDRs) {
+		field, values := "ip_cidr", expected.CIDRs
+		if compare && len(expected.Domains) > 0 {
+			field, values = "domain_suffix", expected.Domains
+		}
+		var compiled []string
+		if json.Unmarshal(row[field], &compiled) != nil || !slices.Equal(compiled, values) {
 			return "", errScopedRules
 		}
 		if b.LineID == "direct" && string(row["outbound"]) == "\"direct\"" {

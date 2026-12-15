@@ -97,15 +97,7 @@ func manualForm(e catalogEdit, refs int) {
 	if e.id == "" {
 		title = "新建手动规则 · " + tray.catalog.editor
 	}
-	state := 0
-	if !e.enabled {
-		state = 1
-	}
-	mode := 0
-	if e.invert {
-		mode = 1
-	}
-	fields := []formField{{Label: "规则名称", Value: e.name}, {Label: "域名后缀（例如 example.org）", Value: e.domains, Multiline: true}, {Label: "IP 或网段（例如 192.0.2.0/24）", Value: e.networks, Multiline: true}, {Label: "状态", Choices: []string{"启用", "停用"}, Selected: state, ReadOnly: refs > 0 && e.enabled}, {Label: "匹配方式", Choices: []string{"匹配所列条件", "排除所列 IPv4 网段，仅匹配范围外的地址"}, Selected: mode}}
+	fields := manualFields(e, refs)
 	hint := "每行一项或用逗号分隔。保存后用 F6 绑定场景，F7 预览。"
 	if refs > 0 {
 		hint = fmt.Sprintf("已有 %d 处引用，修改会影响相关场景。每行一项或用逗号分隔。", refs)
@@ -132,4 +124,16 @@ func manualForm(e catalogEdit, refs int) {
 			return
 		}
 	}
+}
+
+func manualFields(e catalogEdit, refs int) []formField {
+	state := 0
+	if !e.enabled {
+		state = 1
+	}
+	mode := 0
+	if e.invert {
+		mode = 1
+	}
+	return []formField{{Label: "规则名称", Value: e.name}, {Label: "域名后缀（例如 example.org）", Value: e.domains, Multiline: true}, {Label: "IP 或网段（例如 192.0.2.0/24）", Value: e.networks, Multiline: true}, {Label: "状态", Choices: []string{"启用", "停用"}, Selected: state, ReadOnly: refs > 0 && e.enabled}, {Label: "匹配方式", Choices: []string{"匹配所列条件", "排除所列 IPv4 网段，仅匹配范围外的地址"}, Selected: mode}}
 }

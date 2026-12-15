@@ -17,9 +17,10 @@ type formField struct {
 }
 
 const (
-	formSave   = 1 // IDOK
-	formCancel = 2 // IDCANCEL
-	formFirst  = 100
+	formSave      = 1 // IDOK
+	formCancel    = 2 // IDCANCEL
+	formFirst     = 100
+	maxFormFields = 5
 )
 
 // The tray thread runs one modal dialog at a time. Reuse a single callback
@@ -30,10 +31,13 @@ var (
 )
 
 func editForm(owner uintptr, title, hint string, fields []formField) bool {
-	if len(fields) < 1 || len(fields) > 4 || formDraft != nil {
+	return actionForm(owner, title, hint, fields, "保存")
+}
+func actionForm(owner uintptr, title, hint string, fields []formField, action string) bool {
+	if len(fields) < 1 || len(fields) > maxFormFields || formDraft != nil {
 		return false
 	}
-	template := formTemplate(title, hint, fields)
+	template := actionTemplate(title, hint, fields, action)
 	var instance windows.Handle
 	if template == nil || windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance) != nil {
 		return false
@@ -52,6 +56,9 @@ func editForm(owner uintptr, title, hint string, fields []formField) bool {
 // Standard DLGTEMPLATE, in dialog units. Each DLGITEMTEMPLATE starts on a
 // DWORD boundary. The control count and final height are filled in last.
 func formTemplate(title, hint string, fields []formField) []uint16 {
+	return actionTemplate(title, hint, fields, "保存")
+}
+func actionTemplate(title, hint string, fields []formField, action string) []uint16 {
 	const (
 		width  = 280
 		margin = 10
@@ -112,7 +119,7 @@ func formTemplate(title, hint string, fields []formField) []uint16 {
 		}
 		y += 23
 	}
-	item(0x80, formSave, tab|1, width-margin-110, y, 52, 16, "保存") // BS_DEFPUSHBUTTON
+	item(0x80, formSave, tab|1, width-margin-110, y, 52, 16, action) // BS_DEFPUSHBUTTON
 	item(0x80, formCancel, tab, width-margin-52, y, 52, 16, "取消")
 	b[8] = y + 16 + margin
 	if !valid {
