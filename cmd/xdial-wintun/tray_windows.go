@@ -447,10 +447,19 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	v, _, _ := user32.NewProc("DefWindowProcW").Call(hwnd, uintptr(message), w, l)
 	return v
 }
-func runTray(o trayOptions) error {
+func runTray(o trayOptions, selfCheck bool) error {
+	if selfCheck && (!tray.previewLocked || o != (trayOptions{})) {
+		return errPreflight
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	lock, e := windows.CreateMutex(nil, false, wide("Local\\XDialWintunTray-v1"))
+	// Self-check never enters the message loop or registers a tray icon.
+	// Keep its hidden window independent of an existing interactive instance.
+	mutex := "Local\\XDialWintunTray-v1"
+	if selfCheck {
+		mutex += "-self-check"
+	}
+	lock, e := windows.CreateMutex(nil, false, wide(mutex))
 	if lock != 0 {
 		defer windows.CloseHandle(lock)
 	}
@@ -483,7 +492,11 @@ func runTray(o trayOptions) error {
 	}
 	class := wide("XDialWintunTray")
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-	wc := wndClassEx{WndProc: windows.NewCallback(trayProc), Cursor: windows.Handle(cursor), ClassName: class}
+	proc := windows.NewCallback(trayProc)
+	if selfCheck {
+		proc = user32.NewProc("DefWindowProcW").Addr()
+	}
+	wc := wndClassEx{WndProc: proc, Cursor: windows.Handle(cursor), ClassName: class}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if atom, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		return err
@@ -494,6 +507,14 @@ func runTray(o trayOptions) error {
 	}
 	tray.hwnd = h
 	defer tray.session.close()
+	if selfCheck {
+		err := checkPreviewWindow()
+		if destroyed, _, _ := user32.NewProc("DestroyWindow").Call(h); destroyed == 0 {
+			return errCleanup
+		}
+		tray.hwnd = 0
+		return err
+	}
 	if !notifyTray(0) {
 		return errors.New("notification area unavailable")
 	}

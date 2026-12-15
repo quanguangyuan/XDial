@@ -1,6 +1,11 @@
 package main
 
-import "github.com/kafeifei/xdial/core/config"
+import (
+	"fmt"
+	"time"
+
+	"github.com/kafeifei/xdial/core/config"
+)
 
 type latencyControl struct {
 	group, line string
@@ -11,8 +16,9 @@ type latencyControl struct {
 // text nor row positions are part of a button's identity. Job and probe
 // pointers distinguish late actions from a new run on the same target.
 type latencyJobs struct {
-	active map[latencyControl]*latencyJob
-	probes map[string]*latencyProbe
+	results map[string]latencyResult
+	active  map[latencyControl]*latencyJob
+	probes  map[string]*latencyProbe
 }
 
 type latencyJob struct {
@@ -31,6 +37,7 @@ func (s *latencyJobs) start(key latencyControl, scope latencyScope) *latencyJob 
 	}
 	if s.active == nil {
 		s.active = make(map[latencyControl]*latencyJob)
+		s.results = make(map[string]latencyResult)
 		s.probes = make(map[string]*latencyProbe)
 	}
 	j := &latencyJob{pending: make(map[string]*latencyProbe)}
@@ -68,10 +75,31 @@ func (s *latencyJobs) stop(key latencyControl, job *latencyJob) {
 	clear(job.pending)
 }
 
-func (s *latencyJobs) finish(p *latencyProbe) {
+// Do not retain raw errors, request parameters or endpoints in results.
+type latencyResult struct {
+	at           time.Time
+	milliseconds int
+	timeout      bool
+}
+
+func (r latencyResult) label() string {
+	if r.at.IsZero() {
+		return "未测速"
+	}
+	value := "失败"
+	if r.timeout {
+		value = "失败 · 超时"
+	} else if r.milliseconds > 0 {
+		value = fmt.Sprintf("%d ms", r.milliseconds)
+	}
+	return "模拟 · " + value + " · " + r.at.Format("15:04:05")
+}
+
+func (s *latencyJobs) finish(p *latencyProbe, result latencyResult) {
 	if p == nil || s.probes[p.id] != p {
 		return
 	}
+	s.results[p.id] = result
 	delete(s.probes, p.id)
 	for key, j := range s.active {
 		if j.pending[p.id] == p {

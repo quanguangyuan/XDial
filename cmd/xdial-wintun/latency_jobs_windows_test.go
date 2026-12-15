@@ -43,7 +43,14 @@ func TestTrayLatencyDemo(t *testing.T) {
 	if len(tray.latencyDemo.active) != 1 || len(tray.latencyDemo.probes) != 1 || tray.sample != before || tray.session != (traySession{}) {
 		t.Fatal("preview isolation")
 	}
-	if err = applyChange(catalogEdit{op: "select", id: "direct-scene"}); err != nil || len(tray.latencyDemo.active)+len(tray.latencyDemo.probes) != 0 {
+	if tray.latencyDemo.results["shared"].milliseconds != 18 {
+		t.Fatal("missing shared simulated time")
+	}
+	run("模拟超时 · 共享线路")
+	if !strings.Contains(tray.latencyDemo.results["shared"].label(), "失败 · 超时") || len(tray.latencyDemo.active) != 0 {
+		t.Fatal("missing timeout")
+	}
+	if err = applyChange(catalogEdit{op: "select", id: "direct-scene"}); err != nil || len(tray.latencyDemo.active)+len(tray.latencyDemo.probes)+len(tray.latencyDemo.results) != 0 {
 		t.Fatal("catalog change retained demo", err)
 	}
 	latencyDemoMenu(func([]menuItem) int { tray.catalog.revision[0] ^= 1; return 2 }, nil)

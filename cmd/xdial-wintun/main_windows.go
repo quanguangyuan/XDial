@@ -36,6 +36,15 @@ func main() {
 }
 
 func run() error {
+	// Only the exact standalone GUI invocation can enter this mode. All
+	// combinations with other flags are rejected by the normal flag parser.
+	if len(os.Args) == 2 && os.Args[1] == "-tray-self-check" {
+		if trayBuild != "1" || windows.GetCurrentProcessToken().IsElevated() {
+			return errors.New("self-check requires the GUI and a standard user")
+		}
+		tray.previewLocked = true
+		return runTray(trayOptions{}, true)
+	}
 	dir := flag.String("configuration", "", "directory of an existing user-protected XDial library")
 	route := flag.String("route", "", "one private IPv4 destination CIDR")
 	connect := flag.Bool("connect", false, "activate Wintun until Ctrl+C (requires elevation)")
@@ -58,7 +67,7 @@ func run() error {
 			return errors.New("preview requires a standard user and no additional flags")
 		}
 		tray.previewLocked = *preview
-		return runTray(trayOptions{})
+		return runTray(trayOptions{}, false)
 	}
 	if trayBuild == "1" && !*panel && !child {
 		return errors.New("use -tray or -tray-preview")
@@ -90,7 +99,7 @@ func run() error {
 			if windows.GetCurrentProcessToken().IsElevated() {
 				return errors.New("start the tray without elevation")
 			}
-			return runTray(trayOptions{*dir, target, *uplink, false})
+			return runTray(trayOptions{*dir, target, *uplink, false}, false)
 		}
 		if !windows.GetCurrentProcessToken().IsElevated() {
 			return errCancelled

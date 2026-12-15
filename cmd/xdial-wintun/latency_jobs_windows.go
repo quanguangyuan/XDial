@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Drive completions explicitly. No worker, timer or network is involved.
 func latencyDemoMenu(menu func([]menuItem) int, search func(string) string) {
@@ -36,9 +39,14 @@ func latencyDemoMenu(menu func([]menuItem) int, search func(string) string) {
 			}
 			control("单条 · "+name, latencyControl{group: "demo", line: row.id}, exit.scope)
 		}
-		for _, l := range c.lines {
+		for i, l := range c.lines {
+			if !l.standalone {
+				continue
+			}
+			add(l.name+" · "+jobs.results[l.id].label(), true, nil)
 			if p := jobs.probes[l.id]; p != nil {
-				add(fmt.Sprintf("模拟完成 · %s（%d 个任务）", l.name, p.owners), false, func() { jobs.finish(p) })
+				add(fmt.Sprintf("模拟完成 · %s（%d 个任务）", l.name, p.owners), false, func() { jobs.finish(p, latencyResult{at: time.Now(), milliseconds: 18 + i*7}) })
+				add("模拟超时 · "+l.name, false, func() { jobs.finish(p, latencyResult{at: time.Now(), timeout: true}) })
 			}
 		}
 		i := menu(items)

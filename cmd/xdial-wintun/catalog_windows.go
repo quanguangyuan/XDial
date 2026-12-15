@@ -106,12 +106,11 @@ type menuItem struct {
 	checked, disabled bool
 }
 
-func pick(items []menuItem) int {
+func createTrayMenu(items []menuItem) uintptr {
 	m, _, _ := user32.NewProc("CreatePopupMenu").Call()
 	if m == 0 {
-		return -1
+		return 0
 	}
-	defer user32.NewProc("DestroyMenu").Call(m)
 	for i, item := range items {
 		var flags uintptr
 		if item.checked {
@@ -125,9 +124,19 @@ func pick(items []menuItem) int {
 		}
 		caption := wide(strings.ReplaceAll(item.title, "&", "&&"))
 		if ok, _, _ := user32.NewProc("AppendMenuW").Call(m, flags, uintptr(i+1), uintptr(unsafe.Pointer(caption))); ok == 0 {
-			return -1
+			user32.NewProc("DestroyMenu").Call(m)
+			return 0
 		}
 	}
+	return m
+}
+
+func pick(items []menuItem) int {
+	m := createTrayMenu(items)
+	if m == 0 {
+		return -1
+	}
+	defer user32.NewProc("DestroyMenu").Call(m)
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
 	if !visible() {
