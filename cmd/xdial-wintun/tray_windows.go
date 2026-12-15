@@ -201,7 +201,11 @@ func trayMenu() {
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
-	add(7, "选择场景…")
+	if tray.phase == trayOnline {
+		add(7, "比较与切换场景…　F2")
+	} else {
+		add(7, "选择场景…")
+	}
 	add(8, "管理线路…")
 	add(12, "线路组…　F5")
 	add(13, "场景规则映射…　F6")

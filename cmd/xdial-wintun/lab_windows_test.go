@@ -39,7 +39,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss"} {
+		for _, mode := range []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "scene-reuse"} {
 			if !t.Run(mode, func(t *testing.T) { runLabChild(t, mode) }) {
 				return
 			}
@@ -130,6 +130,37 @@ func TestWintunLab(t *testing.T) {
 	t.Log("UDP echo through Wintun, gVisor, VPNBridge and CSTP")
 	if mode == "rule-hit" || mode == "rule-miss" {
 		t.Log(mode, "verified VPN echo with alternate path rejected")
+	}
+	if mode == "scene-reuse" {
+		c, store := switchStore(t, server.Listener.Addr().String())
+		if c.selected().server != server.Listener.Addr().String() || c.selected().id != "selected" {
+			t.Fatal("session endpoint mismatch")
+		}
+		view := trayView{phase: trayOnline, since: time.Now()}
+		live := func() bool {
+			select {
+			case <-client.ForegroundSessionClosed():
+				return false
+			default:
+			}
+			return switchInterface(target) == name && calls.Load() == 4 && controls.Load() == 1
+		}
+		if _, err := c.proposeSwitch(view, "other"); !errors.Is(err, errSwitchLogin) {
+			t.Fatal("cross-line selection allowed")
+		}
+		proposal, err := c.proposeSwitch(view, "shared")
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := proposal.confirm(c, view, store, live)
+		if err != nil || after.active != "shared" || after.automatic || !live() {
+			t.Fatal("selection failed", err)
+		}
+		testUDP(t, target.Addr())
+		if !live() {
+			t.Fatal("session changed during selection")
+		}
+		t.Log("same-line scene selection: UDP echo before and after, same adapter, one CONNECT")
 	}
 	if mode == "peer-close" {
 		done := client.ForegroundSessionClosed()

@@ -143,8 +143,12 @@ func catalogMenu(lines bool) {
 	}
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
+	if !lines && tray.phase == trayOnline {
+		onlineSceneMenu()
+		return
+	}
 	if !tray.canStart() {
-		message("当前连接", tray.catalog.description()+"\n\n断开后可更改场景与线路。", 0x40)
+		message("当前连接", tray.catalog.description()+"\n\n断开后可编辑配置。已连接时可用 F2 比较场景。", 0x40)
 		return
 	}
 	c := tray.catalog
