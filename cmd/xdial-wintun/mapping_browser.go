@@ -27,3 +27,28 @@ func (c catalog) mappingChoices(scene string, labels map[string]string) []member
 	}
 	return rows
 }
+
+// References belong to the mapped resource itself, not the final leaf of
+// the saved path. In particular an automatic group has no offline winner.
+func (c catalog) outletDetails(sc sceneRow, index int) ([]string, []lineUse) {
+	bindings := c.mappings[sc.id].bindings
+	if index < 0 || index >= len(bindings) {
+		return nil, nil
+	}
+	id := bindings[index].line
+	uses := c.lineUses[id]
+	exit := c.latencyExit(id)
+	headers := []string{fmt.Sprintf("%s · 映射 %d · 出口 %s", c.sceneLabel(sc), index+1, c.line(id).label()), "按保存的选择预览 · 未测速，未核实运行中的出口"}
+	for _, label := range exit.path {
+		headers = append(headers, "线路组 → "+label)
+	}
+	if exit.reason != "" {
+		headers = append(headers, exit.reason)
+	} else {
+		for _, label := range exit.scope.rows {
+			headers = append(headers, "目标 → "+label)
+		}
+	}
+	headers = append(headers, fmt.Sprintf("映射出口共有 %d 处直接引用", len(uses)))
+	return headers, uses
+}

@@ -288,16 +288,8 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		}
 	}
 }
-func mappingMenu(c catalog, sc sceneRow) { mappingMenuAt(c, sc, -1) }
-func mappingMenuAt(c catalog, sc sceneRow, focus int) {
-	// Follow references iteratively, including jumps back to the same scene.
-	for sc.id != "" && !tray.quitting && c.revision == tray.catalog.revision {
-		next := mappingStep(c, sc, focus)
-		if next.kind != "mapping" {
-			return
-		}
-		sc, focus = c.scene(next.owner), next.index
-	}
+func mappingMenu(c catalog, sc sceneRow) {
+	openLineUse(c, lineUse{kind: "mapping", owner: sc.id, index: -1})
 }
 
 func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
@@ -320,14 +312,14 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		all[focus].label = "【引用】" + all[focus].label
 	}
 	if locked {
-		title += " · 选择映射查看规则详情"
+		title += " · 选择映射查看规则或出口"
 	}
 	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
 		return
 	}
 	if locked {
-		return inspectMapping(c, sc, i, pick, referenceSearch)
+		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
 	}
 	if i == len(all)+3 {
 		addMappingBatch(c, sc)
@@ -350,9 +342,12 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		e.ruleID = b.rule
 		e.lineID = b.line
 		phase, sample := tray.phase, previewOnly()
-		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}, {title: "移动到指定位置…", disabled: fixed || len(all) < 2}, {title: "规则详情与引用…"}})
+		a := pick([]menuItem{{title: "更换出口…"}, {title: "上移", disabled: fixed || i == 0}, {title: "下移", disabled: fixed || i == len(m.bindings)-1}, {title: "移除映射…", disabled: fixed}, {title: "移动到指定位置…", disabled: fixed || len(all) < 2}, {title: "规则详情与引用…"}, {title: "出口详情与引用…"}})
 		if tray.quitting || c.revision != tray.catalog.revision || phase != tray.phase || sample != previewOnly() {
 			return
+		}
+		if a == 6 {
+			return inspectOutlet(c, sc, i, pick, referenceSearch)
 		}
 		if a == 5 {
 			return inspectMapping(c, sc, i, pick, referenceSearch)

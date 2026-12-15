@@ -51,3 +51,43 @@ func TestMappingBrowserRuleDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserOutletDetails(t *testing.T) {
+	lib, c := lineBrowserGroupFixture(t)
+	h, uses := c.outletDetails(c.scene("b"), 1)
+	text := strings.Join(h, " ")
+	if len(uses) != 3 || uses[2].kind != "group" || uses[2].owner != "parent" || !strings.Contains(text, "映射 2") || !strings.Contains(text, "trojan") || strings.Contains(text, "vmess") || strings.Contains(text, "SENSITIVE") {
+		t.Fatal("wrong implicit selection or reference owner")
+	}
+	for _, j := range []int{-1, 2} {
+		if h, u := c.outletDetails(c.scene("b"), j); h != nil || u != nil {
+			t.Fatal("invalid position")
+		}
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "parent", lineID: "g"})
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "parent"})
+	read := func() string {
+		t.Helper()
+		current, e := projectLibrary(lib)
+		if e != nil {
+			t.Fatal(e)
+		}
+		headers, refs := current.outletDetails(current.scene("a"), 0)
+		if len(refs) != 1 || refs[0].owner != "a" || refs[0].index != 0 || current.active != c.active {
+			t.Fatal("lost original reference")
+		}
+		return strings.Join(headers, " ")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: "q"})
+	if v := read(); strings.Count(v, "线路组 →") != 2 || !strings.Contains(v, "vmess") || strings.Contains(v, "trojan") {
+		t.Fatal(v)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g"})
+	if v := read(); !strings.Contains(v, "自动组") || strings.Contains(v, "目标 →") || strings.Contains(v, ".invalid") {
+		t.Fatal(v)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "setBinding", id: "a", ruleID: "one", lineID: "free"})
+	if v := read(); !strings.Contains(v, "需连接") || strings.Contains(v, ".invalid") {
+		t.Fatal(v)
+	}
+}

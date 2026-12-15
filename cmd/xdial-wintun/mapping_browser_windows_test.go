@@ -306,3 +306,43 @@ func TestTrayMappingInspect(t *testing.T) {
 		t.Fatal("stale jump")
 	}
 }
+
+func TestTrayMappingOutlet(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	_, c := lineBrowserGroupFixture(t)
+	tray.catalog = c
+	tray.phase = trayOnline
+	step := 0
+	got := inspectReadOnlyMapping(c, c.scene("b"), 1, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			if len(items) != 2 || !strings.Contains(items[1].title, "出口详情") {
+				t.Fatal(items)
+			}
+			return 1
+		case 2:
+			if !strings.Contains(items[0].title, "映射 2") {
+				t.Fatal(items)
+			}
+			return 2
+		case 3:
+			if !strings.Contains(items[len(items)-1].title, "成员 2") {
+				t.Fatal(items)
+			}
+			return len(items) - 1
+		}
+		t.Fatal("unexpected menu")
+		return -1
+	}, func(string) string { return "成员 2" })
+	if got.kind != "group" || got.owner != "parent" || got.index != 1 || tray.phase != trayOnline || tray.catalog.active != c.active {
+		t.Fatal(got)
+	}
+	if inspectReadOnlyMapping(c, c.scene("b"), 1, func([]menuItem) int { tray.phase = trayIdle; return 1 }, nil).kind != "" {
+		t.Fatal("phase changed")
+	}
+	if inspectOutlet(c, c.scene("b"), 1, func(items []menuItem) int { tray.catalog.revision[0]++; return len(items) - 1 }, nil).kind != "" {
+		t.Fatal("stale outlet")
+	}
+}

@@ -97,7 +97,7 @@ func chooseLineUse(c catalog, l lineRow, menu func([]menuItem) int) lineUse {
 	return chooseReference(c, l.label(), c.lineUses[l.id], menu, referenceSearch)
 }
 
-// Walk up the group graph iteratively. Following a reference never selects
+// Follow group and scene references iteratively. Following a reference never selects
 // a member or a scene. All edits still use the original guarded editors.
 func openLineUse(c catalog, use lineUse) {
 	for !tray.quitting && tray.catalog.revision == c.revision && use.kind != "" {
@@ -118,9 +118,8 @@ func openLineUse(c catalog, use lineUse) {
 		}
 		if use.kind == "default" && tray.canStart() && !c.mappings[sc.id].remote {
 			showSceneForm(sc)
-		} else {
-			mappingMenuAt(c, sc, use.index)
+			return
 		}
-		return
+		use = mappingStep(c, sc, use.index)
 	}
 }

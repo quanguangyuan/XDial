@@ -99,3 +99,29 @@ func inspectMapping(c catalog, sc sceneRow, index int, menu func([]menuItem) int
 	}
 	return chooseReference(c, headers[0], uses, menu, search, headers[1:]...)
 }
+
+func inspectOutlet(c catalog, sc sceneRow, index int, menu func([]menuItem) int, search func(string) string) lineUse {
+	headers, uses := c.outletDetails(sc, index)
+	if len(headers) == 0 {
+		return lineUse{}
+	}
+	return chooseReference(c, headers[0], uses, menu, search, headers[1:]...)
+}
+
+func inspectReadOnlyMapping(c catalog, sc sceneRow, index int, menu func([]menuItem) int, search func(string) string) lineUse {
+	if tray.quitting || tray.catalog.revision != c.revision {
+		return lineUse{}
+	}
+	phase, sample := tray.phase, previewOnly()
+	action := menu([]menuItem{{title: "规则详情与引用…"}, {title: "出口详情与引用…"}})
+	if tray.quitting || tray.catalog.revision != c.revision || phase != tray.phase || sample != previewOnly() {
+		return lineUse{}
+	}
+	switch action {
+	case 0:
+		return inspectMapping(c, sc, index, menu, search)
+	case 1:
+		return inspectOutlet(c, sc, index, menu, search)
+	}
+	return lineUse{}
+}
