@@ -172,38 +172,19 @@ func catalogMenu(lines bool) {
 		return
 	}
 	c := tray.catalog
-	var items []menuItem
-	for i, sc := range c.scenes {
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s　%s", i+1, sc.name, c.summary(sc)), checked: sc.id == c.active})
-	}
-	items = append(items, menuItem{}, menuItem{title: "新建场景…"}, menuItem{title: "编辑当前场景…", disabled: c.active == ""}, menuItem{title: "删除其他场景…", disabled: len(c.scenes) < 2})
-	i := pick(items)
-	if i < 0 {
-		return
-	}
-	if i < len(c.scenes) {
-		if id := c.scenes[i].id; id != c.active || c.automatic {
-			changeOnce(catalogEdit{op: "select", id: id})
-		}
-		return
-	}
-	switch i - len(c.scenes) {
-	case 1:
+	choice := chooseScene(c, pick, sceneSearch)
+	switch choice.op {
+	case "new":
 		showSceneForm(sceneRow{})
-	case 2:
-		showSceneForm(c.scene(c.active))
-	case 3:
-		i = pick(items[:len(c.scenes)])
-		if i < 0 {
-			return
+	case "select":
+		if choice.scene.id != c.active || c.automatic {
+			changeOnce(catalogEdit{op: "select", id: choice.scene.id})
 		}
-		sc := c.scenes[i]
-		if sc.id == c.active {
-			showError(errors.New("不能删除当前场景"))
-			return
-		}
-		if message("删除场景", "确定删除场景“"+sc.name+"”及其中的绑定？线路将保留。", 0x134) {
-			changeOnce(catalogEdit{op: "removeScene", id: sc.id})
+	case "edit":
+		showSceneForm(choice.scene)
+	case "remove":
+		if message("删除场景", "确定删除场景“"+c.sceneLabel(choice.scene)+"”及其中的绑定？线路将保留。", 0x134) && c.revision == tray.catalog.revision && tray.canStart() {
+			changeOnce(catalogEdit{op: "removeScene", id: choice.scene.id})
 		}
 	}
 }
@@ -236,9 +217,11 @@ func showVPNForm(l lineRow) {
 	}
 }
 func showSceneForm(sc sceneRow) {
-	title := "编辑当前场景"
+	title := "编辑场景 · " + tray.catalog.sceneLabel(sc)
 	if sc.id == "" {
 		title = "新建并选择场景"
+	} else if tray.catalog.mappings[sc.id].remote {
+		return
 	}
 	c := tray.catalog
 	rows := c.outletChoices(sc.defaultID)

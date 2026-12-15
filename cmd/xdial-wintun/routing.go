@@ -30,6 +30,7 @@ type ruleRow struct {
 	enabled   bool
 }
 type mappingRow struct {
+	source              string
 	bindings            []bindingRow
 	remote, interleaved bool
 }
@@ -45,10 +46,12 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 	}
 	c.automatic = src.RuntimeMetadata.Automatic
 	c.lineUses = lineReferences(p, src.Profiles)
+	sourceNames := map[string]string{}
 	names := map[string]string{}
 	local := map[string]bool{}
 	refs := ruleReferences(p)
 	for _, r := range src.Profiles {
+		sourceNames[r.ID] = safeLabel(r.Name)
 		for _, rule := range r.Profile.Rules {
 			names[rule.ID] = safeLabel(r.Name)
 			local[rule.ID] = r.Source == nil
@@ -82,7 +85,7 @@ func (c *catalog) projectRouting(lib string, p *config.Profile) error {
 	c.mappings = map[string]mappingRow{}
 	for _, sc := range p.Scenarios {
 		c.hasWifi = c.hasWifi || len(sc.MatchSSIDs) > 0
-		row := mappingRow{remote: src.remote(src.ScenarioSources[sc.ID]), interleaved: len(sc.MatchOrder) > 0}
+		row := mappingRow{source: sourceNames[src.ScenarioSources[sc.ID]], remote: src.remote(src.ScenarioSources[sc.ID]), interleaved: len(sc.MatchOrder) > 0}
 		for _, b := range sc.Bindings {
 			row.bindings = append(row.bindings, bindingRow{b.RuleSetID, b.LineID, len(b.ConditionIDs)})
 		}
