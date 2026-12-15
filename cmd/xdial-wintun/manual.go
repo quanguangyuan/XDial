@@ -74,6 +74,18 @@ func manualTokens(text string, network bool) ([]string, error) {
 
 var errRuleCopyName = errors.New("请为副本填写同一来源内未使用的规则名称")
 
+func manualRuleRecord(raw json.RawMessage) (editObject, editObject, []editObject, error) {
+	var record, profile editObject
+	var rules []editObject
+	if json.Unmarshal(raw, &record) != nil || json.Unmarshal(record["profile"], &profile) != nil || profile == nil {
+		return nil, nil, nil, editInvalid
+	}
+	if data := profile["rule_sets"]; data != nil && json.Unmarshal(data, &rules) != nil {
+		return nil, nil, nil, editInvalid
+	}
+	return record, profile, rules, nil
+}
+
 func editManualRule(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
 	id := e.id
 	creating := id == ""
@@ -107,13 +119,12 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 		return "", errors.New("订阅来源不可修改")
 	}
 	var records []json.RawMessage
-	var record, profile editObject
-	if json.Unmarshal(root["profiles"], &records) != nil || idx >= len(records) || json.Unmarshal(records[idx], &record) != nil || json.Unmarshal(record["profile"], &profile) != nil || profile == nil {
+	if json.Unmarshal(root["profiles"], &records) != nil || len(records) != len(src.Profiles) {
 		return "", editInvalid
 	}
-	var rules []editObject
-	if raw := profile["rule_sets"]; raw != nil && json.Unmarshal(raw, &rules) != nil {
-		return "", editInvalid
+	record, profile, rules, err := manualRuleRecord(records[idx])
+	if err != nil {
+		return "", err
 	}
 	j := len(rules)
 	if creating {
@@ -126,7 +137,15 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 	}
 	if e.op == "copyRule" {
 		// Read from the owning profile, even when a different editor is selected.
-		// Copy matching fields only. Scene bindings keep pointing at the original.
+		// Check names at the destination and never merge profile metadata.
+		original := rules[j]
+		if e.targetSourceID != "" && e.index != idx {
+			idx = e.index
+			record, profile, rules, err = manualRuleRecord(records[idx])
+			if err != nil {
+				return "", err
+			}
+		}
 		for _, row := range rules {
 			var name string
 			if raw := row["name"]; raw != nil && json.Unmarshal(raw, &name) != nil {
@@ -138,7 +157,7 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 		}
 		next := editObject{"id": editJSON(editNewID("rule-")), "name": editJSON(e.name), "type": editJSON(config.RuleSetTypeManual)}
 		for _, key := range []string{"enabled", "domains", "cidrs", "invert"} {
-			if raw := rules[j][key]; raw != nil {
+			if raw := original[key]; raw != nil {
 				next[key] = raw
 			}
 		}

@@ -64,6 +64,9 @@ func TestTrayRuleCopy(t *testing.T) {
 	saved := tray
 	defer func() { tray = saved }()
 	c := ruleBrowserFixture()
+	c.sources = []sourceRow{{ID: "remote", Remote: true}, {ID: "dest", Name: "Same"}, {ID: "owner", Name: "Same"}}
+	c.editorID = "dest"
+	c.ruleSources = map[string]string{"unused": "owner"}
 	r := c.rules[3]
 	r.name = "Local"
 	r.refs = 1
@@ -72,14 +75,15 @@ func TestTrayRuleCopy(t *testing.T) {
 	tray.phase = trayIdle
 	attempts, reports := 0, 0
 	showRuleCopy(c, r, func(_ uintptr, title, hint string, fields []formField, action string) bool {
-		if action != "复制" || len(fields) != 1 || fields[0].Value != "Local 副本 2" && attempts == 0 {
+		if action != "复制" || len(fields) != 2 || len(fields[1].Choices) != 2 || fields[1].Choices[1] != "第 3 项 · Same" || attempts == 0 && (fields[0].Value != "Local 副本 2" || fields[1].Selected != 1) || attempts == 1 && fields[1].Selected != 0 {
 			t.Fatal("unexpected copy form")
 		}
+		fields[1].Selected = 0
 		fields[0].Value = "Copy"
 		return true
 	}, func(e catalogEdit) error {
 		attempts++
-		if e.id != r.id || e.op != "copyRule" || e.name != "Copy" || attempts > 2 {
+		if e.targetSourceID != "dest" || e.index != 1 || e.id != r.id || e.op != "copyRule" || e.name != "Copy" || attempts > 2 {
 			t.Fatal("unexpected edit")
 		}
 		if attempts == 1 {

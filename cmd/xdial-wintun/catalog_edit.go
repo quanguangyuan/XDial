@@ -152,11 +152,18 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	// Stage the editor switch before deriving runtime ownership. The caller
 	// saves only the final library, so invalid input cannot change the editor.
 	if edit.targetSourceID != "" {
-		if edit.id != "" || (edit.op != "vpn" && edit.op != "manualRule") || edit.index < 0 || edit.index >= len(sources.Profiles) {
+		if edit.index < 0 || edit.index >= len(sources.Profiles) {
 			return "", errChanged
 		}
 		dest := sources.Profiles[edit.index]
 		if dest.ID != edit.targetSourceID || dest.Source != nil {
+			return "", errChanged
+		}
+		if edit.op == "copyRule" {
+			// Copies never switch the editor. Read from the original local owner.
+			return editManualRule(root, &p, sources, edit)
+		}
+		if edit.id != "" || (edit.op != "vpn" && edit.op != "manualRule") {
 			return "", errChanged
 		}
 		if dest.ID != sources.EditingProfileID {

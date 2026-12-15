@@ -225,3 +225,62 @@ func TestManualCopyReject(t *testing.T) {
 	editTestReject(t, interleavedFixture(t), change)
 	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
 }
+
+func TestManualCrossSourceCopy(t *testing.T) {
+	extra := `{"id":"dest","name":"Local","futureDest":true,"profile":{"lines":[],"rule_sets":[{"id":"taken","name":"Taken","type":"manual","enabled":true}]}}`
+	lib := strings.Replace(editFixture, `"profiles":[`, `"profiles":[`+editRemote+","+extra+",", 1)
+	lib = strings.Replace(lib, `"id":"r","type":"manual"`, `"id":"r","originalOnly":true,"type":"manual"`, 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "manualRule", id: "r", name: "Original", enabled: true, invert: true, networks: "192.0.2.0/24"})
+	lib = editTestApply(t, lib, catalogEdit{op: "selectSource", id: "remote"})
+	before, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := catalogEdit{op: "copyRule", id: "r", name: "Original", targetSourceID: "dest", index: 1}
+	bad := e
+	bad.name = " taken "
+	if _, err = editLibrary(lib, bad); !errors.Is(err, errRuleCopyName) {
+		t.Fatal("wrong name scope", err)
+	}
+	bad = e
+	bad.index = 0
+	editTestReject(t, lib, bad)
+	bad.targetSourceID = "remote"
+	editTestReject(t, lib, bad)
+	bad = e
+	bad.index = 3
+	editTestReject(t, lib, bad)
+	keys := &windowsdesktop.MemoryKeys{}
+	dir := t.TempDir()
+	s, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil || s.Save(lib) != nil {
+		t.Fatal("setup")
+	}
+	after, err := before.commit(s, e, trayView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.editorID != "remote" || !after.remoteEditor || after.active != before.active || after.automatic != before.automatic || after.sources[1].Rules != 2 || after.sources[2] != before.sources[2] || after.mappings["b"].bindings[0].rule != "r" {
+		t.Fatal("ownership or binding changed")
+	}
+	if _, err = before.commit(s, e, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal("stale copy")
+	}
+	opened, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := opened.Text()
+	if err != nil || after.checkSnapshot(text) != nil || strings.Count(text, `"originalOnly":true`) != 1 || !strings.Contains(text, `"futureDest":true`) {
+		t.Fatal("unexpected metadata")
+	}
+	editTestPreserved(t, text)
+	rows := after.sourceResources("dest", true)
+	if len(rows) != 2 || rows[0].id != "taken" || rows[1].id == "r" || len(after.ruleUses(rows[1].id)) != 0 {
+		t.Fatal("unexpected reference")
+	}
+	draft, err := after.manualDraft(text, rows[1].id)
+	if err != nil || !draft.invert || !draft.enabled || draft.networks != "192.0.2.0/24" {
+		t.Fatal("copy lost conditions", err)
+	}
+}

@@ -116,5 +116,5 @@ func showRuleCopy(c catalog, r ruleRow, form func(uintptr, string, string, []for
 		used[strings.ToLower(rule.name)] = true
 	}
 	change := catalogEdit{op: "copyRule", id: r.id, name: suggestedCopyName(r.name, used)}
-	showCopyForm(c, change, "复制手动规则 · "+r.label, "副本保存在原来源，保留匹配条件、匹配方式和启用状态。可单独编辑，需在 F6 另行绑定场景。", errRuleCopyName, form, save, report)
+	showCopyForm(c, change, "复制手动规则 · "+r.label, "默认保存到原来源。保留条件、匹配方式和启用状态，需在 F6 另行绑定。", errRuleCopyName, form, save, report)
 }
