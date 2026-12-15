@@ -135,3 +135,60 @@ func TestGroupBrowserFixedChoice(t *testing.T) {
 		t.Fatal("stale line")
 	}
 }
+
+func TestGroupBrowserModeReview(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"group_url":`, `"group_interval":"5m","group_default":"q","group_url":`, 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "g"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, body, ok := c.groupOutletDraft("g", "")
+	if !ok || strings.Contains(body, "SENSITIVE") {
+		t.Fatal("review")
+	}
+	for _, text := range []string{"第 2 个成员", "清除原固定出口", "2 个成员", "1 处直接引用", "5m", "自定义地址（已隐藏）"} {
+		if !strings.Contains(body, text) {
+			t.Fatal(body)
+		}
+	}
+	out := editTestApply(t, lib, e)
+	editTestPreserved(t, out)
+	after, err := projectLibrary(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := after.groups[0]
+	if !g.automatic || g.selected != "" || strings.Join(g.members, ",") != "p,q" || !g.customURL || g.interval != "5m" || after.active != c.active || after.automatic != c.automatic || len(after.lineUses["g"]) != 1 {
+		t.Fatal("mode transition")
+	}
+	if _, _, ok := after.groupOutletDraft("g", ""); ok {
+		t.Fatal("automatic again")
+	}
+	e, body, ok = after.groupOutletDraft("g", "p")
+	if !ok || !strings.Contains(body, "从自动选择改为固定出口") || !strings.Contains(body, "第 1 个成员") {
+		t.Fatal(body)
+	}
+	if editTestProfile(t, editTestApply(t, out, e)).FindLine("g").GroupDefault != "p" {
+		t.Fatal("fixed choice")
+	}
+}
+
+func TestGroupBrowserBlockedMode(t *testing.T) {
+	c := groupBrowserFixture(t)
+	for _, pair := range [][2]string{{"draft", ""}, {"auto", ""}, {"g", "p"}, {"g", "off"}, {"missing", ""}, {"g", "missing"}} {
+		if _, _, ok := c.groupOutletDraft(pair[0], pair[1]); ok {
+			t.Fatal(pair)
+		}
+	}
+	if _, body, ok := c.groupOutletDraft("g", ""); !ok || !strings.Contains(body, "第 3 组") || !strings.Contains(body, "River") || strings.Contains(body, "SENSITIVE") {
+		t.Fatal("subscription override")
+	}
+	c.groups[0].members = []string{"p", "direct"}
+	c.groups[2].members = append(c.groups[2].members, "draft")
+	for _, id := range []string{"g", "draft"} {
+		if _, _, ok := c.groupOutletDraft(id, ""); ok {
+			t.Fatal("direct", id)
+		}
+	}
+}

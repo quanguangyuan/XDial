@@ -97,6 +97,42 @@ func (c catalog) fixedOutletDraft(target, group memberChoice) (catalogEdit, stri
 	if g.automatic {
 		prior = "此组将从自动选择改为固定出口。"
 	}
-	body := fmt.Sprintf("F5 第 %d 组 · %s\n%s\n新固定出口 · 第 %d 个成员 · F3 第 %d 条 · %s\n\n组有 %d 处直接引用。保留成员顺序和测速参数，不切换场景或启动测速。确认保存？", group.ordinal, groupTitle(c.line(g.id)), prior, pos+1, target.ordinal, l.label(), len(c.lineUses[g.id]))
-	return catalogEdit{op: "chooseMember", id: g.id, lineID: l.id}, body, true
+	next := fmt.Sprintf("新固定出口 · 第 %d 个成员 · F3 第 %d 条 · %s", pos+1, target.ordinal, l.label())
+	return catalogEdit{op: "chooseMember", id: g.id, lineID: l.id}, c.outletReview(group.ordinal, g, prior+"\n"+next), true
+}
+
+func (c catalog) outletReview(number int, g groupRow, change string) string {
+	interval := g.interval
+	if g.invalidInterval {
+		interval = "原间隔无效"
+	} else if interval == "" {
+		interval = "默认 3m"
+	}
+	address := "默认地址"
+	if g.customURL {
+		address = "自定义地址（已隐藏）"
+	}
+	return fmt.Sprintf("F5 第 %d 组 · %s\n%s\n\n%d 个成员 · %d 处直接引用\n测速间隔 · %s · %s\n保留成员顺序和测速参数，不切换场景或启动测速。确认保存？", number, groupTitle(c.line(g.id)), change, len(g.members), len(c.lineUses[g.id]), interval, address)
+}
+
+// Resolve both numbers against the original catalog, even from a filtered member list.
+func (c catalog) groupOutletDraft(groupID, memberID string) (catalogEdit, string, bool) {
+	i := slices.IndexFunc(c.groups, func(g groupRow) bool { return g.id == groupID })
+	if i < 0 {
+		return catalogEdit{}, "", false
+	}
+	g := c.groups[i]
+	if memberID != "" {
+		j := slices.IndexFunc(c.lines, func(l lineRow) bool { return l.id == memberID })
+		return c.fixedOutletDraft(memberChoice{id: memberID, ordinal: j + 1}, memberChoice{id: groupID, ordinal: i + 1})
+	}
+	if g.automatic || len(g.members) == 0 || c.memberChoices(g).containsDirect {
+		return catalogEdit{}, "", false
+	}
+	prior := "原固定出口未指定"
+	if pos := slices.Index(g.members, g.selected); pos >= 0 {
+		prior = fmt.Sprintf("原固定出口 · 第 %d 个成员 · %s", pos+1, c.line(g.selected).label())
+	}
+	body := c.outletReview(i+1, g, prior+"\n改为自动选择，清除原固定出口。")
+	return catalogEdit{op: "chooseMember", id: g.id}, body, true
 }

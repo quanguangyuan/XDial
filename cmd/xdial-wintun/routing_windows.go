@@ -40,12 +40,19 @@ func groupName(l lineRow) {
 		changeOnce(catalogEdit{op: "group", id: l.id, name: fields[0].Value})
 	}
 }
-func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
-	phase := tray.phase
+func groupMenu(c catalog, g groupRow, focus int) lineUse {
+	return browseGroup(c, g, focus, pick, func(body string) bool { return message("切换线路组出口", body, 0x134) }, changeOnce)
+}
+
+func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, confirmOutlet func(string) bool, save func(catalogEdit)) (next lineUse) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
+	}
 	locked := !tray.canStart()
 	fixed := locked || g.followed
 	choices := c.memberChoices(g)
-	autoTitle := "自动选择"
+	autoTitle := "自动选择…"
 	if choices.containsDirect {
 		autoTitle += " · 组内含直连，无法启用"
 	}
@@ -62,11 +69,11 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 		all = append(all, memberChoice{id, label, n + 1})
 	}
 	query := ""
-	for {
+	for current() {
 		visible := filterMembers(all, query, nil, false)
 		items := []menuItem{
 			{title: title, disabled: true},
-			{title: autoTitle, checked: g.automatic, disabled: locked || len(g.members) == 0 || choices.containsDirect},
+			{title: autoTitle, checked: g.automatic, disabled: locked || g.automatic || len(g.members) == 0 || choices.containsDirect},
 			{title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))},
 			{title: "添加线路或组…", disabled: fixed},
 			{title: "重命名…", disabled: fixed},
@@ -84,7 +91,7 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: !g.automatic && g.selected == v.id})
 		}
 		i := pick(items)
-		if tray.quitting || c.revision != tray.catalog.revision || phase != tray.phase {
+		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
 			return
 		}
 		e := catalogEdit{id: g.id, op: "chooseMember"}
@@ -144,7 +151,12 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			v := visible[i-start]
 			j := v.ordinal - 1
 			e.lineID = v.id
-			action := pick(groupMemberActions(locked, g.followed, c.line(e.lineID).enabled, j, len(g.members)))
+			canFix := c.line(v.id).canStartScene() && (g.automatic || v.id != g.selected)
+			actions := groupMemberActions(locked, g.followed, canFix, j, len(g.members))
+			action := pick(actions)
+			if !current() || action < 0 || action >= len(actions) || actions[action].disabled {
+				return
+			}
 			if action == 4 {
 				message("成员单条出口预览", c.latencyExit(v.id).description(), 0x40)
 				continue
@@ -157,20 +169,25 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 				e = move
 				break
 			}
-			if action < 0 || action > 3 {
-				return
-			}
 			e.op = []string{"chooseMember", "memberUp", "memberDown", "removeMember"}[action]
 			if action == 3 && !message("移除成员", "从组中移除“"+c.line(e.lineID).name+"”？原线路将保留。", 0x134) {
 				return
 			}
 		}
-		if tray.quitting || tray.phase != phase || c.revision != tray.catalog.revision {
+		if !current() || !tray.canStart() {
 			return
 		}
-		changeOnce(e)
+		if e.op == "chooseMember" {
+			edit, body, ok := c.groupOutletDraft(e.id, e.lineID)
+			if !ok || !confirmOutlet(body) || !current() || !tray.canStart() {
+				return
+			}
+			e = edit
+		}
+		save(e)
 		return
 	}
+	return
 }
 
 func memberSearch(query string) string {
@@ -497,7 +514,7 @@ func showLatencyScope(label string, s latencyScope) {
 func groupMemberActions(locked, followed, enabled bool, index, count int) []menuItem {
 	fixed := locked || followed
 	return []menuItem{
-		{title: "设为固定出口", disabled: locked || !enabled},
+		{title: "设为固定出口…", disabled: locked || !enabled},
 		{title: "上移", disabled: fixed || index == 0},
 		{title: "下移", disabled: fixed || index == count-1},
 		{title: "从组中移除…", disabled: fixed},

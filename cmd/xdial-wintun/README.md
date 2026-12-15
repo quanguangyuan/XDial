@@ -72,6 +72,8 @@ Use 搜索引用 in F3, F5 or F8 to filter saved references with space-separated
 
 In F5, choose 搜索线路组 and separate keywords with spaces to match a group name, source, fixed outlet or status (自动选择, 订阅, 空组). Clear the search with 清除搜索. Results retain their original numbers. Opening a group does not switch outlets. Groups with a recorded source also show it in the line and outlet pickers. While connected, browsing stays available and edits are disabled.
 
+In F5, choose 自动选择 or open a member and choose 设为固定出口. Review the original group and member numbers, previous choice, reference count and test settings before saving. Automatic mode clears the fixed outlet. Neither action reorders members, changes the active scene or starts a probe. Cancel to keep the current selection. The current choice is disabled.
+
 F5 → 复制线路组 creates a separate local group while disconnected. Review the suggested name and choose 复制. The copy shares the member lines and subgroups, with its own order, enabled state, fixed or automatic selection and valid test interval. It uses the default test URL. Source metadata and custom test addresses stay with the original. Existing scene bindings stay unchanged. The action never runs a test. Subscription groups cannot be copied.
 
 In F5, select a local group member and choose 移动到指定位置. Search for the member currently at the desired final position by name, protocol or source. Numbers refer to the full group, even when entries are hidden. Review both positions before saving. The other members keep their relative order. A fixed group retains the same outlet even if it originally used the first member implicitly. An automatic group stays automatic without starting a test. Subscription membership and connected sessions are read-only.

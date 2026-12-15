@@ -275,3 +275,75 @@ func TestRouteGroupCopyForm(t *testing.T) {
 		t.Fatal("stale form")
 	}
 }
+
+func TestGroupBrowserReviewWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := groupBrowserFixture(t)
+	for _, mode := range []string{"auto", "fixed", "cancel", "stale", "online", "quit", "sample", "repeat", "same", "locked"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		g := c.groups[2]
+		if mode == "repeat" {
+			g = c.groups[1]
+		}
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		steps, reviews, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			steps++
+			if steps == 2 {
+				if items[0].disabled != (mode == "same") {
+					t.Fatal(mode)
+				}
+				return 0
+			}
+			if steps != 1 || items[1].disabled != (mode == "repeat" || mode == "locked") {
+				t.Fatal(mode)
+			}
+			switch mode {
+			case "fixed":
+				return len(items) - 1
+			case "same":
+				return len(items) - 2
+			}
+			return 1
+		}, func(body string) bool {
+			reviews++
+			if !strings.Contains(body, "第 3 组") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(mode)
+			}
+			switch mode {
+			case "cancel":
+				return false
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.id != "g" || e.op != "chooseMember" || (mode == "fixed" && e.lineID != "q") || (mode == "auto" && e.lineID != "") {
+				t.Fatal(mode)
+			}
+		})
+		wantReviews, wantSaves := 1, 0
+		switch mode {
+		case "same", "repeat", "locked":
+			wantReviews = 0
+		case "auto", "fixed":
+			wantSaves = 1
+		}
+		if reviews != wantReviews || saves != wantSaves {
+			t.Fatal(mode, reviews, saves)
+		}
+	}
+}
