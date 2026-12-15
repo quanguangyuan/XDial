@@ -297,11 +297,14 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	locked := m.remote || !tray.canStart()
 	fixed := locked || m.interleaved
 	scene := c.sceneLabel(sc)
-	title := scene + " · 默认 " + c.line(sc.defaultID).label()
+	title := scene + " · 默认出口 · " + c.line(sc.defaultID).label()
+	if sc.subscriptionDefault {
+		title = scene + " · 订阅默认出口（只读）"
+	}
 	if locked && !m.remote {
 		title += " · 只读"
 	} else if !locked && m.interleaved {
-		title += " · 交错匹配，仅可换出口"
+		title += " · 交错匹配，映射仅可换出口"
 	}
 	labels := map[string]string{}
 	for _, r := range c.rules {
@@ -317,6 +320,9 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	i := chooseMapping(c, all, title, locked, fixed, pick, mappingSearch)
 	if i < 0 {
 		return
+	}
+	if i == len(all)+4 {
+		return defaultOutletMenu(c, sc, pick, actionForm, changeOnce)
 	}
 	if locked {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)

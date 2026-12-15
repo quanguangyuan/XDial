@@ -346,3 +346,66 @@ func TestTrayMappingOutlet(t *testing.T) {
 		t.Fatal("stale outlet")
 	}
 }
+
+func TestTrayDefaultOutlet(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	_, c := lineBrowserGroupFixture(t)
+	tray.catalog = c
+	tray.phase = trayIdle
+	sc := c.scene("a")
+	if chooseMapping(c, nil, "默认出口", false, false, func(items []menuItem) int {
+		if items[0].disabled {
+			t.Fatal("empty scene")
+		}
+		return 0
+	}, nil) != 4 {
+		t.Fatal("default entry")
+	}
+	var got catalogEdit
+	defaultOutletMenu(c, sc, func([]menuItem) int { return 2 }, func(_ uintptr, _, _ string, fields []formField, _ string) bool {
+		if !fields[0].ReadOnly || !fields[1].FilterNext {
+			t.Fatal("editable title")
+		}
+		for i, row := range c.outletChoices("") {
+			if row.id == "free" {
+				fields[2].Selected = i
+				return true
+			}
+		}
+		return false
+	}, func(e catalogEdit) { got = e })
+	if got.op != "defaultOutlet" || got.id != "a" || got.previousLineID != "g" || got.lineID != "free" {
+		t.Fatal(got)
+	}
+	for _, remote := range []bool{true, false} {
+		m := c.mappings["a"]
+		m.remote = remote
+		c.mappings["a"] = m
+		if !remote {
+			tray.phase = trayOnline
+		}
+		defaultOutletMenu(c, sc, func(items []menuItem) int {
+			if !items[2].disabled || items[1].disabled {
+				t.Fatal(items)
+			}
+			return 2
+		}, nil, nil)
+	}
+	step := 0
+	use := defaultOutletMenu(c, sc, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if !strings.Contains(items[0].title, "默认出口") {
+			t.Fatal(items)
+		}
+		return len(items) - 1
+	}, nil, nil)
+	if use.kind != "group" || use.owner != "parent" {
+		t.Fatal(use)
+	}
+	tray.phase = trayIdle
+	defaultOutletMenu(c, sc, func([]menuItem) int { return 2 }, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil)
+}

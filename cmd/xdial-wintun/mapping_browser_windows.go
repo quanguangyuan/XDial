@@ -13,7 +13,7 @@ func mappingSearch(query string) string {
 	return query
 }
 
-// Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add.
+// Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default.
 func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
 	query := ""
 	phase, sample := tray.phase, previewOnly()
@@ -24,7 +24,7 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 	for current() {
 		rows := filterMembers(all, query, nil, false)
 		items := []menuItem{
-			{title: title, disabled: true},
+			{title: title + "…"},
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
 			{title: "清除搜索", disabled: query == ""},
 			{title: "添加规则映射…", disabled: locked || fixed},
@@ -48,6 +48,8 @@ func chooseMapping(c catalog, all []memberChoice, title string, locked, fixed bo
 			break
 		}
 		switch i {
+		case 0:
+			return len(all) + 4
 		case 1:
 			query = search(query)
 		case 2:
@@ -122,6 +124,46 @@ func inspectReadOnlyMapping(c catalog, sc sceneRow, index int, menu func([]menuI
 		return inspectMapping(c, sc, index, menu, search)
 	case 1:
 		return inspectOutlet(c, sc, index, menu, search)
+	}
+	return lineUse{}
+}
+
+func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit)) lineUse {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && c.revision == tray.catalog.revision && phase == tray.phase && sample == previewOnly()
+	}
+	if sc.id == "" || !current() {
+		return lineUse{}
+	}
+	title := c.sceneLabel(sc) + " · 默认出口"
+	if sc.subscriptionDefault {
+		menu([]menuItem{{title: title + " · 沿用订阅默认出口，仅可查看", disabled: true}, {title: "返回"}})
+		return lineUse{}
+	}
+	locked := !tray.canStart() || c.mappings[sc.id].remote
+	items := []menuItem{{title: title + " · " + c.line(sc.defaultID).label(), disabled: true}, {title: "出口详情与引用…"}, {title: "更换默认出口…", disabled: locked}}
+	i := menu(items)
+	if !current() {
+		return lineUse{}
+	}
+	if i == 1 {
+		headers, uses := c.savedOutletDetails(title, sc.defaultID)
+		return chooseReference(c, headers[0], uses, menu, referenceSearch, headers[1:]...)
+	}
+	if i != 2 || locked {
+		return lineUse{}
+	}
+	rows := c.outletChoices("")
+	if len(rows) == 0 {
+		return lineUse{}
+	}
+	fields := outletFields(formField{Label: "当前默认出口", Value: c.line(sc.defaultID).label(), ReadOnly: true}, "新默认出口", rows, sc.defaultID, false)
+	if form(tray.hwnd, title, "仅更换默认出口，保留规则顺序和自动场景。单目标拨号仍优先使用映射中的 VPN。", fields, "保存") && current() {
+		j := fields[2].Selected
+		if j >= 0 && j < len(rows) && rows[j].id != sc.defaultID {
+			save(catalogEdit{op: "defaultOutlet", id: sc.id, previousLineID: sc.defaultID, lineID: rows[j].id})
+		}
 	}
 	return lineUse{}
 }

@@ -35,10 +35,13 @@ func (c catalog) outletDetails(sc sceneRow, index int) ([]string, []lineUse) {
 	if index < 0 || index >= len(bindings) {
 		return nil, nil
 	}
-	id := bindings[index].line
+	return c.savedOutletDetails(fmt.Sprintf("%s · 映射 %d", c.sceneLabel(sc), index+1), bindings[index].line)
+}
+
+func (c catalog) savedOutletDetails(title, id string) ([]string, []lineUse) {
 	uses := c.lineUses[id]
 	exit := c.latencyExit(id)
-	headers := []string{fmt.Sprintf("%s · 映射 %d · 出口 %s", c.sceneLabel(sc), index+1, c.line(id).label()), "按保存的选择预览 · 未测速，未核实运行中的出口"}
+	headers := []string{title + " · 出口 " + c.line(id).label(), "按保存的选择预览 · 未测速，未核实运行中的出口"}
 	for _, label := range exit.path {
 		headers = append(headers, "线路组 → "+label)
 	}
@@ -49,6 +52,6 @@ func (c catalog) outletDetails(sc sceneRow, index int) ([]string, []lineUse) {
 			headers = append(headers, "目标 → "+label)
 		}
 	}
-	headers = append(headers, fmt.Sprintf("映射出口共有 %d 处直接引用", len(uses)))
+	headers = append(headers, fmt.Sprintf("出口共有 %d 处直接引用", len(uses)))
 	return headers, uses
 }

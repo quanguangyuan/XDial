@@ -281,6 +281,23 @@ func updateMapping(root editObject, p *config.Profile, e catalogEdit) (string, e
 		return "", editInvalid
 	}
 	sc := p.Scenarios[i]
+	if e.op == "defaultOutlet" {
+		// Patch only the fallback. In particular, never rewrite the displayed
+		// (sanitized) scene name or reorder imported interleaved bindings.
+		var id string
+		if json.Unmarshal(scenes[i]["id"], &id) != nil || id != e.id || sc.DefaultLineID != e.previousLineID {
+			return "", errChanged
+		}
+		if sc.DefaultSubscriptionID != "" {
+			return "", errors.New("订阅默认出口仅可查看")
+		}
+		if e.lineID == sc.DefaultLineID || !selectable(p.FindLine(e.lineID)) {
+			return "", errors.New("请选择其他已启用的线路或非空组")
+		}
+		scenes[i]["default_line_id"] = editJSON(e.lineID)
+		root["scenarios"] = editJSON(scenes)
+		return checkedResources(root)
+	}
 	if len(sc.MatchOrder) > 0 && e.op != "setBinding" && e.op != "setBindings" {
 		return "", errors.New("交错匹配顺序仅允许更换出口")
 	}

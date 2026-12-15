@@ -705,3 +705,69 @@ func TestRouteMemberMove(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserDefaultOutlet(t *testing.T) {
+	lib := interleavedFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	change := func(id, from, to string) catalogEdit {
+		return catalogEdit{op: "defaultOutlet", id: id, previousLineID: from, lineID: to}
+	}
+	for _, e := range []catalogEdit{change("a", "direct", "off"), change("a", "g", "free"), change("b", "direct", "direct"), change("b", "direct", "missing"), change("missing", "direct", "g")} {
+		editTestReject(t, lib, e)
+	}
+	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change("a", "direct", "g"))
+	empty := change("a", "direct", "free")
+	bound := change("b", "direct", "g")
+	if _, err = c.commit(store, empty, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if data, e := store.Text(); e != nil || data != lib {
+		t.Fatal("locked save")
+	}
+	updated, err := c.commit(store, empty, trayView{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, bound, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal(err)
+	}
+	if _, err = updated.commit(store, bound, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	after, err := projectLibrary(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.active != c.active || !after.automatic || after.scene("a").bindings != 0 || after.scene("a").vpnID != "free" || after.scene("b").defaultID != "g" || !slices.Equal(after.mappings["b"].bindings, c.mappings["b"].bindings) || !after.mappings["b"].interleaved || after.scene("b").activation.wifi != c.scene("b").activation.wifi {
+		t.Fatal("unexpected scene change")
+	}
+	if !strings.Contains(data, "\"match_order\":[\"last\",\"one\",\"first\"]") || after.line("g").refs != c.line("g").refs+1 {
+		t.Fatal("lost order or reference")
+	}
+	lib = editTestApply(t, routeFixture(t), catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "free"})
+	lib = editTestApply(t, lib, change("a", "direct", "g"))
+	if got, e := projectLibrary(lib); e != nil || got.scene("a").vpnID != "free" {
+		t.Fatal("lost bound VPN")
+	}
+}

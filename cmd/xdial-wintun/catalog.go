@@ -22,6 +22,7 @@ type lineRow struct {
 	refs                                             int
 }
 type sceneRow struct {
+	subscriptionDefault        bool
 	activation                 activationSummary
 	id, name, defaultID, vpnID string
 	bindings                   int
@@ -125,7 +126,7 @@ func projectLibrary(lib string) (catalog, error) {
 	c.projectRouting(src, p)
 	summaries := activationSummaries(p.Scenarios, src.RuntimeMetadata.Regions)
 	for _, sc := range p.Scenarios {
-		row := sceneRow{activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
+		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
 		// Match the same selection order as the worker, including VPN bindings.
 		single := *p
 		single.Scenarios = []config.Scenario{sc}
