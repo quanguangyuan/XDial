@@ -47,12 +47,6 @@ func (c catalog) copyChoices(from, to groupRow, number int) (memberOptions, int)
 }
 
 func (c catalog) copyReview(from, to groupRow, opts memberOptions, duplicates int, ids []string) string {
-	note := "保留固定出口 · " + c.line(to.selected).label()
-	if to.automatic {
-		note = "保留自动选择，不启动测速。"
-	} else if len(to.members) == 0 && len(ids) > 0 {
-		note = "首个新成员将成为固定出口 · " + c.line(ids[0]).label()
-	}
-	title := fmt.Sprintf("从“%s”按原顺序追加 %d 项到%s，源组不变。\n目标组已有 %d 项重复，另有 %d 项不可复制。\n%s\n确认复制以下成员？\n", groupTitle(c.line(from.id)), len(ids), opts.copyTo, duplicates, len(opts.blocked)-duplicates, note)
+	title := fmt.Sprintf("从“%s”按原顺序追加 %d 项到%s，源组不变。\n目标组已有 %d 项重复，另有 %d 项不可复制。\n%s\n确认复制以下成员？\n", groupTitle(c.line(from.id)), len(ids), opts.copyTo, duplicates, len(opts.blocked)-duplicates, c.appendImpact(to, ids))
 	return memberReviewList(title, opts.available, ids)
 }

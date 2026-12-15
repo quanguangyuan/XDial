@@ -390,13 +390,7 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 			}
 			return
 		}
-		note := "保持原固定出口。"
-		if g.automatic {
-			note = "保留自动选择，不启动测速。"
-		} else if len(g.members) == 0 {
-			note = "首个成员将成为固定出口。"
-		}
-		body := fmt.Sprintf("F3 第 %d 条 · %s\n加入 F5 第 %d 组 · %s\n\n追加为第 %d 个成员。%s仅保存配置，确认加入？", target.ordinal, l.label(), r.ordinal, r.label, len(g.members)+1, note)
+		body := c.batchAppendReview(g, r.ordinal, []memberChoice{target}, []string{l.id})
 		if !confirm(body) {
 			continue
 		}

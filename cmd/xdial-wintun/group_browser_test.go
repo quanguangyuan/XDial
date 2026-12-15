@@ -551,3 +551,35 @@ func TestLineBrowserBatchAppend(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserAppendReview(t *testing.T) {
+	c := memberImpactFixture(t)
+	g := c.groups[0]
+	choices := c.memberChoices(g)
+	ids := []string{"direct"}
+	text := c.batchAppendReview(g, 1, choices.available, ids)
+	for _, part := range []string{"F5 第 1 组", "按 F3 原顺序追加 1 项", "合计 3 项", "保留固定出口", "F2 第 1 项", "直接引用", "确认全部加入"} {
+		if !strings.Contains(text, part) {
+			t.Fatal(text)
+		}
+	}
+	if strings.Contains(text, "SENSITIVE") {
+		t.Fatal("private data in member review")
+	}
+	g.automatic = true
+	if note := c.appendImpact(g, ids); !strings.Contains(note, "保留自动选择") || !strings.Contains(note, "F2 第 1 项") {
+		t.Fatal(note)
+	}
+	c = groupBrowserFixture(t)
+	g = c.groups[0]
+	rows := c.memberChoices(g).available
+	ids = []string{"p", "q"}
+	text = c.batchAppendReview(g, 1, rows, ids)
+	if !strings.Contains(text, "首个新成员将成为固定出口 · River") || !strings.Contains(text, "没有场景") || strings.Contains(text, "SENSITIVE") {
+		t.Fatal(text)
+	}
+	after, err := projectLibrary(editTestApply(t, groupBrowserLibrary(t), catalogEdit{op: "addMembers", id: g.id, memberIDs: ids}))
+	if err != nil || !slices.Equal(after.groups[0].members, ids) || after.groups[0].selected != "p" || after.active != c.active {
+		t.Fatal(err)
+	}
+}

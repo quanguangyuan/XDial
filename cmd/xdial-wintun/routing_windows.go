@@ -76,7 +76,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: title, disabled: true},
 			{title: autoTitle, checked: g.automatic, disabled: locked || g.automatic || len(g.members) == 0 || choices.containsDirect},
 			{title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))},
-			{title: "添加线路或组…", disabled: fixed},
+			{title: fmt.Sprintf("添加线路或组…（可选 %d 项）", len(choices.available)), disabled: fixed || len(choices.available)+len(choices.blocked) == 0},
 			{title: "重命名…", disabled: fixed},
 			{title: "删除线路组…", disabled: fixed || g.referenced},
 			{title: "测速参数…", disabled: locked},
@@ -105,9 +105,6 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 2:
 			query = memberSearch(query)
 			continue
-		case 3:
-			addGroupMembers(c, g, choices)
-			return
 		case 4:
 			groupName(c.line(g.id))
 			return
@@ -143,7 +140,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 12:
 			showGroupCopy(c, g, actionForm, applyChange, showError)
 			return
-		case 11:
+		case 3, 11:
 			pickCurrent := func(items []menuItem) int {
 				if current() {
 					if i := pick(items); current() {
@@ -152,13 +149,31 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 				}
 				return -1
 			}
-			ids := reviewGroupMembers(removalChoices(g, all), pickCurrent, memberSearch, func(ids []string) bool {
-				return confirmOutlet(c.removalConfirmation(g, all, ids))
-			})
+			var ids []string
+			if i == 3 {
+				number := 0
+				for n, group := range c.groups {
+					if group.id == g.id {
+						number = n + 1
+						break
+					}
+				}
+				if number == 0 {
+					return
+				}
+				ids = reviewGroupMembers(choices, pickCurrent, memberSearch, func(ids []string) bool {
+					return confirmOutlet(c.batchAppendReview(g, number, choices.available, ids))
+				})
+				e.op = "addMembers"
+			} else {
+				ids = reviewGroupMembers(removalChoices(g, all), pickCurrent, memberSearch, func(ids []string) bool {
+					return confirmOutlet(c.removalConfirmation(g, all, ids))
+				})
+				e.op = "removeMembers"
+			}
 			if len(ids) == 0 {
 				continue
 			}
-			e.op = "removeMembers"
 			e.memberIDs = ids
 		case 10, 16:
 			var use lineUse
@@ -245,21 +260,6 @@ func memberSearch(query string) string {
 		return strings.TrimSpace(fields[0].Value)
 	}
 	return query
-}
-
-func addGroupMembers(c catalog, g groupRow, choices memberOptions) {
-	if len(choices.available)+len(choices.blocked) == 0 {
-		message("暂无可用成员", "可添加已启用的代理线路或非空子组。VPN 和 Tailscale 请直接绑定到场景。", 0x40)
-		return
-	}
-	ids := chooseGroupMembers(choices, pick, memberSearch)
-	if len(ids) > 0 {
-		if c.revision != tray.catalog.revision {
-			showError(errChanged)
-			return
-		}
-		changeOnce(catalogEdit{op: "addMembers", id: g.id, memberIDs: ids})
-	}
 }
 
 func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search func(string) string) []string {

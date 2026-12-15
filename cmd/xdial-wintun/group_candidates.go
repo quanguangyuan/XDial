@@ -174,13 +174,17 @@ func (c catalog) batchDestinations(ids []string) ([]memberChoice, map[string]str
 	return c.groupChoices(), blocked
 }
 
-func (c catalog) batchAppendReview(g groupRow, number int, all []memberChoice, ids []string) string {
+func (c catalog) appendImpact(g groupRow, ids []string) string {
 	note := "保留固定出口 · " + c.line(g.selected).label()
 	if g.automatic {
 		note = "保留自动选择，不启动测速。"
 	} else if len(g.members) == 0 && len(ids) > 0 {
 		note = "首个新成员将成为固定出口 · " + c.line(ids[0]).label()
 	}
-	title := fmt.Sprintf("F5 第 %d 组 · %s\n按 F3 原顺序追加 %d 项，合计 %d 项。%s\n", number, groupTitle(c.line(g.id)), len(ids), len(g.members)+len(ids), note)
-	return memberReviewList(title, all, ids) + "\n\n" + c.groupSceneImpact(g.id) + "\n确认全部加入？"
+	return note + "\n" + c.groupSceneImpact(g.id)
+}
+
+func (c catalog) batchAppendReview(g groupRow, number int, all []memberChoice, ids []string) string {
+	title := fmt.Sprintf("F5 第 %d 组 · %s\n按 F3 原顺序追加 %d 项，合计 %d 项。\n", number, groupTitle(c.line(g.id)), len(ids), len(g.members)+len(ids))
+	return memberReviewList(title, all, ids) + "\n\n" + c.appendImpact(g, ids) + "\n确认全部加入？"
 }

@@ -826,3 +826,99 @@ func TestGroupBrowserSceneLinksWindows(t *testing.T) {
 		t.Fatal(use)
 	}
 }
+
+func TestGroupBrowserAppendReviewWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	for _, mode := range []string{"save", "decline", "cancel", "locked", "subscription", "phase", "stale", "staleMenu", "sample", "quit"} {
+		c := groupBrowserFixture(t)
+		g := c.groups[0]
+		tray.catalog = c
+		tray.quitting = false
+		tray.phase = trayIdle
+		tray.options.dir = ""
+		if mode == "locked" {
+			tray.phase = trayOnline
+		}
+		if mode == "subscription" {
+			g = c.groups[2]
+		}
+		blocked := mode == "locked" || mode == "subscription"
+		step, checks, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				if items[3].disabled != blocked || !strings.Contains(items[3].title, "添加线路或组") {
+					t.Fatal(mode)
+				}
+				return 3
+			case 2, 3:
+				needle := "vmess"
+				if step == 3 {
+					needle = "River"
+				}
+				for i, item := range items {
+					if i >= 7 && !item.disabled && strings.Contains(item.title, needle) {
+						return i
+					}
+				}
+			case 4:
+				if mode == "staleMenu" {
+					tray.catalog.revision[0]++
+				}
+				return 0
+			case 5:
+				if !items[2].checked || len(items) != 9 || !items[7].checked || !items[8].checked {
+					t.Fatal(items)
+				}
+				if mode == "cancel" {
+					return 5
+				}
+				return 0
+			case 6:
+				if mode == "cancel" {
+					return -1
+				}
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "F5 第 1 组") || !strings.Contains(body, "合计 2 项") || !strings.Contains(body, "没有场景") || !strings.Contains(body, "首个新成员") || strings.Index(body, "River") > strings.Index(body, "vmess") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(mode, body)
+			}
+			switch mode {
+			case "decline", "cancel":
+				return checks > 1
+			case "phase":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			case "stale":
+				tray.catalog.revision[0]++
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != "addMembers" || e.id != "draft" || !slices.Equal(e.memberIDs, []string{"p", "q"}) {
+				t.Fatal(mode)
+			}
+		})
+		wantChecks, wantSaves := 1, 0
+		if blocked || mode == "staleMenu" {
+			wantChecks = 0
+		}
+		if mode == "decline" {
+			wantChecks = 2
+		}
+		if mode == "save" || mode == "decline" {
+			wantSaves = 1
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}
