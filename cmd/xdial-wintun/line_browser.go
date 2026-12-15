@@ -85,9 +85,11 @@ func (c catalog) lineChoices() []memberChoice {
 func (c catalog) outletChoices(keep string) []memberChoice {
 	var rows []memberChoice
 	for i, l := range c.lines {
-		if l.id != "" && (l.id == keep || l.enabled && !l.emptyGroup) {
+		if l.id != "" && (l.id == keep || l.canStartScene()) {
 			rows = append(rows, memberChoice{l.id, l.label(), i + 1})
 		}
 	}
 	return rows
 }
+
+func (l lineRow) canStartScene() bool { return l.id != "" && l.enabled && !l.emptyGroup }

@@ -3,7 +3,8 @@ package main
 import "fmt"
 
 // Resolve a filtered result by its original row in the same catalog snapshot.
-func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string) {
+func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
+	phase, sample := tray.phase, previewOnly()
 	all := c.lineChoices()
 	query := ""
 	selected := c.selected().id
@@ -72,11 +73,16 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		case 1:
 			message("单条出口预览", c.latencyExit(l.id).description(), 0x40)
 		case 2:
+			if !locked && tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && l.canStartScene() {
+				create(sceneRow{defaultID: l.id})
+			}
+			return
+		case 3:
 			if tray.canStart() {
 				showVPNForm(l)
 			}
 			return
-		case 3:
+		case 4:
 			if tray.canStart() && message("删除线路", "确定删除未使用的线路“"+l.label()+"”？", 0x134) && tray.catalog.revision == c.revision {
 				changeOnce(catalogEdit{op: "removeVPN", id: l.id})
 				return
@@ -87,7 +93,11 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 
 func lineActions(l lineRow, locked bool) []menuItem {
 	items := []menuItem{{title: fmt.Sprintf("查看引用（%d）…", l.refs)}, {title: "单条出口预览…"}}
-	if l.kind == "vpn" && !l.remote && !locked {
+	if locked {
+		return items
+	}
+	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()})
+	if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
 	return items

@@ -156,7 +156,7 @@ func catalogMenu(lines bool) {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	if lines {
-		browseLines(tray.catalog, !tray.canStart(), pick, memberSearch)
+		browseLines(tray.catalog, !tray.canStart(), pick, memberSearch, showSceneForm)
 		return
 	}
 	if tray.phase == trayOnline && tray.options.rules {
@@ -263,7 +263,11 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 	if sc.id == "" {
 		title = "新建场景"
 		hint = "保存前可查看新场景的单目标 VPN。选中新场景会关闭自动选择。"
-		selected = c.selected().id
+		if selected == "" {
+			selected = c.selected().id
+		} else if !c.line(selected).canStartScene() {
+			return
+		}
 	}
 	fields := []formField{{Label: "场景名称", Value: sc.name}}
 	rows := c.outletChoices(sc.defaultID)
@@ -275,7 +279,11 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 		}
 		fields = outletFields(fields[0], "默认线路", rows, selected, sc.id == "")
 		if sc.id == "" && c.scene(c.active).id != "" {
-			fields = append(fields, formField{Label: "保存后", Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})
+			choice := 0
+			if sc.defaultID != "" {
+				choice = 1
+			}
+			fields = append(fields, formField{Label: "保存后", Selected: choice, Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})
 		}
 	}
 	for current() && form(tray.hwnd, title, hint, fields) {
@@ -283,6 +291,9 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 			return
 		}
 		edit := catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, previousLineID: sc.defaultID, lineID: sc.defaultID}
+		if sc.id == "" {
+			edit.previousLineID = ""
+		}
 		if !sc.subscriptionDefault {
 			j := fields[2].Selected
 			if j < 0 || j >= len(rows) {

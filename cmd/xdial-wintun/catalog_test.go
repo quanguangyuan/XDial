@@ -118,3 +118,50 @@ func TestLocalImportPreview(t *testing.T) {
 		t.Fatal("sensitive preview")
 	}
 }
+
+func TestLineBrowserSceneReopen(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"profiles":[`, `"profiles":[`+editRemote+",", 1)
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"free", "direct", "g", "sub"} {
+		l := c.line(id)
+		if !l.canStartScene() {
+			t.Fatal(id)
+		}
+		e := catalogEdit{op: "scene", lineID: id, keepSelection: true, name: "Scene " + id}
+		if _, ok := c.vpnPreview(e); !ok {
+			t.Fatal("missing preview", id)
+		}
+		updated, err := c.commit(store, e, trayView{})
+		if err != nil {
+			t.Fatal(id, err)
+		}
+		store, err = windowsdesktop.Load(dir, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := store.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := projectLibrary(out)
+		if err != nil || after.revision != updated.revision || after.active != c.active || !after.automatic || len(after.scenes) != len(c.scenes)+1 || after.line(id).refs != l.refs+1 || after.scenes[len(after.scenes)-1].defaultID != id || after.line(id).remote != l.remote {
+			t.Fatal("reopen mismatch", id, err)
+		}
+		c = after
+	}
+	if c.line("off").canStartScene() || c.line("missing").canStartScene() {
+		t.Fatal("invalid seed")
+	}
+}
