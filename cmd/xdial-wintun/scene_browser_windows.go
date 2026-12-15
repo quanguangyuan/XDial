@@ -108,15 +108,17 @@ func chooseSceneMove(c catalog, id string, menu func([]menuItem) int) (catalogEd
 // Inspect a scene without going through F2's activation or edit actions.
 // Both preview modes keep the same filter and original scene ordinals.
 func chooseRoutingScene(c catalog, hint string, preview bool, menu func([]menuItem) int, search func(string) string) sceneChoice {
-	return pickRoutingScene(c, hint, preview, "", menu, search)
-}
-
-func pickRoutingScene(c catalog, hint string, preview bool, outletID string, menu func([]menuItem) int, search func(string) string) sceneChoice {
-	all := c.sceneChoices()
-	op, query := "mapping", ""
+	op := "mapping"
 	if preview {
 		op = "plan"
 	}
+	return pickRoutingScene(c, hint, op, "", menu, search)
+}
+
+func pickRoutingScene(c catalog, hint, op, outletID string, menu func([]menuItem) int, search func(string) string) sceneChoice {
+	all := c.sceneChoices()
+	query := ""
+	preview := op == "plan"
 	editable, sample := tray.canStart(), previewOnly()
 	current := func() bool {
 		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canStart()
@@ -148,6 +150,11 @@ func pickRoutingScene(c catalog, hint string, preview bool, outletID string, men
 				switch {
 				case c.mappings[sc.id].remote:
 					item.disabled = true
+				case op == "addBindings":
+					if c.mappings[sc.id].interleaved {
+						item.disabled = true
+						item.title += " · 交错顺序不可追加"
+					}
 				case sc.subscriptionDefault:
 					item.disabled = true
 					item.title += " · 订阅默认出口只读"

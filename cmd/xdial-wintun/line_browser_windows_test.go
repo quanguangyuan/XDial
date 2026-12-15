@@ -55,15 +55,15 @@ func TestTrayLineBrowser(t *testing.T) {
 		t.Fatal(step)
 	}
 	l := c.line("free")
-	if lineActions(l, false)[5].disabled {
+	if lineActions(l, false)[6].disabled {
 		t.Fatal("unused VPN blocked")
 	}
 	l.refs = 1
-	if !lineActions(l, false)[5].disabled {
+	if !lineActions(l, false)[6].disabled {
 		t.Fatal("referenced VPN deletable")
 	}
 	l.remote = true
-	if len(lineActions(l, false)) != 4 || lineActions(l, false)[2].disabled {
+	if len(lineActions(l, false)) != 5 || lineActions(l, false)[2].disabled {
 		t.Fatal("editable subscription")
 	}
 	browseLines(c, false, func([]menuItem) int { tray.catalog.revision[0] ^= 1; return 1 }, func(string) string { t.Fatal("stale selection"); return "" }, nil)
@@ -243,4 +243,70 @@ func TestTrayLineSceneOutlet(t *testing.T) {
 	}, nil, nil, nil)
 	target.ordinal = 0
 	setSceneOutlet(c, target, nil, nil, nil, nil)
+}
+
+func TestTrayLineMappings(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filterMembers(c.lineChoices(), "free vpn", nil, false)[0]
+	for _, mode := range []string{"save", "cancel", "stale", "online"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		step, checks, saves := 0, 0, 0
+		addLineMappings(c, target, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 5
+			case 2:
+				return 8
+			case 3:
+				return 7
+			case 4:
+				return 0
+			case 5:
+				if !items[2].checked || !items[7].checked || !items[8].checked {
+					t.Fatal("lost selection")
+				}
+				if mode == "cancel" {
+					return 5
+				}
+				return 0
+			}
+			t.Fatal("extra menu")
+			return -1
+		}, nil, nil, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "追加 2 条映射") || !strings.Contains(body, "单目标 VPN 将改变") {
+				t.Fatal(body)
+			}
+			if checks == 1 {
+				return false
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			if mode == "online" {
+				tray.phase = trayOnline
+			}
+			return true
+		}, func(e catalogEdit) {
+			saves++
+			if e.id != "b" || e.lineID != "free" || strings.Join(e.ruleIDs, ",") != "one,two" {
+				t.Fatal("wrong batch")
+			}
+		})
+		want := 0
+		if mode == "save" {
+			want = 1
+		}
+		if saves != want || step != 5 {
+			t.Fatal(mode, saves, step)
+		}
+	}
 }

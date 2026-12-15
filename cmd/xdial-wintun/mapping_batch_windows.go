@@ -162,6 +162,9 @@ func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTa
 }
 
 func chooseRulesForBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search func(string) string) []string {
+	return reviewRuleBatch(c, sc, menu, search, nil)
+}
+func reviewRuleBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search func(string) string, confirm func([]string) bool) []string {
 	m, ok := c.mappings[sc.id]
 	if !ok || m.remote || m.interleaved {
 		return nil
@@ -191,7 +194,7 @@ func chooseRulesForBatch(c catalog, sc sceneRow, menu func([]menuItem) int, sear
 			return -1
 		}
 		return i
-	}, search, nil, c.sceneLabel(sc))
+	}, search, confirm, c.sceneLabel(sc))
 }
 
 func addMappingBatch(c catalog, sc sceneRow) {
@@ -214,24 +217,7 @@ func addMappingBatch(c catalog, sc sceneRow) {
 		return
 	}
 	target := outlets[j]
-	chosen := map[string]bool{}
-	for _, id := range ids {
-		chosen[id] = true
+	if e, body, ok := c.mappingBatchDraft(sc.id, target, ids); ok {
+		confirmOutlet(c, e, body)
 	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "场景“%s”将追加 %d 条映射，统一使用 %d. %s。\n", scene, len(ids), target.ordinal, target.label)
-	n := 0
-	for i, r := range c.rules {
-		if !chosen[r.id] {
-			continue
-		}
-		if n == 8 {
-			fmt.Fprintf(&body, "\n另有 %d 条", len(ids)-n)
-			break
-		}
-		n++
-		fmt.Fprintf(&body, "\n映射 %d · 规则 %d · %s", len(c.mappings[sc.id].bindings)+n, i+1, r.label)
-	}
-	body.WriteString("\n\n已有映射优先，默认出口不变。")
-	confirmOutlet(c, catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ids, lineID: target.id}, body.String())
 }

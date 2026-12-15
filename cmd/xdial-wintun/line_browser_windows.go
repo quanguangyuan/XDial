@@ -77,17 +77,22 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				create(sceneRow{defaultID: l.id})
 			}
 			return
-		case 3:
+		case 3, 4:
 			if !locked && tray.phase == phase && sample == previewOnly() {
-				setSceneOutlet(c, rows[i-start], menu, sceneSearch, func(body string) bool { return message("保存前预览 · 场景默认出口", body, 0x134) }, changeOnce)
+				confirm := func(body string) bool { return message("保存前预览 · 场景线路", body, 0x134) }
+				if a == 3 {
+					setSceneOutlet(c, rows[i-start], menu, sceneSearch, confirm, changeOnce)
+				} else {
+					addLineMappings(c, rows[i-start], menu, sceneSearch, ruleSearch, confirm, changeOnce)
+				}
 			}
 			return
-		case 4:
+		case 5:
 			if tray.canStart() {
 				showVPNForm(l)
 			}
 			return
-		case 5:
+		case 6:
 			if tray.canStart() && message("删除线路", "确定删除未使用的线路“"+l.label()+"”？", 0x134) && tray.catalog.revision == c.revision {
 				changeOnce(catalogEdit{op: "removeVPN", id: l.id})
 				return
@@ -101,7 +106,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	if locked {
 		return items
 	}
-	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()})
+	items = append(items, menuItem{title: "用此线路新建场景…", disabled: !l.canStartScene()}, menuItem{title: "设为已有场景的默认出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路批量添加规则映射…", disabled: !l.canStartScene()})
 	if l.kind == "vpn" && !l.remote {
 		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
 	}
@@ -149,12 +154,50 @@ func setSceneOutlet(c catalog, line memberChoice, menu func([]menuItem) int, sea
 		return
 	}
 	target := fmt.Sprintf("F3 第 %d 条 · %s", line.ordinal, l.label())
-	choice := pickRoutingScene(c, "设为默认出口 · "+target, false, l.id, menu, search)
+	choice := pickRoutingScene(c, "设为默认出口 · "+target, "defaultOutlet", l.id, menu, search)
 	if choice.scene.id == "" || phase != tray.phase || sample != previewOnly() {
 		return
 	}
 	edit, body, ok := c.sceneOutletChange(choice.scene.id, line.id)
 	if ok {
 		reviewOutlet(c, edit, body, confirm, save)
+	}
+}
+
+func addLineMappings(c catalog, target memberChoice, menu func([]menuItem) int, findScene, findRule func(string) string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	if !current() || target.ordinal < 1 || target.ordinal > len(c.lines) {
+		return
+	}
+	l := c.lines[target.ordinal-1]
+	if l.id != target.id || !l.canStartScene() {
+		return
+	}
+	hint := fmt.Sprintf("批量添加映射 · F3 第 %d 条 · %s", target.ordinal, l.label())
+	sc := pickRoutingScene(c, hint, "addBindings", l.id, menu, findScene).scene
+	if !current() || sc.id == "" {
+		return
+	}
+	var draft catalogEdit
+	ids := reviewRuleBatch(c, sc, menu, findRule, func(ids []string) bool {
+		if !current() {
+			return false
+		}
+		e, body, ok := c.mappingBatchDraft(sc.id, target, ids)
+		if !ok {
+			return false
+		}
+		preview, ok := c.vpnPreview(e)
+		if !ok || !confirm(body+"\n\n"+preview) {
+			return false
+		}
+		draft = e
+		return true
+	})
+	if len(ids) > 0 && current() {
+		save(draft)
 	}
 }

@@ -224,6 +224,9 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 		empty := "没有匹配的成员"
 		if ruleScene != "" {
 			confirm = fmt.Sprintf("为 %d 条规则选择出口… · %s", len(chosen), ruleScene)
+			if confirmSelection != nil {
+				confirm = fmt.Sprintf("预览追加 %d 条映射… · %s", len(chosen), ruleScene)
+			}
 			empty = "没有匹配的规则"
 		}
 		full := options.keepOne && len(chosen) == len(all)

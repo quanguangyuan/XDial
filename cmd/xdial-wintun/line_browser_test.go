@@ -150,3 +150,45 @@ func TestLineBrowserSceneOutlet(t *testing.T) {
 		t.Fatal("selection changed")
 	}
 }
+
+func TestLineBrowserMappingDraft(t *testing.T) {
+	lib := routeFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filterMembers(c.lineChoices(), "free vpn", nil, false)[0]
+	e, body, ok := c.mappingBatchDraft("b", target, []string{"two", "one"})
+	if !ok || strings.Join(e.ruleIDs, ",") != "one,two" || !strings.Contains(body, "映射 2 · 规则 1") || !strings.Contains(body, "映射 3 · 规则 2") || strings.Contains(body, ".invalid") || strings.Contains(body, "SENSITIVE") {
+		t.Fatal(body)
+	}
+	vpn, ok := c.proposedVPN(e)
+	if !ok || vpn != "free" {
+		t.Fatal("preview")
+	}
+	out := editTestApply(t, lib, e)
+	editTestPreserved(t, out)
+	editTestReject(t, out, e)
+	after, err := projectLibrary(out)
+	if err != nil || after.active != c.active || !after.automatic || after.scene("b").defaultID != "direct" || after.scene("b").vpnID != vpn {
+		t.Fatal("wrong scene")
+	}
+	rows := after.mappings["b"].bindings
+	if len(rows) != 3 || rows[0].line != "other" || rows[1].rule != "one" || rows[2].rule != "two" || rows[1].line != "free" || rows[2].line != "free" {
+		t.Fatal("wrong order")
+	}
+	for _, ids := range [][]string{nil, {"one", "one"}, {"r"}, {"missing"}} {
+		if _, _, ok := c.mappingBatchDraft("b", target, ids); ok {
+			t.Fatal("invalid mapping")
+		}
+	}
+	if _, _, ok := after.mappingBatchDraft("b", target, e.ruleIDs); ok {
+		t.Fatal("already bound")
+	}
+	for _, m := range []mappingRow{{interleaved: true}, {remote: true}} {
+		c.mappings["b"] = m
+		if _, _, ok := c.mappingBatchDraft("b", target, e.ruleIDs); ok {
+			t.Fatal("read-only")
+		}
+	}
+}

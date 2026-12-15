@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Rule IDs may repeat in separate condition rows. Match the original row,
 // rule and previous outlet against the same library revision before writing.
@@ -54,4 +57,46 @@ func (c catalog) savedOutletDetails(title, id string) ([]string, []lineUse) {
 	}
 	headers = append(headers, fmt.Sprintf("出口共有 %d 处直接引用", len(uses)))
 	return headers, uses
+}
+
+func (c catalog) mappingBatchDraft(sceneID string, target memberChoice, ids []string) (catalogEdit, string, bool) {
+	sc := c.scene(sceneID)
+	m, exists := c.mappings[sceneID]
+	if !exists || sc.id == "" || m.remote || m.interleaved || len(ids) == 0 || target.ordinal < 1 || target.ordinal > len(c.lines) {
+		return catalogEdit{}, "", false
+	}
+	l := c.lines[target.ordinal-1]
+	if l.id != target.id || !l.canStartScene() {
+		return catalogEdit{}, "", false
+	}
+	scene := c.sceneLabel(sc)
+	chosen := map[string]bool{}
+	for _, id := range ids {
+		chosen[id] = true
+	}
+	ordered := make([]string, 0, len(ids))
+	for _, v := range c.ruleChoices(sc.id) {
+		if chosen[v.rule.id] && v.available() {
+			ordered = append(ordered, v.rule.id)
+		}
+	}
+	if len(ordered) != len(ids) {
+		return catalogEdit{}, "", false
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, "场景“%s”将追加 %d 条映射，统一使用 %d. %s。\n", scene, len(ids), target.ordinal, l.label())
+	n := 0
+	for i, r := range c.rules {
+		if !chosen[r.id] {
+			continue
+		}
+		if n == 8 {
+			fmt.Fprintf(&body, "\n另有 %d 条", len(ids)-n)
+			break
+		}
+		n++
+		fmt.Fprintf(&body, "\n映射 %d · 规则 %d · %s", len(c.mappings[sc.id].bindings)+n, i+1, r.label)
+	}
+	body.WriteString("\n\n已有映射优先，默认出口不变。")
+	return catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ordered, lineID: l.id}, body.String(), true
 }
