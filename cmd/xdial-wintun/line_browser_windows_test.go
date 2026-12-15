@@ -78,10 +78,10 @@ func TestTrayLineUse(t *testing.T) {
 	l := c.line("g")
 	for i, want := range c.lineUses[l.id] {
 		got := chooseLineUse(c, l, func(items []menuItem) int {
-			if len(items) != 5 || !strings.Contains(items[2].title, "来源 Local") || items[2+i].disabled {
+			if len(items) != 7 || !strings.Contains(items[4].title, "来源 Local") || items[4+i].disabled {
 				t.Fatal(items)
 			}
-			return 2 + i
+			return 4 + i
 		})
 		if got != want {
 			t.Fatal(got)
@@ -90,10 +90,10 @@ func TestTrayLineUse(t *testing.T) {
 	if chooseLineUse(c, c.line("direct"), func(items []menuItem) int { return len(items) - 1 }).kind != "" {
 		t.Fatal("opened download")
 	}
-	if chooseLineUse(c, l, func([]menuItem) int { tray.phase = trayIdle; return 2 }).kind != "" {
+	if chooseLineUse(c, l, func([]menuItem) int { tray.phase = trayIdle; return 4 }).kind != "" {
 		t.Fatal("phase changed")
 	}
-	if chooseLineUse(c, l, func([]menuItem) int { tray.catalog.revision[0]++; return 3 }).kind != "" {
+	if chooseLineUse(c, l, func([]menuItem) int { tray.catalog.revision[0]++; return 5 }).kind != "" {
 		t.Fatal("stale navigation")
 	}
 }

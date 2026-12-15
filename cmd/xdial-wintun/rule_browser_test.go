@@ -56,3 +56,38 @@ func TestRuleBrowserProjection(t *testing.T) {
 		t.Fatal("wrong updated rule scope", err)
 	}
 }
+
+func ruleUseFixture() catalog {
+	c := ruleBrowserFixture()
+	c.active = "a"
+	c.scenes = []sceneRow{{id: "a", name: "Same"}, {id: "b", name: "Same"}}
+	c.lines = []lineRow{{id: "p", name: "Shared", source: "West", enabled: true, server: "SENSITIVE.invalid"}, {id: "q", name: "Shared", source: "East", enabled: true}}
+	c.mappings["a"] = mappingRow{remote: true, source: "Alpha", bindings: []bindingRow{{"east", "p", 1}, {"west", "q", 0}, {"east", "q", 2}}}
+	c.mappings["b"] = mappingRow{source: "Beta", bindings: []bindingRow{{"east", "q", 0}}}
+	return c
+}
+
+func TestRuleBrowserReferences(t *testing.T) {
+	c := ruleUseFixture()
+	uses := c.ruleUses("east")
+	if len(uses) != 3 || uses[0].owner != "a" || uses[0].index != 0 || uses[1].owner != "a" || uses[1].index != 2 || uses[2].owner != "b" || uses[2].index != 0 || len(c.ruleUses("unused")) != 0 {
+		t.Fatal(uses)
+	}
+	rows := c.referenceChoices(uses)
+	if strings.Contains(fmt.Sprint(rows), "SENSITIVE") || !strings.Contains(rows[1].label, "订阅只读") || !strings.Contains(rows[1].label, "2 个条件") {
+		t.Fatal("reference projection")
+	}
+	for query, want := range map[string]int{"same west": 0, "alpha EAST": 1, "映射 3": 1, "beta shared": 2} {
+		hits := filterMembers(rows, query, nil, false)
+		if len(hits) != 1 || hits[0].ordinal != want+1 {
+			t.Fatal(query, hits)
+		}
+		use := uses[hits[0].ordinal-1]
+		if c.mappings[use.owner].bindings[use.index].rule != "east" {
+			t.Fatal("lost binding")
+		}
+	}
+	if c.active != "a" || len(filterMembers(rows, "sensitive", nil, false)) != 0 {
+		t.Fatal("unsafe lookup")
+	}
+}

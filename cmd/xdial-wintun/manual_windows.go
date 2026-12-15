@@ -59,23 +59,12 @@ func manualMenu() {
 		}
 		manualForm(e, r.refs)
 	case 1:
-		var scenes []menuItem
-		var targets []sceneRow
-		for n, sc := range c.scenes {
-			for j, b := range c.mappings[sc.id].bindings {
-				if b.rule == r.id {
-					targets = append(targets, sc)
-					scenes = append(scenes, menuItem{title: fmt.Sprintf("%d. %s · 映射 %d → %s", n+1, c.sceneLabel(sc), j+1, c.line(b.line).label()), checked: sc.id == c.active})
-				}
-			}
-		}
-		if len(scenes) == 0 {
+		uses := c.ruleUses(r.id)
+		if len(uses) == 0 {
 			message("引用场景", "尚未绑定。可按 F6 添加映射。", 0x40)
-		} else {
-			if i := pick(scenes); i >= 0 {
-				mappingMenu(c, targets[i])
-			}
+			return
 		}
+		openLineUse(c, chooseReference(c, r.label, uses, pick, referenceSearch))
 	case 3:
 		showRuleCopy(c, r, actionForm, applyChange, showError)
 	case 2:

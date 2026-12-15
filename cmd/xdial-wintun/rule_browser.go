@@ -58,3 +58,49 @@ func filterRules(rows []ruleChoice, query string, mapping, limited bool) []ruleC
 	}
 	return matches
 }
+
+// A repeated rule can have several condition subsets in the same scene.
+// Keep the scene ID and binding index together throughout navigation.
+func (c catalog) ruleUses(ruleID string) []lineUse {
+	lines := make(map[string]string, len(c.lines))
+	for _, l := range c.lines {
+		lines[l.id] = l.label()
+	}
+	var uses []lineUse
+	for n, sc := range c.scenes {
+		for j, b := range c.mappings[sc.id].bindings {
+			if b.rule != ruleID {
+				continue
+			}
+			label := fmt.Sprintf("场景 %d · %s · 映射 %d → %s", n+1, sc.name, j+1, lines[b.line])
+			if b.conditions > 0 {
+				label += fmt.Sprintf(" · %d 个条件", b.conditions)
+			}
+			uses = append(uses, lineUse{label, "mapping", sc.id, j})
+		}
+	}
+	return uses
+}
+
+func (c catalog) referenceChoices(uses []lineUse) []memberChoice {
+	rows := make([]memberChoice, 0, len(uses))
+	for i, use := range uses {
+		label := use.label
+		var source string
+		switch use.kind {
+		case "default", "mapping":
+			m := c.mappings[use.owner]
+			source = m.source
+			if m.remote {
+				label += " · 订阅只读"
+			}
+		case "group":
+			source = c.line(use.owner).source
+		}
+		if source != "" {
+			label += " · 来源 " + source
+		}
+		rows = append(rows, memberChoice{use.owner, label, i + 1})
+	}
+	return rows
+}

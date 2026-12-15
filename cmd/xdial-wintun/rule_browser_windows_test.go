@@ -105,3 +105,56 @@ func TestTrayRuleCopy(t *testing.T) {
 		t.Fatal("stale copy")
 	}
 }
+
+func TestTrayRuleReferenceSearch(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleUseFixture()
+	tray.catalog = c
+	tray.phase = trayOnline
+	uses := c.ruleUses("east")
+	step := 0
+	got := chooseReference(c, "Rule", uses, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			if len(items) != 7 || !items[4].checked || !items[5].checked || items[6].checked || !items[3].disabled {
+				t.Fatal(items)
+			}
+			return 2
+		case 2:
+			if len(items) != 5 || !items[4].disabled {
+				t.Fatal(items)
+			}
+			return 3
+		case 3:
+			if len(items) != 7 {
+				t.Fatal(items)
+			}
+			return 2
+		case 4:
+			if len(items) != 5 || !strings.Contains(items[4].title, "映射 3") || !items[4].checked || items[4].disabled {
+				t.Fatal(items)
+			}
+			return 4
+		}
+		t.Fatal("extra picker")
+		return -1
+	}, func(string) string {
+		if step == 1 {
+			return "absent"
+		}
+		return "alpha east"
+	})
+	if got.kind != "mapping" || got.index != 2 || got.owner != "a" || tray.catalog.active != "a" {
+		t.Fatal(got)
+	}
+	for _, invalidate := range []func(){func() { tray.phase = trayIdle }, func() { tray.catalog.revision[0]++ }, func() { tray.quitting = true }} {
+		tray.catalog = c
+		tray.phase = trayOnline
+		tray.quitting = false
+		if chooseReference(c, "Rule", uses, func([]menuItem) int { invalidate(); return 5 }, nil).kind != "" {
+			t.Fatal("stale jump")
+		}
+	}
+}

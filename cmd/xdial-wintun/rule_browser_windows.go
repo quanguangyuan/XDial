@@ -71,3 +71,50 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 	}
 	return ruleRow{}, false
 }
+
+func referenceSearch(query string) string {
+	fields := []formField{{Label: "名称、来源或编号", Value: query}}
+	if actionForm(tray.hwnd, "搜索引用", "用空格分隔关键词。仅搜索显示文字，保留原场景和映射编号。", fields, "搜索") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
+func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuItem) int, search func(string) string) lineUse {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.catalog.revision == c.revision && tray.phase == phase && sample == previewOnly()
+	}
+	all := c.referenceChoices(uses)
+	query := ""
+	for current() {
+		rows := filterMembers(all, query, nil, false)
+		items := []menuItem{{title: title + " · 已保存的直接引用", disabled: true}, {title: "返回"}, {title: fmt.Sprintf("搜索引用…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0}, {title: "清除搜索", disabled: query == ""}}
+		start := len(items)
+		for _, r := range rows {
+			use := uses[r.ordinal-1]
+			active := (use.kind == "mapping" || use.kind == "default") && use.owner == c.active
+			items = append(items, menuItem{title: r.label, disabled: use.kind == "", checked: active})
+		}
+		if len(rows) == 0 {
+			empty := "没有匹配的引用"
+			if len(all) == 0 {
+				empty = "暂无直接引用"
+			}
+			items = append(items, menuItem{title: empty, disabled: true})
+		}
+		i := menu(items)
+		if !current() || i < 2 || i >= len(items) || items[i].disabled {
+			break
+		}
+		switch i {
+		case 2:
+			query = search(query)
+		case 3:
+			query = ""
+		default:
+			return uses[rows[i-start].ordinal-1]
+		}
+	}
+	return lineUse{}
+}

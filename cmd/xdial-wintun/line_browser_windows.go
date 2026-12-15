@@ -94,34 +94,7 @@ func lineActions(l lineRow, locked bool) []menuItem {
 }
 
 func chooseLineUse(c catalog, l lineRow, menu func([]menuItem) int) lineUse {
-	uses := c.lineUses[l.id]
-	items := []menuItem{{title: l.label() + " · 已保存的直接引用", disabled: true}, {title: "返回"}}
-	for _, use := range uses {
-		label := use.label
-		var source string
-		switch use.kind {
-		case "default", "mapping":
-			source = c.mappings[use.owner].source
-		case "group":
-			source = c.line(use.owner).source
-		}
-		if source != "" {
-			label += " · 来源 " + source
-		}
-		items = append(items, menuItem{title: label, disabled: use.kind == ""})
-	}
-	if len(uses) == 0 {
-		items = append(items, menuItem{title: "暂无直接引用", disabled: true})
-	}
-	if tray.quitting || tray.catalog.revision != c.revision {
-		return lineUse{}
-	}
-	phase, sample := tray.phase, previewOnly()
-	i := menu(items)
-	if i < 2 || i >= len(items) || items[i].disabled || tray.quitting || tray.catalog.revision != c.revision || tray.phase != phase || previewOnly() != sample {
-		return lineUse{}
-	}
-	return uses[i-2]
+	return chooseReference(c, l.label(), c.lineUses[l.id], menu, referenceSearch)
 }
 
 // Walk up the group graph iteratively. Following a reference never selects
