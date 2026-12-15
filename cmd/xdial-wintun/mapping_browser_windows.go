@@ -79,7 +79,7 @@ func mappingConfirmation(scene string, all []memberChoice, i, action int) string
 		if action == 2 {
 			j = i + 1
 		}
-		text += fmt.Sprintf("与完整列表第 %d 条交换顺序？\n%s", j+1, all[j].label)
+		return text + fmt.Sprintf("移到第 %d 条。\n", j+1) + mappingMoveReview(all, i, j)
 	}
 	return text + "\n\n修改可能改变规则优先级。"
 }
@@ -91,10 +91,10 @@ func chooseMappingMove(c catalog, sc sceneRow, all []memberChoice, from int, men
 	}
 	target := func(j int) bindingTarget { b := m.bindings[j]; return bindingTarget{j, b.rule, b.line} }
 	var move catalogEdit
-	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "可能改变规则优先级。", menu, search, func(j int, body string) bool {
+	to := chooseMovePosition(c, all, from, "场景“"+c.sceneLabel(sc)+"”", "", menu, search, func(j int, body string) bool {
 		move = catalogEdit{op: "moveBinding", id: sc.id, bindingTargets: []bindingTarget{target(from), target(j)}}
 		preview, ok := c.vpnPreview(move)
-		return ok && confirm(body+"\n\n"+preview)
+		return ok && confirm(body+"\n"+mappingMoveReview(all, from, j)+"\n\n"+preview)
 	})
 	if to < 0 {
 		return catalogEdit{}, false
@@ -211,12 +211,19 @@ func chooseMappingReorder(c catalog, sc sceneRow, all []memberChoice, menu func(
 		rows[i] = memberChoice{key, all[i].label, i + 1}
 		targets[key] = bindingTarget{i, b.rule, b.line}
 	}
-	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, menu, search, confirm, func(_, next []string, _ memberChoice) (catalogEdit, string, bool) {
+	return chooseRowReorder(c, "场景 · "+c.sceneLabel(sc), order, rows, menu, search, confirm, func(ids, next []string, _ memberChoice) (catalogEdit, string, bool) {
 		e := catalogEdit{op: "reorderBindings", id: sc.id}
 		for _, key := range next {
 			e.bindingTargets = append(e.bindingTargets, targets[key])
 		}
 		preview, ok := c.vpnPreview(e)
-		return e, "调整顺序可能改变规则优先级。\n" + preview, ok
+		if !ok {
+			return catalogEdit{}, "", false
+		}
+		selected := make(map[int]bool, len(ids))
+		for _, key := range ids {
+			selected[targets[key].index] = true
+		}
+		return e, "规则优先级 · " + mappingCrossings(all, e.bindingTargets, selected) + "\n\n" + preview, true
 	})
 }

@@ -26,7 +26,7 @@ func TestTrayMappingBrowser(t *testing.T) {
 		t.Fatal(i)
 	}
 	body := mappingConfirmation("demo", rows, i, 1)
-	if !strings.Contains(body, "Hidden") || !strings.Contains(body, "Last") || strings.Contains(body, "First") {
+	if !strings.Contains(body, "原第 2 条 → 第 3 条 · Hidden") || !strings.Contains(body, "Last") || strings.Contains(body, "First") {
 		t.Fatal(body)
 	}
 	if chooseMapping(c, rows, "test", false, true, func([]menuItem) int { return 3 }, nil) != -1 {
@@ -239,7 +239,7 @@ func TestTrayMappingMove(t *testing.T) {
 		return 3
 	}, func(string) string { return "last" }, func(body string) bool {
 		checks++
-		if !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
+		if !strings.Contains(body, "保存后无可拨 VPN") || !strings.Contains(body, "原第 2 条 → 第 1 条 · Middle") || !strings.Contains(body, "原第 3 条之后") || !strings.Contains(body, "First") || !strings.Contains(body, "Last") {
 			t.Fatal(body)
 		}
 		return checks == 2
@@ -490,7 +490,7 @@ func TestMappingBrowserReorderWindows(t *testing.T) {
 			t.Fatal(mode, step)
 			return -1
 		}, nil, func(body string) bool {
-			if !strings.Contains(body, "规则优先级") || !strings.Contains(body, "保存后无可拨 VPN") {
+			if !strings.Contains(body, "规则优先级") || !strings.Contains(body, "原第 2 条 → 第 3 条 · Middle") || !strings.Contains(body, "保存后无可拨 VPN") {
 				t.Fatal(body)
 			}
 			switch mode {

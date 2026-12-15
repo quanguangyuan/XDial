@@ -91,3 +91,33 @@ func TestMappingBrowserOutletDetails(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestMappingBrowserPriorityReview(t *testing.T) {
+	all := []memberChoice{{"r", "A", 1}, {"x", "Hidden", 2}, {"r", "B", 3}, {"r", "C", 4}, {"x", "Other", 5}, {"r", "D", 6}}
+	for _, test := range []struct {
+		from, to int
+		want     []string
+	}{
+		{0, 2, []string{"提前 2 条，后移 0 条", "原第 2 条 → 第 1 条 · Hidden", "原第 3 条 → 第 2 条 · B"}},
+		{3, 1, []string{"提前 0 条，后移 2 条", "原第 2 条 → 第 3 条 · Hidden", "原第 3 条 → 第 4 条 · B"}},
+		{0, 5, []string{"跨过 5 条", "另有 2 条未列出"}},
+	} {
+		got := mappingMoveReview(all, test.from, test.to)
+		for _, part := range test.want {
+			if !strings.Contains(got, part) {
+				t.Fatal(got)
+			}
+		}
+	}
+	// Move the first and last mappings together, between B and C.
+	order := []bindingTarget{{index: 1}, {index: 2}, {index: 0}, {index: 5}, {index: 3}, {index: 4}}
+	got := mappingCrossings(all, order, map[int]bool{0: true, 5: true})
+	for _, part := range []string{"跨过 4 条映射（提前 2 条，后移 2 条）", "原第 2 条 → 第 1 条 · Hidden", "原第 3 条 → 第 2 条 · B", "原第 4 条 → 第 5 条 · C", "原第 5 条 → 第 6 条 · Other"} {
+		if !strings.Contains(got, part) {
+			t.Fatal(got)
+		}
+	}
+	if strings.Contains(got, "原第 1 条") || strings.Contains(got, "原第 6 条") || mappingMoveReview(all, -1, 0) != "" || mappingMoveReview(all, 2, 2) != "" {
+		t.Fatal(got)
+	}
+}

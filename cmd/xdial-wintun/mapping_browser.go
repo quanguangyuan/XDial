@@ -150,3 +150,41 @@ func (c catalog) replacementDraft(sceneID string, all []memberChoice, target mem
 	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, l.label(), len(targets)-len(changes), lines.String())
 	return catalogEdit{op: "setBindings", id: sceneID, lineID: target.id, bindingTargets: changes}, body, true
 }
+
+// Both selected and unselected rows retain their own relative order. An
+// unselected row changes position exactly when a selected row crosses it.
+// Use full positions, never rule IDs (a rule may have several condition sets).
+func mappingCrossings(all []memberChoice, order []bindingTarget, selected map[int]bool) string {
+	var earlier, later int
+	var details strings.Builder
+	for pos, target := range order {
+		old := target.index
+		if old == pos || selected[old] {
+			continue
+		}
+		count := &later
+		if pos < old {
+			count = &earlier
+		}
+		*count++
+		// Show examples from both directions even in a large mixed move.
+		if *count <= 3 {
+			fmt.Fprintf(&details, "\n原第 %d 条 → 第 %d 条 · %s", old+1, pos+1, all[old].label)
+		}
+	}
+	if omitted := max(0, earlier-3) + max(0, later-3); omitted > 0 {
+		fmt.Fprintf(&details, "\n另有 %d 条未列出。", omitted)
+	}
+	return fmt.Sprintf("跨过 %d 条映射（提前 %d 条，后移 %d 条）%s\n条件重叠时，排在前面的规则优先匹配。", earlier+later, earlier, later, details.String())
+}
+
+func mappingMoveReview(all []memberChoice, from, to int) string {
+	order := make([]bindingTarget, len(all))
+	for i := range order {
+		order[i].index = i
+	}
+	if !moveTo(order, from, to) {
+		return ""
+	}
+	return mappingCrossings(all, order, map[int]bool{from: true})
+}
