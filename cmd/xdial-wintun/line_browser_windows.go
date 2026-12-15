@@ -88,8 +88,12 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		if !locked {
 			for _, u := range c.lineUses[l.id] {
 				if u.kind == "group" {
-					actions = append(actions, menuItem{title: "跨组替换此成员…"})
-					break
+					if len(actions) == groupIndex {
+						actions = append(actions, menuItem{title: "跨组替换此成员…"})
+					} else {
+						actions = append(actions, menuItem{title: "从多个组移除此成员…"})
+						break
+					}
 				}
 			}
 		}
@@ -98,6 +102,10 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			continue
 		}
 		if a >= len(actions) || actions[a].disabled || !current() {
+			return
+		}
+		if a == groupIndex+1 {
+			removeGroupSlots(c, rows[i-start], menu, groupSearch, message, changeOnce)
 			return
 		}
 		if a == groupIndex {

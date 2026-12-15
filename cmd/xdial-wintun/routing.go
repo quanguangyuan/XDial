@@ -268,15 +268,9 @@ func updateGroup(root editObject, p *config.Profile, src editSources, e catalogE
 		if e.op == "removeMember" {
 			ids = []string{e.lineID}
 		}
-		kept, err := remainingMembers(line, ids, editReferenced(p, src.Profiles, e.id))
-		if err != nil {
+		if err := patchGroupRemoval(group, line, ids, editReferenced(p, src.Profiles, e.id)); err != nil {
 			return "", err
 		}
-		if len(kept) == 0 {
-			delete(group, "group_default")
-			group["type"] = editJSON(config.LineTypeSelector)
-		}
-		group["group_members"] = editJSON(kept)
 	case "moveMembers":
 		next, ok := reorderMembers(members, e.memberIDs, e.toMember, e.toIndex)
 		if !ok {
@@ -594,5 +588,18 @@ func patchGroupSlot(group editObject, line, candidate *config.Line, e catalogEdi
 	next := slices.Clone(members)
 	next[e.index] = e.lineID
 	group["group_members"] = editJSON(next)
+	return nil
+}
+
+func patchGroupRemoval(group editObject, line *config.Line, ids []string, referenced bool) error {
+	kept, err := remainingMembers(line, ids, referenced)
+	if err != nil {
+		return err
+	}
+	if len(kept) == 0 {
+		delete(group, "group_default")
+		group["type"] = editJSON(config.LineTypeSelector)
+	}
+	group["group_members"] = editJSON(kept)
 	return nil
 }

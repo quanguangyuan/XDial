@@ -36,3 +36,19 @@ func changeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, se
 		return e, ok && reviewChangePages(pages, total, "确认跨组替换", summary, current, menu, notify)
 	})
 }
+
+func removeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
+	phase, dir := tray.phase, tray.options.dir
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+	}
+	if !current() {
+		return
+	}
+	reviewOutletBatch(c.groupRemovalOptions(old), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
+		e, pages, ok := c.groupRemovalDraft(old, ids)
+		total := fmt.Sprintf("%d 个线路组", len(ids))
+		summary := fmt.Sprintf("从 %s 移除 F3 #%d · %s。\n保留原线路或子组，不改变其他成员的相对顺序，不连接或测速。\n确认全部保存？选“否”返回改选。", total, old.ordinal, reviewLabel(old.label))
+		return e, ok && reviewChangePages(pages, total, "确认跨组移除", summary, current, menu, notify)
+	})
+}

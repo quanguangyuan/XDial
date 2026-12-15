@@ -98,3 +98,86 @@ func TestLineBrowserGroupSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserRemoveAcrossGroups(t *testing.T) {
+	_, lib, old, _ := groupSlotsFixture(t)
+	lib = strings.Replace(lib, `"groups":[`, `"groups":[{"id":"single","type":"selector","enabled":true,"group_members":["p"]},{"id":"used","type":"selector","enabled":true,"group_members":["p"]},`, 1)
+	lib = strings.Replace(lib, `"default_line_id":"direct"`, `"default_line_id":"used"`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range c.lineChoices() {
+		if l.id == "p" {
+			old = l
+		}
+	}
+	opts := c.groupRemovalOptions(old)
+	if len(opts.available) != 3 || len(opts.blocked) != 3 || !strings.Contains(opts.blocked[0].label, "至少保留") || !strings.Contains(opts.blocked[1].label, "固定出口") {
+		t.Fatal(opts)
+	}
+	e, pages, ok := c.groupRemovalDraft(old, []string{"spare", "single", "auto"})
+	if !ok || len(pages) != 3 || !strings.Contains(pages[0], "保留 0 项") || !strings.Contains(pages[1], "保留自动选择") || !strings.Contains(pages[2], "固定出口不变") {
+		t.Fatal(pages)
+	}
+	for _, id := range []string{"used", "fixed", "g", "missing", "auto"} {
+		if _, _, ok := c.groupRemovalDraft(old, []string{"auto", id}); ok {
+			t.Fatal(id)
+		}
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"used", "fixed", "g"} {
+		for _, g := range c.groups {
+			if g.id == id {
+				pos := 0
+				if id == "fixed" {
+					pos = 1
+				}
+				e.groupSlots[id] = groupSlot{pos, g.selected, g.automatic}
+			}
+		}
+		if _, err = c.commit(store, e, trayView{}); err == nil {
+			t.Fatal("unsafe removal", id)
+		}
+		delete(e.groupSlots, id)
+		if data, err := store.Text(); err != nil || data != lib {
+			t.Fatal("partial save")
+		}
+	}
+	changed := editTestApply(t, lib, catalogEdit{op: "memberDown", id: "auto", lineID: "p"})
+	editTestReject(t, changed, e)
+	followed := strings.Replace(lib, `"profiles":[`, `"groupSources":{"spare":{"profileID":"local","followsMembers":true,"sourceMembers":["q","p"]}},"profiles":[`, 1)
+	editTestReject(t, followed, e)
+	if _, err = c.commit(store, e, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, text)
+	after, err := projectLibrary(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.line("p").id == "" || after.line("p").refs != c.line("p").refs-3 || after.active != c.active || after.scene("a").defaultID != "used" {
+		t.Fatal("references changed")
+	}
+	for i, g := range after.groups {
+		if strings.Join(g.members, ",") != []string{"", "p", "q,p", "q", "q", "g", "p,q"}[i] || g.automatic != c.groups[i].automatic {
+			t.Fatal(g)
+		}
+	}
+}

@@ -16,10 +16,11 @@ type groupSlot struct {
 }
 
 // Only the detached group array changes until every selected slot checks out.
-func replaceAcrossGroups(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
+func editAcrossGroups(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
 	var groups []editObject
+	removing := e.op == "removeAcrossGroups"
 	candidate := p.FindLine(e.lineID)
-	if len(e.groupSlots) == 0 || e.previousLineID == "" || !selectable(candidate) || json.Unmarshal(root["groups"], &groups) != nil {
+	if len(e.groupSlots) == 0 || e.previousLineID == "" || (!removing && !selectable(candidate)) || json.Unmarshal(root["groups"], &groups) != nil {
 		return "", errChanged
 	}
 	changed := 0
@@ -40,11 +41,16 @@ func replaceAcrossGroups(root editObject, p *config.Profile, src editSources, e 
 		if !slot.automatic && selected == "" && len(line.GroupMembers) > 0 {
 			selected = line.GroupMembers[0]
 		}
-		if selected != slot.selected {
+		if selected != slot.selected || slot.index < 0 || slot.index >= len(line.GroupMembers) || line.GroupMembers[slot.index] != e.previousLineID {
 			return "", errChanged
 		}
 		e.index = slot.index
-		if err := patchGroupSlot(group, line, candidate, e); err != nil {
+		if removing {
+			referenced := len(line.GroupMembers) == 1 && editReferenced(p, src.Profiles, id)
+			if err := patchGroupRemoval(group, line, []string{e.previousLineID}, referenced); err != nil {
+				return "", err
+			}
+		} else if err := patchGroupSlot(group, line, candidate, e); err != nil {
 			return "", err
 		}
 		changed++
@@ -103,6 +109,51 @@ func (c catalog) groupSlotDraft(old, target memberChoice, ids []string) (catalog
 			lines[i] = reviewLabel(lines[i])
 		}
 		pages = append(pages, strings.Join(lines, "\n"))
+	}
+	if len(ids) == 0 || len(e.groupSlots) != len(ids) {
+		return catalogEdit{}, nil, false
+	}
+	return e, pages, true
+}
+
+func (c catalog) groupRemovalOptions(old memberChoice) memberOptions {
+	opts := memberOptions{removal: true, replacement: fmt.Sprintf("F3 #%d · %s", old.ordinal, old.label)}
+	rows, blocked := c.removalDestinations(old.id)
+	for _, row := range rows {
+		if why := blocked[row.id]; why != "" {
+			if !c.groups[row.ordinal-1].followed {
+				row.label += " · " + why
+			}
+			opts.blocked = append(opts.blocked, row)
+		} else {
+			opts.available = append(opts.available, row)
+		}
+	}
+	return opts
+}
+
+func (c catalog) groupRemovalDraft(old memberChoice, ids []string) (catalogEdit, []string, bool) {
+	selected := map[string]bool{}
+	for _, id := range ids {
+		selected[id] = true
+	}
+	e := catalogEdit{op: "removeAcrossGroups", previousLineID: old.id, groupSlots: map[string]groupSlot{}}
+	var pages []string
+	for _, row := range c.groupRemovalOptions(old).available {
+		if !selected[row.id] {
+			continue
+		}
+		if old.ordinal < 1 || old.ordinal > len(c.lines) || c.lines[old.ordinal-1].id != old.id || !memberType(c.lines[old.ordinal-1].kind) {
+			return catalogEdit{}, nil, false
+		}
+		g := c.groups[row.ordinal-1]
+		pos := slices.Index(g.members, old.id)
+		e.groupSlots[g.id] = groupSlot{pos, g.selected, g.automatic}
+		page := []string{fmt.Sprintf("F5 第 %d 组 · %s", row.ordinal, reviewLabel(groupTitle(c.line(g.id)))), fmt.Sprintf("移除第 %d 个成员，保留 %d 项", pos+1, len(g.members)-1), fmt.Sprintf("F3 #%d · %s", old.ordinal, reviewLabel(old.label))}
+		for _, line := range strings.Split(c.memberChangeImpact(g, []string{old.id}, false), "\n") {
+			page = append(page, reviewLabel(line))
+		}
+		pages = append(pages, strings.Join(page, "\n"))
 	}
 	if len(ids) == 0 || len(e.groupSlots) != len(ids) {
 		return catalogEdit{}, nil, false

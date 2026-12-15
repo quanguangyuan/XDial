@@ -113,7 +113,7 @@ func reviewChangePages(pages []string, total, title, summary string, current fun
 	for page := 0; current(); {
 		last := page == len(pages)-1
 		items := []menuItem{{title: fmt.Sprintf("核对第 %d/%d 页 · 共 %s", page+1, len(pages), total), disabled: true},
-			{title: "上一页", disabled: page == 0}, {title: "下一页", disabled: last}, {title: "返回改选（保留勾选）"}, {title: "确认全部更换…", disabled: !last}, {}}
+			{title: "上一页", disabled: page == 0}, {title: "下一页", disabled: last}, {title: "返回改选（保留勾选）"}, {title: "确认全部保存…", disabled: !last}, {}}
 		for _, line := range strings.Split(pages[page], "\n") {
 			items = append(items, menuItem{title: line, disabled: true})
 		}
