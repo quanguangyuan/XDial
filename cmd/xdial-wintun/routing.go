@@ -292,22 +292,6 @@ type memberChoice struct {
 	ordinal   int
 }
 
-func (c catalog) memberChoices(g groupRow) []memberChoice {
-	if g.followed {
-		return nil
-	}
-	used := map[string]bool{g.id: true}
-	for _, id := range g.members {
-		used[id] = true
-	}
-	var choices []memberChoice
-	for i, l := range c.lines {
-		if !used[l.id] && l.enabled && !l.emptyGroup && memberType(l.kind) && !(g.automatic && l.kind == config.LineTypeDirect) {
-			choices = append(choices, memberChoice{l.id, l.label(), i + 1})
-		}
-	}
-	return choices
-}
 func matchesMember(label string, words []string) bool {
 	label = strings.ToLower(label)
 	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(label, word) })

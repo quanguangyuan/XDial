@@ -163,7 +163,7 @@ func TestRouteMemberSearch(t *testing.T) {
 		{id: "direct", kind: config.LineTypeDirect, enabled: true},
 	}}
 	g := groupRow{id: "g", members: []string{"existing"}}
-	all := c.memberChoices(g)
+	all := c.memberChoices(g).available
 	if len(all) != 3 || len(filterMembers(all, "hidden.invalid", nil, false)) != 0 {
 		t.Fatal("candidate bounds")
 	}
@@ -179,11 +179,11 @@ func TestRouteMemberSearch(t *testing.T) {
 		t.Fatal("selection order")
 	}
 	g.automatic = true
-	if len(c.memberChoices(g)) != 2 {
+	if len(c.memberChoices(g).available) != 2 {
 		t.Fatal("direct offered to automatic group")
 	}
 	g.followed = true
-	if len(c.memberChoices(g)) != 0 {
+	if len(c.memberChoices(g).available) != 0 {
 		t.Fatal("subscription editable")
 	}
 }
@@ -242,4 +242,53 @@ func TestRouteBatchCommit(t *testing.T) {
 	data = editTestApply(t, data, catalogEdit{op: "chooseMember", id: id})
 	editTestReject(t, data, change("p", "direct"))
 	editTestPreserved(t, data)
+}
+
+func TestRouteMemberPreflight(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"groups":[`, `"groups":[
+ {"id":"top","name":"same","enabled":true,"type":"urltest","group_members":["mid"]},
+ {"id":"mid","name":"same","enabled":true,"type":"selector","group_members":["g"]},
+ {"id":"nested","name":"same","enabled":true,"type":"selector","group_members":["p","leaf"]},
+ {"id":"leaf","name":"same","enabled":true,"type":"selector","group_members":["q","direct"]},
+ {"id":"safe","name":"same","enabled":true,"type":"selector","group_members":["p"]},`, 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target groupRow
+	for _, g := range c.groups {
+		opts := c.memberChoices(g)
+		if opts.containsDirect != (g.id == "nested" || g.id == "leaf") {
+			t.Fatal(g.id, "direct reachability")
+		}
+		if g.id == "g" {
+			target = g
+		}
+		if g.id == "nested" {
+			editTestReject(t, lib, catalogEdit{op: "chooseMember", id: g.id})
+		}
+	}
+	opts := c.memberChoices(target)
+	if len(opts.available) != 1 || opts.available[0].id != "safe" {
+		t.Fatal(opts)
+	}
+	for id, reason := range map[string]string{"top": "循环", "mid": "循环", "nested": "直连", "leaf": "直连", "direct": "直连", "free": "直接绑定", "off": "停用"} {
+		if !slices.ContainsFunc(opts.blocked, func(v memberChoice) bool { return v.id == id && strings.Contains(v.label, reason) }) {
+			t.Fatal(id, opts.blocked)
+		}
+		editTestReject(t, lib, catalogEdit{op: "addMembers", id: "g", memberIDs: []string{"safe", id}})
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "addMembers", id: "g", memberIDs: []string{"safe"}})
+	if !slices.Equal(editTestProfile(t, lib).FindLine("g").GroupMembers, []string{"p", "q", "safe"}) {
+		t.Fatal("batch order")
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "top", lineID: "mid"})
+	c, err = projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts = c.memberChoices(c.groups[len(c.groups)-1])
+	if !slices.ContainsFunc(opts.available, func(v memberChoice) bool { return v.id == "nested" }) {
+		t.Fatal("restriction persisted after changing ancestor to fixed")
+	}
 }

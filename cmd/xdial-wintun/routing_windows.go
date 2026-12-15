@@ -44,6 +44,11 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 	phase := tray.phase
 	locked := !tray.canStart()
 	fixed := locked || g.followed
+	choices := c.memberChoices(g)
+	autoTitle := "自动选择"
+	if choices.containsDirect {
+		autoTitle += " · 组内含直连，无法启用"
+	}
 	title := groupTitle(c.line(g.id)) + " · 未测速"
 	if g.followed {
 		title += " · 订阅成员只读"
@@ -61,7 +66,7 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 		visible := filterMembers(all, query, nil, false)
 		items := []menuItem{
 			{title: title, disabled: true},
-			{title: "自动选择", checked: g.automatic, disabled: locked || len(g.members) == 0},
+			{title: autoTitle, checked: g.automatic, disabled: locked || len(g.members) == 0 || choices.containsDirect},
 			{title: fmt.Sprintf("搜索成员…（%d/%d）", len(visible), len(all))},
 			{title: "添加线路或组…", disabled: fixed},
 			{title: "重命名…", disabled: fixed},
@@ -87,7 +92,7 @@ func groupMenu(c catalog, g groupRow, focus int) (next lineUse) {
 			query = memberSearch(query)
 			continue
 		case 3:
-			addGroupMembers(c, g)
+			addGroupMembers(c, g, choices)
 			return
 		case 4:
 			groupName(c.line(g.id))
@@ -151,9 +156,8 @@ func memberSearch(query string) string {
 	return query
 }
 
-func addGroupMembers(c catalog, g groupRow) {
-	choices := c.memberChoices(g)
-	if len(choices) == 0 {
+func addGroupMembers(c catalog, g groupRow, choices memberOptions) {
+	if len(choices.available)+len(choices.blocked) == 0 {
 		message("暂无可用成员", "可添加已启用的代理线路或非空子组。VPN 和 Tailscale 请直接绑定到场景。", 0x40)
 		return
 	}
@@ -167,26 +171,44 @@ func addGroupMembers(c catalog, g groupRow) {
 	}
 }
 
-func chooseGroupMembers(all []memberChoice, menu func([]menuItem) int, search func(string) string) []string {
+func chooseGroupMembers(options memberOptions, menu func([]menuItem) int, search func(string) string) []string {
+	all := options.available
+	showBlocked := len(all) == 0
 	chosen := map[string]bool{}
 	query := ""
 	selectedOnly := false
 	for {
 		rows := filterMembers(all, query, chosen, selectedOnly)
+		var blocked []memberChoice
+		if showBlocked && !selectedOnly {
+			blocked = filterMembers(options.blocked, query, nil, false)
+		}
 		items := []menuItem{
 			{title: fmt.Sprintf("确认添加 %d 项", len(chosen)), disabled: len(chosen) == 0},
-			{title: fmt.Sprintf("搜索…（显示 %d/%d）", len(rows), len(all))},
+			{title: fmt.Sprintf("搜索…（可选 %d/%d）", len(rows), len(all))},
 			{title: "仅看已选", checked: selectedOnly},
 			{title: "全选当前结果", disabled: len(rows) == 0 || selectedOnly},
 			{title: "清空全部选择", disabled: len(chosen) == 0},
-			{title: "取消"}, {},
+			{title: "取消"},
+			{title: fmt.Sprintf("显示不可添加的原因（%d 项）", len(options.blocked)), checked: showBlocked && !selectedOnly, disabled: selectedOnly || len(options.blocked) == 0},
 		}
 		start := len(items)
 		for _, v := range rows {
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), checked: chosen[v.id]})
 		}
+		for _, v := range blocked {
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", v.ordinal, v.label), disabled: true})
+		}
+		if len(rows)+len(blocked) == 0 {
+			items = append(items, menuItem{title: "没有匹配的成员", disabled: true})
+		}
 		i := menu(items)
+		if i < 0 || i >= len(items) || items[i].disabled {
+			return nil
+		}
 		switch i {
+		case 6:
+			showBlocked = !showBlocked
 		case 0:
 			return chosenMembers(all, chosen)
 		case 1:

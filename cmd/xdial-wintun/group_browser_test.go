@@ -31,7 +31,7 @@ func TestGroupBrowser(t *testing.T) {
 			t.Fatalf("%s: %v", query, got)
 		}
 	}
-	for _, choices := range [][]memberChoice{c.lineChoices(), c.outletChoices(""), c.memberChoices(c.groups[0])} {
+	for _, choices := range [][]memberChoice{c.lineChoices(), c.outletChoices(""), c.memberChoices(c.groups[0]).available} {
 		hits := filterMembers(choices, "group north", nil, false)
 		if len(hits) != 1 || hits[0].id != "g" {
 			t.Fatal(hits)

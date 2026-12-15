@@ -10,7 +10,7 @@ func TestRouteMemberMenu(t *testing.T) {
 	all := []memberChoice{{"a", "Alpha", 1}, {"b", "Beta", 2}, {"c", "Gamma", 3}}
 	run := func(actions ...int) []string {
 		t.Helper()
-		return chooseGroupMembers(all, func(items []menuItem) int {
+		return chooseGroupMembers(memberOptions{available: all}, func(items []menuItem) int {
 			if len(actions) == 0 {
 				t.Fatal("extra menu")
 			}
@@ -59,5 +59,44 @@ func TestRouteMemberPreviewReadOnly(t *testing.T) {
 				t.Fatal("unexpected edit permission", i)
 			}
 		}
+	}
+}
+
+func TestRouteMemberMenuUnavailable(t *testing.T) {
+	options := memberOptions{available: []memberChoice{{"a", "Same", 2}}, blocked: []memberChoice{{"b", "Same · 循环引用", 1}}}
+	step := 0
+	ids := chooseGroupMembers(options, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 6
+		case 2:
+			if len(items) != 9 || !items[8].disabled || items[7].disabled {
+				t.Fatal(items)
+			}
+			return 3
+		case 3:
+			return 2
+		case 4:
+			if len(items) != 8 || !items[7].checked || !items[6].disabled {
+				t.Fatal(items)
+			}
+			return 0
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, nil)
+	if !slices.Equal(ids, []string{"a"}) {
+		t.Fatal(ids)
+	}
+	options.available = nil
+	ids = chooseGroupMembers(options, func(items []menuItem) int {
+		if !items[0].disabled || !items[3].disabled || !items[6].checked || !items[7].disabled {
+			t.Fatal(items)
+		}
+		return 7
+	}, nil)
+	if len(ids) != 0 {
+		t.Fatal("blocked member selected")
 	}
 }
