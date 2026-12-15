@@ -17,7 +17,11 @@ func (c catalog) groupCopyName(id string) string {
 			used[strings.ToLower(l.name)] = true
 		}
 	}
-	base := c.line(id).name + " 副本"
+	return suggestedCopyName(c.line(id).name, used)
+}
+
+func suggestedCopyName(original string, used map[string]bool) string {
+	base := original + " 副本"
 	name := base
 	for i := 2; used[strings.ToLower(name)]; i++ {
 		name = fmt.Sprintf("%s %d", base, i)

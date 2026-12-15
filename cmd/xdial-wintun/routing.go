@@ -24,10 +24,10 @@ type groupRow struct {
 	automatic, followed, referenced bool
 }
 type ruleRow struct {
-	editable  bool
-	refs      int
-	id, label string
-	enabled   bool
+	editable        bool
+	refs            int
+	id, name, label string
+	enabled         bool
 }
 type mappingRow struct {
 	source              string
@@ -61,7 +61,7 @@ func (c *catalog) projectRouting(src editSources, p *config.Profile) {
 		if !r.Enabled {
 			label += " · 已停用"
 		}
-		c.rules = append(c.rules, ruleRow{id: r.ID, label: label, enabled: r.Enabled, refs: refs[r.ID], editable: local[r.ID] && simpleManual(&r)})
+		c.rules = append(c.rules, ruleRow{id: r.ID, name: safeLabel(r.Name), label: label, enabled: r.Enabled, refs: refs[r.ID], editable: local[r.ID] && simpleManual(&r)})
 	}
 	for _, l := range p.Lines {
 		if !l.IsGroup() {

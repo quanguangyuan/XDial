@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -80,31 +79,7 @@ func showGroupCopy(c catalog, g groupRow, form func(uintptr, string, string, []f
 	if g.followed || g.id == "" {
 		return
 	}
-	phase, sample := tray.phase, previewOnly()
-	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && c.revision == tray.catalog.revision && sample == previewOnly()
-	}
-	fields := []formField{{Label: "副本名称", Value: c.groupCopyName(g.id)}}
 	title := "复制线路组 · " + groupTitle(c.line(g.id))
 	hint := fmt.Sprintf("共享 %d 个成员，顺序和出口选择可独立修改。使用默认测速地址，不测速，不改变场景。", len(g.members))
-	for current() && form(tray.hwnd, title, hint, fields, "复制") {
-		if !current() {
-			if !tray.quitting {
-				report(errChanged)
-			}
-			return
-		}
-		err := save(catalogEdit{op: "copyGroup", id: g.id, name: fields[0].Value})
-		if err == nil {
-			return
-		}
-		report(err)
-		if errors.Is(err, errChanged) {
-			reloadCatalog()
-			return
-		}
-		if !errors.Is(err, errGroupCopyName) {
-			return
-		}
-	}
+	showCopyForm(c, catalogEdit{op: "copyGroup", id: g.id, name: c.groupCopyName(g.id)}, title, hint, errGroupCopyName, form, save, report)
 }

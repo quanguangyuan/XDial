@@ -59,3 +59,49 @@ func TestTrayRuleBrowser(t *testing.T) {
 		t.Fatal("read-only access lost")
 	}
 }
+
+func TestTrayRuleCopy(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := ruleBrowserFixture()
+	r := c.rules[3]
+	r.name = "Local"
+	r.refs = 1
+	c.rules[0].name = "LOCAL 副本"
+	tray.catalog = c
+	tray.phase = trayIdle
+	attempts, reports := 0, 0
+	showRuleCopy(c, r, func(_ uintptr, title, hint string, fields []formField, action string) bool {
+		if action != "复制" || len(fields) != 1 || fields[0].Value != "Local 副本 2" && attempts == 0 {
+			t.Fatal("unexpected copy form")
+		}
+		fields[0].Value = "Copy"
+		return true
+	}, func(e catalogEdit) error {
+		attempts++
+		if e.id != r.id || e.op != "copyRule" || e.name != "Copy" || attempts > 2 {
+			t.Fatal("unexpected edit")
+		}
+		if attempts == 1 {
+			return errRuleCopyName
+		}
+		return nil
+	}, func(error) { reports++ })
+	if attempts != 2 || reports != 1 {
+		t.Fatal("duplicate name")
+	}
+	showRuleCopy(c, c.rules[0], nil, nil, nil)
+	tray.phase = trayOnline
+	showRuleCopy(c, r, nil, nil, nil)
+	tray.phase = trayIdle
+	showRuleCopy(c, r, func(uintptr, string, string, []formField, string) bool { return false }, nil, nil)
+	showRuleCopy(c, r, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil, func(e error) {
+		if e != errChanged {
+			t.Fatal(e)
+		}
+		reports++
+	})
+	if reports != 2 {
+		t.Fatal("stale copy")
+	}
+}

@@ -139,3 +139,89 @@ func TestManualRuleOwnership(t *testing.T) {
 		editTestReject(t, lib, bad)
 	}
 }
+
+func TestManualCopy(t *testing.T) {
+	lib := strings.Replace(editFixture, "\"profiles\":[", "\"profiles\":[{\"id\":\"alternate\",\"profile\":{\"lines\":[],\"rule_sets\":[]}},", 1)
+	lib = strings.Replace(lib, "\"editingProfileID\":\"local\"", "\"editingProfileID\":\"alternate\"", 1)
+	lib = strings.Replace(lib, "\"id\":\"r\",\"type\":\"manual\"", "\"id\":\"r\",\"extra\":9007199254740993,\"type\":\"manual\"", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "manualRule", id: "r", name: "Original", enabled: true, networks: "192.0.2.0/24 198.51.100.9", invert: true})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	change := catalogEdit{op: "copyRule", id: "r", name: "  New  ", domains: "ignored.invalid"}
+	if _, err = c.commit(store, change, trayView{phase: trayOnline}); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, catalogEdit{op: "copyRule", id: "r", name: " original "}, trayView{}); !errors.Is(err, errRuleCopyName) {
+		t.Fatal(err)
+	}
+	if text, e := store.Text(); e != nil || text != lib {
+		t.Fatal("invalid save")
+	}
+	if _, err = c.commit(store, change, trayView{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.commit(store, change, trayView{}); !errors.Is(err, errChanged) {
+		t.Fatal(err)
+	}
+	fresh, err := windowsdesktop.Load(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fresh.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editTestPreserved(t, data)
+	after, err := projectLibrary(data)
+	if err != nil || len(after.rules) != 2 {
+		t.Fatal("projection", err)
+	}
+	clone := after.rules[1]
+	if clone.id == "r" || clone.id == "" || clone.refs != 0 || after.rules[0].refs != 1 || !clone.editable || !strings.Contains(clone.label, "Local") || !strings.Contains(data, "\"rule_sets\":[]") || strings.Count(data, "\"extra\":9007199254740993") != 1 || strings.Contains(data, "ignored.invalid") {
+		t.Fatal("rule copied to wrong source or excess fields")
+	}
+	if after.active != c.active || after.automatic != c.automatic || !slices.Equal(after.mappings["b"].bindings, c.mappings["b"].bindings) {
+		t.Fatal("changed scene")
+	}
+	draft, err := after.manualDraft(data, clone.id)
+	if err != nil || draft.name != "New" || !draft.invert || !draft.enabled || draft.domains != "" || draft.networks != "192.0.2.0/24\r\n198.51.100.9/32" {
+		t.Fatal("lost exclusion")
+	}
+	draft.domains = "example.invalid"
+	draft.networks = "2001:db8::/48"
+	draft.invert = false
+	draft.enabled = false
+	data = editTestApply(t, data, draft)
+	data = editTestApply(t, data, catalogEdit{op: "copyRule", id: clone.id, name: "Third"})
+	p := editTestProfile(t, data)
+	third := p.RuleSets[2]
+	if !p.FindRuleSet("r").Invert || !p.FindRuleSet("r").Enabled || third.Enabled || third.Invert || !slices.Equal(third.Domains, []string{"example.invalid"}) || !slices.Equal(third.CIDRs, []string{"2001:db8::/48"}) {
+		t.Fatal("copy changed original or lost conditions")
+	}
+	data = editTestApply(t, data, catalogEdit{op: "removeRule", id: clone.id})
+	editTestReject(t, data, catalogEdit{op: "removeRule", id: "r"})
+}
+
+func TestManualCopyReject(t *testing.T) {
+	lib := routeFixture(t)
+	for _, id := range []string{"", "missing", "two"} {
+		editTestReject(t, lib, catalogEdit{op: "copyRule", id: id, name: "Copy"})
+	}
+	for _, name := range []string{" ", "bad\nname"} {
+		editTestReject(t, lib, catalogEdit{op: "copyRule", id: "one", name: name})
+	}
+	change := catalogEdit{op: "copyRule", id: "r", name: "Copy"}
+	editTestReject(t, interleavedFixture(t), change)
+	editTestReject(t, strings.Replace(lib, "\"name\":\"Local\"", "\"name\":\"Local\",\"source\":{}", 1), change)
+}

@@ -72,6 +72,8 @@ func manualTokens(text string, network bool) ([]string, error) {
 	return values, nil
 }
 
+var errRuleCopyName = errors.New("请为副本填写同一来源内未使用的规则名称")
+
 func editManualRule(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
 	id := e.id
 	creating := id == ""
@@ -96,7 +98,7 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 		if owner == "" {
 			return "", editInvalid
 		}
-		if ruleReferences(p)[id] > 0 && (e.op == "removeRule" || !e.enabled && p.FindRuleSet(id).Enabled) {
+		if e.op != "copyRule" && ruleReferences(p)[id] > 0 && (e.op == "removeRule" || !e.enabled && p.FindRuleSet(id).Enabled) {
 			return "", errors.New("规则仍被引用，请先在所有场景移除映射")
 		}
 	}
@@ -122,7 +124,26 @@ func editManualRule(root editObject, p *config.Profile, src editSources, e catal
 			return "", editInvalid
 		}
 	}
-	if e.op == "removeRule" {
+	if e.op == "copyRule" {
+		// Read from the owning profile, even when a different editor is selected.
+		// Copy matching fields only. Scene bindings keep pointing at the original.
+		for _, row := range rules {
+			var name string
+			if raw := row["name"]; raw != nil && json.Unmarshal(raw, &name) != nil {
+				return "", editInvalid
+			}
+			if strings.EqualFold(safeLabel(name), safeLabel(e.name)) {
+				return "", errRuleCopyName
+			}
+		}
+		next := editObject{"id": editJSON(editNewID("rule-")), "name": editJSON(e.name), "type": editJSON(config.RuleSetTypeManual)}
+		for _, key := range []string{"enabled", "domains", "cidrs", "invert"} {
+			if raw := rules[j][key]; raw != nil {
+				next[key] = raw
+			}
+		}
+		rules = append(rules, next)
+	} else if e.op == "removeRule" {
 		rules = slices.Delete(rules, j, j+1)
 	} else {
 		domains, err := manualTokens(e.domains, false)

@@ -44,7 +44,7 @@ func manualMenu() {
 		return
 	}
 	locked := !tray.canStart() || !r.editable
-	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}}
+	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}, {title: "复制手动规则…", disabled: locked}}
 	switch pick(actions) {
 	case 0:
 		lib, err := currentLibrary()
@@ -76,6 +76,8 @@ func manualMenu() {
 				mappingMenu(c, targets[i])
 			}
 		}
+	case 3:
+		showRuleCopy(c, r, actionForm, applyChange, showError)
 	case 2:
 		if message("删除规则", "确认删除未被引用的规则“"+r.label+"”？", 0x134) {
 			changeOnce(catalogEdit{op: "removeRule", id: r.id})
@@ -127,4 +129,16 @@ func manualFields(e catalogEdit, refs int) []formField {
 		mode = 1
 	}
 	return []formField{{Label: "规则名称", Value: e.name}, {Label: "域名后缀（例如 example.org）", Value: e.domains, Multiline: true}, {Label: "IP 或网段（例如 192.0.2.0/24）", Value: e.networks, Multiline: true}, {Label: "状态", Choices: []string{"启用", "停用"}, Selected: state, ReadOnly: refs > 0 && e.enabled}, {Label: "匹配方式", Choices: []string{"匹配所列条件", "排除所列 IPv4 网段，仅匹配范围外的地址"}, Selected: mode}}
+}
+
+func showRuleCopy(c catalog, r ruleRow, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit) error, report func(error)) {
+	if !r.editable || r.id == "" {
+		return
+	}
+	used := make(map[string]bool, len(c.rules))
+	for _, rule := range c.rules {
+		used[strings.ToLower(rule.name)] = true
+	}
+	change := catalogEdit{op: "copyRule", id: r.id, name: suggestedCopyName(r.name, used)}
+	showCopyForm(c, change, "复制手动规则 · "+r.label, "副本保存在原来源，保留匹配条件、匹配方式和启用状态。可单独编辑，需在 F6 另行绑定场景。", errRuleCopyName, form, save, report)
 }
