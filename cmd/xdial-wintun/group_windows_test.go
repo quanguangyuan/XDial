@@ -628,3 +628,105 @@ func TestGroupBrowserSceneOutletWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserMemberImpactWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	for _, mode := range []string{"fixed", "last", "removeMember", "replaceMember", "removeMembers", "cancel", "stale", "staleMenu", "staleCancel"} {
+		c := memberImpactFixture(t)
+		g := c.groups[0]
+		if mode == "last" {
+			g.members = g.members[:1]
+		}
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		step, checks, saves := 0, 0, 0
+		browseGroup(c, g, -1, func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				switch mode {
+				case "fixed", "replaceMember":
+					return len(items) - 2
+				case "removeMember", "last":
+					return len(items) - 1
+				default:
+					return 11
+				}
+			case 2:
+				switch mode {
+				case "fixed", "last":
+					if !items[3].disabled || !strings.Contains(items[3].title, "移除受限") || items[6].disabled {
+						t.Fatal(mode)
+					}
+					return 3
+				case "replaceMember":
+					return 6
+				case "staleMenu":
+					tray.catalog.revision[0]++
+				}
+				return 3
+			case 3:
+				if mode == "replaceMember" {
+					return 3
+				}
+				return 0
+			case 4:
+				if mode != "cancel" || !items[2].checked || !items[7].checked {
+					t.Fatal(mode)
+				}
+				return -1
+			case 5:
+				if mode == "cancel" {
+					return -1
+				}
+			}
+			t.Fatal(mode, step)
+			return -1
+		}, func(body string) bool {
+			checks++
+			want := "固定出口不变"
+			if mode == "replaceMember" {
+				want = "固定出口将同步"
+			}
+			if !strings.Contains(body, want) || !strings.Contains(body, "F2 第 1 项") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(mode, body)
+			}
+			if mode == "stale" || mode == "staleCancel" {
+				tray.catalog.revision[0]++
+			}
+			return mode != "cancel" && mode != "staleCancel"
+		}, func(e catalogEdit) {
+			saves++
+			if e.op != mode || e.id != "g" {
+				t.Fatal(mode)
+			}
+			switch mode {
+			case "replaceMember":
+				if e.previousLineID != "p" || e.lineID != "direct" {
+					t.Fatal(mode)
+				}
+			case "removeMember":
+				if e.lineID != "q" {
+					t.Fatal(mode)
+				}
+			case "removeMembers":
+				if !slices.Equal(e.memberIDs, []string{"q"}) {
+					t.Fatal(mode)
+				}
+			}
+		})
+		wantChecks, wantSaves := 1, 0
+		switch mode {
+		case "fixed", "last", "staleMenu":
+			wantChecks = 0
+		case "removeMember", "replaceMember", "removeMembers":
+			wantSaves = 1
+		}
+		if checks != wantChecks || saves != wantSaves {
+			t.Fatal(mode, checks, saves)
+		}
+	}
+}

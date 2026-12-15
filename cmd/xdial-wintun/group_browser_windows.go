@@ -95,12 +95,7 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 	}
 	old := g.members[index]
 	title := fmt.Sprintf("%s · 第 %d 个成员 · %s", groupTitle(c.line(g.id)), index+1, c.line(old).label())
-	note := "固定出口不变 · " + c.line(g.selected).label()
-	if g.automatic {
-		note = "保留自动选择，不启动测速。"
-	} else if old == g.selected {
-		note = "固定出口将同步改为新成员。"
-	}
+	note := c.memberChangeImpact(g, []string{old}, true)
 	query := ""
 	for current() {
 		rows := filterMembers(available, query, nil, false)
@@ -125,7 +120,7 @@ func chooseReplacement(c catalog, g groupRow, index int, available []memberChoic
 			continue
 		}
 		target := rows[i-start]
-		body := fmt.Sprintf("%s\n替换为 %s\n\n%s\n本组有 %d 处直接引用。其他成员位置不变，原线路或组仍保留。确认替换？", title, items[i].title, note, len(c.lineUses[g.id]))
+		body := fmt.Sprintf("%s\n替换为 %s\n\n%s\n其他成员位置不变，原线路或组仍保留。确认替换？", title, items[i].title, note)
 		if !confirm(body) {
 			continue
 		}

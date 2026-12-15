@@ -66,9 +66,26 @@ func removalChoices(g groupRow, all []memberChoice) memberOptions {
 	return options
 }
 
-func removalConfirmation(title string, all []memberChoice, ids []string) string {
-	titleLine := fmt.Sprintf("从“%s”移除 %d 项，保留 %d 项？原线路和子组将保留。\n", title, len(ids), len(all)-len(ids))
-	return memberReviewList(titleLine, all, ids)
+func (c catalog) removalConfirmation(g groupRow, all []memberChoice, ids []string) string {
+	title := fmt.Sprintf("从“%s”移除 %d 项，保留 %d 项。原线路和子组将保留。\n", groupTitle(c.line(g.id)), len(ids), len(all)-len(ids))
+	return memberReviewList(title, all, ids) + "\n\n" + c.memberChangeImpact(g, ids, false) + "\n确认移除？"
+}
+
+// Distinguish a change to the group's current choice from a change to its
+// alternatives. Scene links alone do not imply that traffic will move.
+func (c catalog) memberChangeImpact(g groupRow, ids []string, replacing bool) string {
+	var note string
+	switch {
+	case !replacing && len(ids) == len(g.members):
+		note = "移除后成为空组，不再选择出口。"
+	case g.automatic:
+		note = "自动候选成员将变化，保留自动选择，不启动测速。"
+	case replacing && len(ids) == 1 && ids[0] == g.selected:
+		note = "固定出口将同步改为新成员。"
+	default:
+		note = "仅变更备用成员，固定出口不变 · " + c.line(g.selected).label()
+	}
+	return fmt.Sprintf("%s\n本组有 %d 处直接引用。\n%s", note, len(c.lineUses[g.id]), c.groupSceneImpact(g.id))
 }
 
 func memberReviewList(title string, all []memberChoice, ids []string) string {

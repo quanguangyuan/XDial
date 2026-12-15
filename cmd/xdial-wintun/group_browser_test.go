@@ -365,3 +365,42 @@ func TestGroupBrowserSceneImpact(t *testing.T) {
 		t.Fatal("unreferenced")
 	}
 }
+
+func memberImpactFixture(t *testing.T) catalog {
+	t.Helper()
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "direct", lineID: "g"})
+	c, err := projectLibrary(lib)
+	if err != nil || len(c.groups) != 1 || !c.groups[0].referenced || c.groups[0].selected != "p" || len(c.memberChoices(c.groups[0]).available) == 0 {
+		t.Fatal("group fixture", err)
+	}
+	return c
+}
+
+func TestGroupBrowserMemberImpact(t *testing.T) {
+	c := memberImpactFixture(t)
+	g := c.groups[0]
+	all := []memberChoice{{"p", "First", 1}, {"q", "Second", 2}}
+	check := func(body string, parts ...string) {
+		t.Helper()
+		if strings.Contains(body, "SENSITIVE") {
+			t.Fatal("exposed private configuration")
+		}
+		for _, part := range parts {
+			if !strings.Contains(body, part) {
+				t.Fatal(part, body)
+			}
+		}
+	}
+	check(c.memberChangeImpact(g, []string{"p"}, true), "固定出口将同步", "F2 第 1 项", "直接引用")
+	check(c.memberChangeImpact(g, []string{"q"}, true), "备用成员", "固定出口不变")
+	check(c.removalConfirmation(g, all, []string{"q"}), "备用成员", "固定出口不变", "2. Second", "移除 1 项，保留 1 项", "F2 第 1 项")
+	g.automatic = true
+	check(c.removalConfirmation(g, all, []string{"p"}), "自动候选", "不启动测速", "F2 第 1 项")
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g = c.groups[0]
+	g.automatic = true
+	check(c.removalConfirmation(g, all, []string{"p", "q"}), "空组", "没有场景", "保留 0 项")
+}

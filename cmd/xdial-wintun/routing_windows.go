@@ -143,8 +143,16 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			showGroupCopy(c, g, actionForm, applyChange, showError)
 			return
 		case 11:
-			ids := reviewGroupMembers(removalChoices(g, all), pick, memberSearch, func(ids []string) bool {
-				return message("批量移除成员", removalConfirmation(groupTitle(c.line(g.id)), all, ids), 0x134)
+			pickCurrent := func(items []menuItem) int {
+				if current() {
+					if i := pick(items); current() {
+						return i
+					}
+				}
+				return -1
+			}
+			ids := reviewGroupMembers(removalChoices(g, all), pickCurrent, memberSearch, func(ids []string) bool {
+				return confirmOutlet(c.removalConfirmation(g, all, ids))
 			})
 			if len(ids) == 0 {
 				continue
@@ -169,6 +177,14 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			e.lineID = v.id
 			canFix := c.line(v.id).canStartScene() && (g.automatic || v.id != g.selected)
 			actions := groupMemberActions(locked, g.followed, canFix, j, len(g.members))
+			if !fixed {
+				switch {
+				case len(g.members) == 1 && g.referenced:
+					actions[3] = menuItem{title: "移除受限 · 使用中的组至少保留一项", disabled: true}
+				case len(g.members) > 1 && !g.automatic && g.selected == v.id:
+					actions[3] = menuItem{title: "移除受限 · 请先选择其他固定出口", disabled: true}
+				}
+			}
 			if len(choices.available) == 0 && !fixed {
 				actions[6] = menuItem{title: "替换成员 · 暂无可用线路或组", disabled: true}
 			}
@@ -181,7 +197,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 				continue
 			}
 			if action == 6 {
-				replacement, ok := chooseReplacement(c, g, j, choices.available, pick, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) })
+				replacement, ok := chooseReplacement(c, g, j, choices.available, pick, memberSearch, confirmOutlet)
 				if !ok {
 					return
 				}
@@ -197,7 +213,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 				break
 			}
 			e.op = []string{"chooseMember", "memberUp", "memberDown", "removeMember"}[action]
-			if action == 3 && !message("移除成员", "从组中移除“"+c.line(e.lineID).name+"”？原线路将保留。", 0x134) {
+			if action == 3 && !confirmOutlet(c.removalConfirmation(g, all, []string{e.lineID})) {
 				return
 			}
 		}
