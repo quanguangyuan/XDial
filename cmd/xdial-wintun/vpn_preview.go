@@ -12,6 +12,14 @@ import (
 func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 	sc := c.scene(e.id)
 	m := c.mappings[e.id]
+	if e.op == "scene" && e.id == "" {
+		// A new scene starts with no bindings. Its durable ID is allocated only on save.
+		if e.keepSelection && c.scene(c.active).id == "" {
+			return "", false
+		}
+		sc = sceneRow{id: "preview"}
+		m = mappingRow{}
+	}
 	if sc.id == "" || m.remote {
 		return "", false
 	}
@@ -107,6 +115,29 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 			}
 		}
 		return "无可拨 VPN"
+	}
+	if e.op == "scene" && e.id == "" {
+		current := c.scene(c.active)
+		active := "暂无场景"
+		if current.id != "" {
+			active = c.sceneLabel(current)
+		}
+		automatic := "自动选择保持关闭"
+		if c.automatic {
+			automatic = "自动选择将关闭"
+		}
+		action := "选中新场景"
+		if e.keepSelection {
+			action = "保留当前场景"
+			if c.automatic {
+				automatic = "自动选择保持开启"
+			}
+		}
+		candidate := label(next)
+		if next != "" && !c.line(next).usable() {
+			candidate += "（当前无法拨号）"
+		}
+		return fmt.Sprintf("当前场景　%s\n当前单目标 VPN　%s\n新场景单目标 VPN　%s\n\n保存后%s，%s。不会发起连接。确认新建？", active, label(current.vpnID), candidate, action, automatic), true
 	}
 	status := "单目标 VPN 将改变"
 	if next == "" {

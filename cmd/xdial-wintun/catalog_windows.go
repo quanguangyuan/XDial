@@ -242,8 +242,12 @@ func showVPNForm(l lineRow) {
 }
 func showSceneForm(sc sceneRow) {
 	c := tray.catalog
+	title := "保存前预览 · " + c.sceneLabel(sc)
+	if sc.id == "" {
+		title = "保存前预览 · 新建场景"
+	}
 	editSceneForm(c, sc, editForm, func(body string) bool {
-		return message("保存前预览 · "+c.sceneLabel(sc), body, 0x134)
+		return message(title, body, 0x134)
 	}, applyChange)
 }
 
@@ -259,8 +263,8 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 	hint := "保留规则绑定。更换默认线路时，保存前会预览单目标 VPN。"
 	selected := sc.defaultID
 	if sc.id == "" {
-		title = "新建并选择场景"
-		hint = "保存后选中新场景并关闭自动选择。仅启用的 VPN 线路可用于单目标拨号。"
+		title = "新建场景"
+		hint = "保存前可查看新场景的单目标 VPN。选中新场景会关闭自动选择。"
 		selected = c.selected().id
 	}
 	fields := []formField{{Label: "场景名称", Value: sc.name}}
@@ -272,6 +276,9 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 			return
 		}
 		fields = outletFields(fields[0], "默认线路", rows, selected, sc.id == "")
+		if sc.id == "" && c.scene(c.active).id != "" {
+			fields = append(fields, formField{Label: "保存后", Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})
+		}
 	}
 	for current() && form(tray.hwnd, title, hint, fields) {
 		if !current() {
@@ -284,7 +291,13 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 				return
 			}
 			edit.lineID = rows[j].id
-			if sc.id != "" && edit.lineID != sc.defaultID {
+			if sc.id == "" && len(fields) == 4 {
+				if fields[3].Selected < 0 || fields[3].Selected > 1 {
+					return
+				}
+				edit.keepSelection = fields[3].Selected == 1
+			}
+			if sc.id == "" || edit.lineID != sc.defaultID {
 				preview, ok := c.vpnPreview(edit)
 				if !ok {
 					return

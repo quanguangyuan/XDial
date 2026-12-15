@@ -38,7 +38,7 @@ func chooseScene(c catalog, menu func([]menuItem) int, search func(string) strin
 		}
 		items := []menuItem{{title: title, disabled: true}, {title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all))}, {title: "清除搜索", disabled: query == ""}}
 		if op == "select" {
-			items = append(items, menuItem{title: "新建并选择场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2}, menuItem{title: "复制场景…", disabled: len(all) == 0}, menuItem{title: "调整场景顺序…", disabled: len(all) < 2})
+			items = append(items, menuItem{title: "新建场景…"}, menuItem{title: "编辑场景…", disabled: len(all) == 0}, menuItem{title: "删除其他场景…", disabled: len(all) < 2}, menuItem{title: "复制场景…", disabled: len(all) == 0}, menuItem{title: "调整场景顺序…", disabled: len(all) < 2})
 		} else {
 			items = append(items, menuItem{title: "返回场景列表"})
 		}

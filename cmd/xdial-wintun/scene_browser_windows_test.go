@@ -203,3 +203,66 @@ func TestTraySceneFormPreview(t *testing.T) {
 		t.Fatal(saves)
 	}
 }
+
+func TestTrayNewScenePreview(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"cancel", "stale", "create", "select"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		forms, saves, checks := 0, 0, 0
+		editSceneForm(c, sceneRow{}, func(_ uintptr, _, _ string, f []formField) bool {
+			forms++
+			if len(f) != 4 {
+				t.Fatal("missing selection choice")
+			}
+			if forms == 1 {
+				if f[3].Selected != 0 {
+					t.Fatal("changed default")
+				}
+				f[0].Value = "New"
+				f[1].Value = "Free"
+				for j, r := range c.outletChoices("") {
+					if r.id == "free" {
+						f[2].Selected = j
+					}
+				}
+				if mode != "select" {
+					f[3].Selected = 1
+				}
+				return true
+			}
+			if mode != "cancel" || f[3].Selected != 1 || f[0].Value != "New" || f[1].Value != "Free" {
+				t.Fatal("lost draft")
+			}
+			return false
+		}, func(body string) bool {
+			checks++
+			if !strings.Contains(body, "新场景单目标 VPN") || !strings.Contains(body, "Free") {
+				t.Fatal(body)
+			}
+			if mode == "stale" {
+				tray.catalog.revision[0]++
+			}
+			return mode != "cancel"
+		}, func(e catalogEdit) error {
+			saves++
+			if e.id != "" || e.name != "New" || e.lineID != "free" || e.keepSelection != (mode == "create") {
+				t.Fatal("wrong save")
+			}
+			return nil
+		})
+		want := 0
+		if mode == "create" || mode == "select" {
+			want = 1
+		}
+		if checks != 1 || saves != want || (forms == 2) != (mode == "cancel") {
+			t.Fatal(mode, forms, checks, saves)
+		}
+	}
+}

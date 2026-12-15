@@ -141,3 +141,58 @@ func TestSceneBrowserVPNPreview(t *testing.T) {
 	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "b", ruleID: "one", lineID: "free"})
 	check("direct", "free")
 }
+
+func TestSceneBrowserNewSelection(t *testing.T) {
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "addBinding", id: "a", ruleID: "one", lineID: "free"})
+	for _, automatic := range []bool{true, false} {
+		src := lib
+		if !automatic {
+			src = strings.Replace(src, `"mobile_automatic":true`, `"mobile_automatic":false`, 1)
+		}
+		c, err := projectLibrary(src)
+		if err != nil || c.automatic != automatic {
+			t.Fatal("fixture")
+		}
+		for _, keep := range []bool{true, false} {
+			for _, line := range []string{"free", "direct", "g"} {
+				e := catalogEdit{op: "scene", name: "New", lineID: line, keepSelection: keep}
+				body, ok := c.vpnPreview(e)
+				if !ok || strings.Contains(body, ".invalid") || !strings.Contains(body, "Free") || strings.Contains(body, "保留当前场景") != keep || strings.Contains(body, "保持开启") != (keep && automatic) || strings.Contains(body, "自动选择将关闭") != (!keep && automatic) {
+					t.Fatal(body)
+				}
+				vpn, ok := c.proposedVPN(e)
+				if !ok || (vpn == "free") != (line == "free") || strings.Contains(body, "无可拨 VPN") != (line != "free") {
+					t.Fatal("unexpected VPN")
+				}
+				out := editTestApply(t, src, e)
+				editTestPreserved(t, out)
+				after, err := projectLibrary(out)
+				if err != nil || len(after.scenes) != len(c.scenes)+1 {
+					t.Fatal("not created")
+				}
+				added := after.scenes[len(c.scenes)]
+				active := added.id
+				if keep {
+					active = c.active
+				}
+				if added.vpnID != vpn || added.defaultID != line || added.bindings != 0 || after.active != active || after.automatic != (keep && automatic) || after.scene("a").vpnID != "free" {
+					t.Fatal("creation changed selection or bindings")
+				}
+			}
+		}
+	}
+	empty := `{"schemaVersion":3,"activeProfileID":"global-configuration","editingProfileID":"local","profiles":[{"id":"local","profile":{}}]}`
+	c, err := projectLibrary(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := catalogEdit{op: "scene", name: "First", lineID: "direct", keepSelection: true}
+	if _, ok := c.vpnPreview(e); ok {
+		t.Fatal("cannot retain missing scene")
+	}
+	editTestReject(t, empty, e)
+	e.keepSelection = false
+	if body, ok := c.vpnPreview(e); !ok || !strings.Contains(body, "暂无场景") {
+		t.Fatal("first scene", body)
+	}
+}

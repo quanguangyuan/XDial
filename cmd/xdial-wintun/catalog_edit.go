@@ -24,6 +24,7 @@ type catalogEdit struct {
 	domains, networks            string
 	op, id, name, server, lineID string
 	enabled, invert              bool
+	keepSelection                bool // create a scene without changing the active scene or automatic mode
 	ruleID                       string
 	previousLineID               string
 	index, toIndex               int
@@ -196,7 +197,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		delete(sources.ScenarioSources, edit.id)
 		root["scenarioSources"] = editJSON(sources.ScenarioSources)
 	}
-	if edit.op == "select" || (edit.op == "scene" && edit.id == "") {
+	if edit.op == "select" || (edit.op == "scene" && edit.id == "" && !edit.keepSelection) {
 		root["activeScenarioID"] = result["activeScenarioID"]
 		var metadata editObject
 		if raw := root["runtimeMetadata"]; raw != nil && json.Unmarshal(raw, &metadata) != nil {
@@ -221,10 +222,13 @@ func editScene(draft editObject, p *config.Profile, edit catalogEdit) error {
 	if i < 0 && !creating {
 		return errors.New("场景不存在")
 	}
-	if edit.op == "select" || creating {
-		if creating {
-			edit.id = editNewID("scene-")
-		}
+	if edit.keepSelection && (!creating || p.ActiveScenario() == nil) {
+		return errChanged
+	}
+	if creating {
+		edit.id = editNewID("scene-")
+	}
+	if edit.op == "select" || (creating && !edit.keepSelection) {
 		draft["active_scenario_id"] = editJSON(edit.id)
 		draft["mobile_automatic"] = json.RawMessage("false")
 		if edit.op == "select" {
