@@ -135,15 +135,8 @@ func replaceMappingOutlets(c catalog, sc sceneRow, all []memberChoice) {
 	if len(changes) > 8 {
 		fmt.Fprintf(&lines, "\n另有 %d 条", len(changes)-8)
 	}
-	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s\n\n仅保存配置，不立即分流。可能改变下次拨号使用的 VPN。确认保存？", scene, len(changes), target.ordinal, target.label, len(targets)-len(changes), lines.String())
-	if !message("批量更换出口", body, 0x134) || tray.quitting || !tray.canStart() {
-		return
-	}
-	if tray.catalog.revision != c.revision {
-		showError(errChanged)
-		return
-	}
-	changeOnce(catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: changes})
+	body := fmt.Sprintf("场景“%s”中 %d 条映射将改用 %d. %s，跳过 %d 条相同出口。\n%s", scene, len(changes), target.ordinal, target.label, len(targets)-len(changes), lines.String())
+	confirmOutlet(c, catalogEdit{op: "setBindings", id: sc.id, lineID: target.id, bindingTargets: changes}, body)
 }
 
 func mappingRemovalSummary(scene string, all []memberChoice, targets []bindingTarget) string {
@@ -235,13 +228,6 @@ func addMappingBatch(c catalog, sc sceneRow) {
 		n++
 		fmt.Fprintf(&body, "\n映射 %d · 规则 %d · %s", len(c.mappings[sc.id].bindings)+n, i+1, r.label)
 	}
-	body.WriteString("\n\n已有映射优先，默认出口不变。仅保存配置，可能改变下次拨号使用的 VPN。确认添加？")
-	if !message("批量添加映射", body.String(), 0x134) || tray.quitting || !tray.canStart() {
-		return
-	}
-	if tray.catalog.revision != c.revision {
-		showError(errChanged)
-		return
-	}
-	changeOnce(catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ids, lineID: target.id})
+	body.WriteString("\n\n已有映射优先，默认出口不变。")
+	confirmOutlet(c, catalogEdit{op: "addBindings", id: sc.id, ruleIDs: ids, lineID: target.id}, body.String())
 }

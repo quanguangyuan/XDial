@@ -409,3 +409,38 @@ func TestTrayDefaultOutlet(t *testing.T) {
 	tray.phase = trayIdle
 	defaultOutletMenu(c, sc, func([]menuItem) int { return 2 }, func(uintptr, string, string, []formField, string) bool { tray.catalog.revision[0]++; return true }, nil)
 }
+
+func TestTrayVPNPreview(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "direct", lineID: "free"}
+	tray.catalog = c
+	tray.phase = trayIdle
+	count := 0
+	save := func(edit catalogEdit) {
+		if edit.lineID != "free" {
+			t.Fatal("wrong edit")
+		}
+		count++
+	}
+	reviewOutlet(c, e, "change", func(body string) bool {
+		if !strings.Contains(body, "Free") || strings.Contains(body, ".invalid") {
+			t.Fatal("unsafe preview")
+		}
+		return true
+	}, save)
+	reviewOutlet(c, e, "change", func(string) bool { return false }, save)
+	for _, invalidate := range []func(){func() { tray.phase = trayOnline }, func() { tray.quitting = true }, func() { tray.catalog.revision[0]++ }} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		reviewOutlet(c, e, "change", func(string) bool { invalidate(); return true }, save)
+	}
+	if count != 1 {
+		t.Fatal(count)
+	}
+}

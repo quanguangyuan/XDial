@@ -322,7 +322,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	if i == len(all)+4 {
-		return defaultOutletMenu(c, sc, pick, actionForm, changeOnce)
+		return defaultOutletMenu(c, sc, pick, actionForm, func(e catalogEdit) { confirmOutlet(c, e, "新默认出口 · "+c.line(e.lineID).label()) })
 	}
 	if locked {
 		return inspectReadOnlyMapping(c, sc, i, pick, referenceSearch)
@@ -387,7 +387,7 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		return
 	}
 	fields := outletFields(formField{Label: "规则", Value: labels[e.ruleID], ReadOnly: true}, "出口", rows, e.lineID, false)
-	if editForm(tray.hwnd, "场景规则映射 · "+scene, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields) {
+	if actionForm(tray.hwnd, "场景规则映射 · "+scene, "普通拨盘仅走 VPN。托盘菜单可按 IPv4 网段连接，直连将被阻断。", fields, "下一步") {
 		if c.revision != tray.catalog.revision {
 			showError(errChanged)
 			return
@@ -396,8 +396,11 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		if j < 0 || j >= len(rows) {
 			return
 		}
+		if e.op == "setBinding" && e.lineID == rows[j].id {
+			return
+		}
 		e.lineID = rows[j].id
-		changeOnce(e)
+		confirmOutlet(c, e, labels[e.ruleID]+" → "+rows[j].label)
 	}
 	return
 }

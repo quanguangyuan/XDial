@@ -1,0 +1,94 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+// The core only needs IDs, line types and enabled flags to resolve this
+// selection. Do not reopen a library or include server fields in the preview.
+func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
+	sc := c.scene(e.id)
+	m := c.mappings[e.id]
+	if sc.id == "" || m.remote {
+		return "", false
+	}
+	target := c.line(e.lineID)
+	if !target.enabled || target.emptyGroup {
+		return "", false
+	}
+	s := config.Scenario{ID: sc.id, DefaultLineID: sc.defaultID}
+	for _, b := range m.bindings {
+		s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: b.rule, LineID: b.line})
+	}
+	switch e.op {
+	case "defaultOutlet":
+		if sc.subscriptionDefault || sc.defaultID != e.previousLineID {
+			return "", false
+		}
+		s.DefaultLineID = e.lineID
+	case "setBinding":
+		if e.index < 0 || e.index >= len(s.Bindings) || s.Bindings[e.index].RuleSetID != e.ruleID {
+			return "", false
+		}
+		s.Bindings[e.index].LineID = e.lineID
+	case "setBindings":
+		if len(e.bindingTargets) == 0 {
+			return "", false
+		}
+		for _, t := range e.bindingTargets {
+			if t.index < 0 || t.index >= len(s.Bindings) || s.Bindings[t.index].RuleSetID != t.rule || s.Bindings[t.index].LineID != t.line {
+				return "", false
+			}
+			s.Bindings[t.index].LineID = e.lineID
+		}
+	case "addBinding", "addBindings":
+		if m.interleaved {
+			return "", false
+		}
+		ids := e.ruleIDs
+		if e.op == "addBinding" {
+			ids = []string{e.ruleID}
+		}
+		if len(ids) == 0 {
+			return "", false
+		}
+		for _, id := range ids {
+			s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: id, LineID: e.lineID})
+		}
+	default:
+		return "", false
+	}
+	p := config.Profile{ActiveScenarioID: s.ID, Scenarios: []config.Scenario{s}, Lines: make([]config.Line, len(c.lines))}
+	for i, l := range c.lines {
+		p.Lines[i] = config.Line{ID: l.id, Type: l.kind, Enabled: l.enabled}
+	}
+	if v := p.ActiveVPNLine(); v != nil {
+		return v.ID, true
+	}
+	return "", true
+}
+
+func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
+	next, ok := c.proposedVPN(e)
+	if !ok {
+		return "", false
+	}
+	before := c.scene(e.id).vpnID
+	label := func(id string) string {
+		for i, l := range c.lines {
+			if id != "" && l.id == id {
+				return fmt.Sprintf("F3 第 %d 条 · %s", i+1, l.label())
+			}
+		}
+		return "无可拨 VPN"
+	}
+	status := "单目标 VPN 将改变"
+	if next == "" {
+		status = "保存后无可拨 VPN"
+	} else if next == before {
+		status = "单目标 VPN 保持不变"
+	}
+	return fmt.Sprintf("%s\n当前配置　%s\n保存后　　%s\n\n仅保存配置，不切换场景或发起连接。确认保存？", status, label(before), label(next)), true
+}

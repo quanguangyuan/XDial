@@ -159,11 +159,29 @@ func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form f
 		return lineUse{}
 	}
 	fields := outletFields(formField{Label: "当前默认出口", Value: c.line(sc.defaultID).label(), ReadOnly: true}, "新默认出口", rows, sc.defaultID, false)
-	if form(tray.hwnd, title, "仅更换默认出口，保留规则顺序和自动场景。单目标拨号仍优先使用映射中的 VPN。", fields, "保存") && current() {
+	if form(tray.hwnd, title, "仅更换默认出口，保留规则顺序和自动场景。单目标拨号仍优先使用映射中的 VPN。", fields, "下一步") && current() {
 		j := fields[2].Selected
 		if j >= 0 && j < len(rows) && rows[j].id != sc.defaultID {
 			save(catalogEdit{op: "defaultOutlet", id: sc.id, previousLineID: sc.defaultID, lineID: rows[j].id})
 		}
 	}
 	return lineUse{}
+}
+
+func reviewOutlet(c catalog, e catalogEdit, body string, confirm func(string) bool, save func(catalogEdit)) {
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && sample == previewOnly()
+	}
+	if !current() {
+		return
+	}
+	preview, ok := c.vpnPreview(e)
+	if ok && confirm(body+"\n\n"+preview) && current() {
+		save(e)
+	}
+}
+
+func confirmOutlet(c catalog, e catalogEdit, body string) {
+	reviewOutlet(c, e, body, func(text string) bool { return message("保存前预览 · "+c.sceneLabel(c.scene(e.id)), text, 0x134) }, changeOnce)
 }
