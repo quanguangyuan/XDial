@@ -47,5 +47,5 @@ func (c catalog) compareDomain(lib, id, host, ip string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "同时有域名和 IP\n" + named + "\n\n仅有相同 IP\n" + plain + "\n\n按 F6 顺序模拟，直连按阻断处理。实际拨号尚不支持域名规则。", nil
+	return "能识别域名（如 HTTP Host、TLS SNI）\n" + named + "\n\n未识别到域名，仅有相同 IP\n" + plain + "\n\n按 F6 顺序模拟，直连按阻断处理。实际拨号尚不支持域名规则。", nil
 }

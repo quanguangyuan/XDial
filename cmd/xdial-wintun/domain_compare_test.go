@@ -52,7 +52,7 @@ func TestDomainComparison(t *testing.T) {
 				t.Fatal(err)
 			}
 			match := !ipFirst && host != "notexample.invalid"
-			if strings.Contains(body, "（域名后缀） → VPN") != match || !strings.Contains(body, "直连改为阻断") || strings.Contains(body, "invalid") || strings.Contains(body, "10.1.2.") {
+			if !strings.Contains(body, "HTTP Host、TLS SNI") || !strings.Contains(body, "未识别到域名") || strings.Contains(body, "（域名后缀） → VPN") != match || !strings.Contains(body, "直连改为阻断") || strings.Contains(body, "invalid") || strings.Contains(body, "10.1.2.") {
 				t.Fatal(body)
 			}
 		}
@@ -131,7 +131,7 @@ func domainLabConfig(target netip.Prefix, name string, ipFirst bool) (string, er
 	if json.Unmarshal([]byte(cfg), &doc) != nil || json.Unmarshal(doc["route"], &route) != nil || json.Unmarshal(route["rules"], &rules) != nil || len(rules) != 2 {
 		return "", errScopedRules
 	}
-	route["rules"] = editJSON(append([]editObject{{"action": editJSON("sniff"), "sniffer": editJSON([]string{"quic"})}}, rules...))
+	route["rules"] = editJSON(append([]editObject{{"action": editJSON("sniff"), "sniffer": editJSON([]string{"quic", "http", "tls"})}}, rules...))
 	doc["route"] = editJSON(route)
 	return string(editJSON(doc)), nil
 }
