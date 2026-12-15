@@ -136,3 +136,64 @@ func (c catalog) groupOutletDraft(groupID, memberID string) (catalogEdit, string
 	body := c.outletReview(i+1, g, prior+"\n改为自动选择，清除原固定出口。")
 	return catalogEdit{op: "chooseMember", id: g.id}, body, true
 }
+
+// The written subset must match the order shown in the review. In particular,
+// an empty selection must never fall through to a full copy.
+func validGroupSelection(p *config.Profile, source, ids []string) bool {
+	if len(ids) == 0 || len(ids) > len(source) {
+		return false
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || wanted[id] {
+			return false
+		}
+		wanted[id] = true
+	}
+	for _, line := range p.Lines {
+		if wanted[line.ID] && selectable(&line) && memberType(line.Type) {
+			delete(wanted, line.ID)
+		}
+	}
+	if len(wanted) > 0 {
+		return false
+	}
+	for _, id := range source {
+		if id == ids[0] {
+			ids = ids[1:]
+			if len(ids) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c catalog) groupSelectionOptions(g groupRow) memberOptions {
+	opts := memberOptions{copyTo: "新本地组"}
+	lines := make(map[string]lineRow, len(c.lines))
+	for _, line := range c.lines {
+		lines[line.id] = line
+	}
+	for i, id := range g.members {
+		l := lines[id]
+		r := memberChoice{id, l.label(), i + 1}
+		if why := memberBlockReason(l, false, false); why != "" {
+			r.label += " · " + why
+			opts.blocked = append(opts.blocked, r)
+		} else {
+			opts.available = append(opts.available, r)
+		}
+	}
+	return opts
+}
+
+func (c catalog) groupSelectionNote(g groupRow, ids []string) string {
+	if g.automatic {
+		return "保留自动选择，不启动测速。"
+	}
+	if slices.Contains(ids, g.selected) {
+		return "保留固定出口 · " + c.line(g.selected).label()
+	}
+	return "未选原固定出口，新组使用首个所选成员 · " + c.line(ids[0]).label()
+}

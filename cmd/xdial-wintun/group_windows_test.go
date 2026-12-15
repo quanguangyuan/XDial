@@ -474,3 +474,85 @@ func TestGroupBrowserMemberCopyWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBrowserSelectionCopyWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"save", "stale", "online", "cancel", "formCancel", "sample", "quit"} {
+		tray.catalog = c
+		tray.phase = trayIdle
+		tray.quitting = false
+		tray.options.dir = ""
+		step, reviews, forms, saves, reports := 0, 0, 0, 0, 0
+		showGroupSelection(c, c.groups[0], func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 1
+			case 2:
+				if len(items) != 8 || !strings.HasPrefix(items[7].title, "2.") {
+					t.Fatal(items)
+				}
+				return 7
+			case 3:
+				return 0
+			case 4:
+				if !items[7].checked || !items[2].checked {
+					t.Fatal("lost selection")
+				}
+				if mode == "cancel" {
+					return -1
+				}
+				return 0
+			}
+			t.Fatal(mode)
+			return -1
+		}, func(string) string { return "vmess" }, func(body string) bool {
+			reviews++
+			if !strings.Contains(body, "未选原固定出口") || !strings.Contains(body, "vmess") || strings.Contains(body, "SENSITIVE") {
+				t.Fatal(body)
+			}
+			if reviews == 1 {
+				return false
+			}
+			switch mode {
+			case "stale":
+				tray.catalog.revision[0]++
+			case "online":
+				tray.phase = trayOnline
+			case "quit":
+				tray.quitting = true
+			case "sample":
+				tray.options.dir = "synthetic"
+			}
+			return true
+		}, func(_ uintptr, title, hint string, fields []formField, action string) bool {
+			forms++
+			if !strings.Contains(hint, "vmess") || strings.Contains(title+hint, "SENSITIVE") || forms > 2 {
+				t.Fatal(mode)
+			}
+			fields[0].Value = "New"
+			return mode != "formCancel"
+		}, func(e catalogEdit) error {
+			saves++
+			if e.id != "g" || e.op != "copyGroupSelection" || e.name != "New" || !slices.Equal(e.memberIDs, []string{"q"}) {
+				t.Fatal(mode)
+			}
+			if saves == 1 {
+				return errGroupCopyName
+			}
+			return nil
+		}, func(error) { reports++ })
+		if mode == "save" {
+			if saves != 2 || reports != 1 {
+				t.Fatal(mode)
+			}
+		} else if saves != 0 || (forms > 0 && mode != "formCancel") {
+			t.Fatal(mode)
+		}
+	}
+}

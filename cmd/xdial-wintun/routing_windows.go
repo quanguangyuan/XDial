@@ -85,7 +85,8 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 			{title: fmt.Sprintf("查看引用（%d）…", len(c.lineUses[g.id]))},
 			{title: "批量移除成员…", disabled: fixed || len(all) == 0 || (g.referenced && len(all) == 1)},
 			{title: "复制线路组…", disabled: fixed},
-			{title: "复制成员到其他组…", disabled: locked || len(all) == 0 || len(c.groups) < 2}, {},
+			{title: "复制成员到其他组…", disabled: locked || len(all) == 0 || len(c.groups) < 2},
+			{title: "选取成员另存为新组…", disabled: fixed || len(all) == 0}, {},
 		}
 		start := len(items)
 		for _, v := range visible {
@@ -124,6 +125,9 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 		case 9:
 			message("本组单条出口预览", c.latencyExit(g.id).description(), 0x40)
 			continue
+		case 14:
+			showGroupSelection(c, g, pick, memberSearch, func(body string) bool { return message("核对新组成员", body, 0x134) }, actionForm, applyChange, showError)
+			return
 		case 13:
 			copyEdit, ok := chooseMemberCopy(c, g, pick, groupSearch, memberSearch, func(body string) bool { return message("复制成员到其他组", body, 0x134) })
 			if !ok {

@@ -190,3 +190,33 @@ func chooseMemberCopy(c catalog, from groupRow, menu func([]menuItem) int, searc
 	}
 	return catalogEdit{}, false
 }
+
+func showGroupSelection(c catalog, g groupRow, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit) error, report func(error)) {
+	if g.followed || len(g.members) == 0 {
+		return
+	}
+	phase, sample := tray.phase, previewOnly()
+	current := func() bool {
+		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+	}
+	opts := c.groupSelectionOptions(g)
+	title := "另存为新组 · " + groupTitle(c.line(g.id))
+	ids := reviewGroupMembers(opts, func(items []menuItem) int {
+		if !current() {
+			return -1
+		}
+		i := menu(items)
+		if !current() {
+			return -1
+		}
+		return i
+	}, search, func(ids []string) bool {
+		header := fmt.Sprintf("%s\n按原顺序复制 %d 项，原组不变。\n%s\n确认后填写新组名称。\n", title, len(ids), c.groupSelectionNote(g, ids))
+		return confirm(memberReviewList(header, opts.available, ids))
+	})
+	if len(ids) == 0 || !current() {
+		return
+	}
+	hint := fmt.Sprintf("复制 %d 项，使用默认测速地址。%s", len(ids), c.groupSelectionNote(g, ids))
+	showCopyForm(c, catalogEdit{op: "copyGroupSelection", id: g.id, memberIDs: ids, name: c.groupCopyName(g.id)}, title, hint, errGroupCopyName, form, save, report)
+}

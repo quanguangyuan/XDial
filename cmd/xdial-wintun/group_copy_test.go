@@ -97,3 +97,47 @@ func TestRouteGroupCopyModes(t *testing.T) {
 	remote := strings.Replace(lib, "\"profiles\":[", "\"groupSources\":{\"g\":{\"profileID\":\"local\",\"followsMembers\":true,\"sourceMembers\":[\"p\",\"q\"]}},\"profiles\":[", 1)
 	editTestReject(t, remote, catalogEdit{op: "copyGroup", id: "g", name: "Other"})
 }
+
+func TestRouteGroupCopySelection(t *testing.T) {
+	lib := strings.Replace(routeFixture(t), `"lines":[`, `"lines":[{"id":"z","type":"trojan","enabled":true},`, 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "addMember", id: "g", lineID: "z"})
+	lib = editTestApply(t, lib, timingEdit("5m", keepTestURL, ""))
+	lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", lineID: "g", ruleID: "one"})
+	copySelection := func(ids ...string) catalogEdit {
+		return catalogEdit{op: "copyGroupSelection", id: "g", memberIDs: ids, name: "Subset"}
+	}
+	for _, ids := range [][]string{nil, {}, {"q", "q"}, {"q", "p"}, {"q", "missing"}, {"direct"}, {"free"}, {""}} {
+		editTestReject(t, lib, copySelection(ids...))
+	}
+	followed := strings.Replace(lib, `"profiles":[`, `"groupSources":{"g":{"profileID":"local","followsMembers":true,"sourceMembers":["p","q","z"]}},"profiles":[`, 1)
+	editTestReject(t, followed, copySelection("q"))
+	for _, name := range []string{" gROUP ", " ", "bad\nname"} {
+		e := copySelection("q")
+		e.name = name
+		editTestReject(t, lib, e)
+	}
+	for _, tc := range []struct{ mode, want, note string }{{"implicit", "q", "未选原固定出口"}, {"p", "q", "未选原固定出口"}, {"z", "z", "保留固定出口"}, {"", "", "保留自动选择"}} {
+		src := lib
+		if tc.mode != "implicit" {
+			src = editTestApply(t, lib, catalogEdit{op: "chooseMember", id: "g", lineID: tc.mode})
+		}
+		c, err := projectLibrary(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := chosenMembers(c.groupSelectionOptions(c.groups[0]).available, map[string]bool{"z": true, "q": true})
+		if !slices.Equal(ids, []string{"q", "z"}) || !strings.Contains(c.groupSelectionNote(c.groups[0], ids), tc.note) {
+			t.Fatal(tc.mode)
+		}
+		text := editTestApply(t, src, copySelection(ids...))
+		editTestPreserved(t, text)
+		after, err := projectLibrary(text)
+		if err != nil || len(after.groups) != 2 {
+			t.Fatal(err)
+		}
+		g := after.groups[1]
+		if g.id == "g" || g.selected != tc.want || g.automatic != (tc.mode == "") || !slices.Equal(g.members, ids) || g.followed || g.referenced || g.customURL || g.interval != "5m" || after.active != c.active || !slices.Equal(after.mappings["a"].bindings, c.mappings["a"].bindings) || !slices.Equal(after.groups[0].members, c.groups[0].members) || after.groups[0].selected != c.groups[0].selected || after.line("p").refs != c.line("p").refs || after.line("z").refs != c.line("z").refs+1 || strings.Count(text, "group_url") != 1 || strings.Count(text, "9007199254740993") != strings.Count(lib, "9007199254740993") {
+			t.Fatal("invalid subset", tc.mode)
+		}
+	}
+}
