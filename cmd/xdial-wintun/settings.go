@@ -187,9 +187,11 @@ func (c catalog) reviewSettingsQuick(page settingsPage, row memberChoice, curren
 
 // The settings row is an identity check, never a request to activate a scene.
 func (c catalog) sceneLoginSelection(row memberChoice, sample bool) systemSelection {
-	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok || row.id != c.active {
+	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok {
 		return systemSelection{}
 	}
+	// Work on the value receiver only. The tray keeps its original active ID.
+	c.active = row.id
 	return c.systemSelection(sample)
 }
 
@@ -198,16 +200,43 @@ type settingsLoginReview struct {
 	selection   systemSelection
 	scene, line string
 	count       int
+	ordinal     int
+	once        bool
+	payload     string // canonical scoped gateway reviewed by the user
 }
 
 func (c catalog) reviewSceneLogin(row memberChoice, lib string) (settingsLoginReview, error) {
+	r, _, err := c.sceneLoginPlan(row, lib)
+	return r, err
+}
+
+// Only an explicit F10 scene action can use an inactive scene. Pin both the
+// original row and the exact gateway/prefix payload, never just the count.
+func (c catalog) sceneLoginPlan(row memberChoice, lib string) (settingsLoginReview, sceneComparison, error) {
 	sel := c.sceneLoginSelection(row, false)
-	scope, err := sel.sceneScope(c, lib)
-	if err != nil {
-		return settingsLoginReview{}, err
+	if sel.server == "" {
+		return settingsLoginReview{}, sceneComparison{}, errChanged
 	}
-	line, _ := c.cardLine(sel.line)
-	return settingsLoginReview{page: settingsScenes, selection: sel, scene: c.sceneCard(sel.scene).scene, line: line, count: len(scope)}, nil
+	pair, err := c.settingsSceneCheck(lib, row)
+	if err != nil {
+		return settingsLoginReview{}, sceneComparison{}, err
+	}
+	scope, err := pair.selected.program.connectable()
+	if err != nil {
+		return settingsLoginReview{}, sceneComparison{}, err
+	}
+	return settingsLoginReview{page: settingsScenes, selection: sel, scene: pair.selected.scene, line: pair.selected.line, count: len(scope), ordinal: row.ordinal, once: row.id != c.active, payload: scopedGateway(sel.server, scope)}, pair, nil
+}
+
+func (r settingsLoginReview) checkedScene(c catalog, row memberChoice, lib string) (sceneComparison, error) {
+	if !r.permits(r.selection, true) || row.id != r.selection.scene || row.ordinal != r.ordinal {
+		return sceneComparison{}, errChanged
+	}
+	fresh, pair, err := c.sceneLoginPlan(row, lib)
+	if err != nil || fresh != r {
+		return sceneComparison{}, errChanged
+	}
+	return pair, nil
 }
 
 // An explicit line action uses the gateway policy even if the chosen line
@@ -230,9 +259,9 @@ func (r settingsLoginReview) permits(sel systemSelection, scoped bool) bool {
 	}
 	switch r.page {
 	case settingsLines:
-		return !scoped && r.count == 0
+		return !scoped && r.count == 0 && r.payload == "" && !r.once
 	case settingsScenes:
-		return scoped && !sel.temporary && r.count > 0
+		return scoped && !sel.temporary && r.count > 0 && r.ordinal > 0 && r.payload != ""
 	}
 	return false
 }

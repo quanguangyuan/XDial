@@ -179,7 +179,7 @@ func TestSettingsSceneLoginSelection(t *testing.T) {
 	if c.sceneLoginSelection(active, true).server != "" {
 		t.Fatal("sample can log in")
 	}
-	for _, row := range []memberChoice{rows[1], {id: active.id, ordinal: 2}, {id: rows[1].id, ordinal: 1}, {}} {
+	for _, row := range []memberChoice{{id: active.id, ordinal: 2}, {id: rows[1].id, ordinal: 1}, {}} {
 		if got, err := c.reviewSceneLogin(row, lib); err != errChanged || got != (settingsLoginReview{}) {
 			t.Fatal("wrong scene accepted")
 		}
@@ -242,5 +242,59 @@ func TestSettingsLineLoginReview(t *testing.T) {
 	scene, err := c.reviewSceneLogin(c.settingsRows(settingsScenes)[0], lib)
 	if err != nil || scene.permits(scene.selection, false) || !scene.permits(scene.selection, true) {
 		t.Fatal("scene review widened")
+	}
+}
+
+func TestSettingsOneSessionScene(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	before := c.systemSelection(false)
+	rows := c.settingsRows(settingsScenes)
+	row := filterNumberedRows(rows, "#2", nil, false)[0]
+	r, err := c.reviewSceneLogin(row, lib)
+	if err != nil || !r.once || !r.permits(r.selection, true) || r.permits(r.selection, false) || c.sceneLoginSelection(row, true).server != "" {
+		t.Fatal("wrong session mode", err)
+	}
+	pair, err := r.checkedScene(c, row, lib)
+	if err != nil || pair.changes == nil || pair.selected.program == nil || !strings.Contains(r.scene, "F2 #2") || !strings.Contains(r.line, "F3 #3") {
+		t.Fatal("missing selected scene", err, r.scene, r.line)
+	}
+	server, scope, err := parseGateway(r.payload)
+	if err != nil || server != "two.example.invalid" || len(scope) != r.count || prefixList(scope) != prefixList(pair.selected.program.prefixes) || prefixList(scope) == prefixList(pair.current.program.prefixes) {
+		t.Fatal("wrong server or scene scope", err)
+	}
+	if !strings.Contains(r.selection.scopeReview(c, r.count), "仅本次") || !strings.Contains(r.selection.sessionLabel(c, r.count), "仅本次 · F2 #2 · F3 #3") {
+		t.Fatal("unmarked temporary scene")
+	}
+	if _, err := r.selection.sceneScope(c, lib); err != errChanged {
+		t.Fatal("ordinary F1 accepted inactive scene")
+	}
+	if _, err := r.selection.review(c, false); err != errChanged {
+		t.Fatal("ordinary gateway accepted inactive scene")
+	}
+	if _, err := r.checkedScene(c, rows[0], lib); err != errChanged {
+		t.Fatal("row changed")
+	}
+	if _, err := r.checkedScene(c, row, lib+" "); err != errChanged {
+		t.Fatal("library changed")
+	}
+	for _, edit := range []func(*settingsLoginReview){
+		func(s *settingsLoginReview) { s.ordinal = 1 }, func(s *settingsLoginReview) { s.once = false }, func(s *settingsLoginReview) { s.payload = strings.Replace(s.payload, "10.1.2.0/24", "10.1.3.0/24", 1) }, func(s *settingsLoginReview) { s.selection.line = before.line }, func(s *settingsLoginReview) { s.selection.server = before.server }, func(s *settingsLoginReview) { s.selection.temporary = true }, func(s *settingsLoginReview) { s.count = 0 },
+	} {
+		changed := r
+		edit(&changed)
+		if _, err := changed.checkedScene(c, row, lib); err != errChanged {
+			t.Fatal("accepted changed review")
+		}
+	}
+	if !c.automatic || c.systemSelection(false) != before || c.checkSnapshot(lib) != nil {
+		t.Fatal("persisted temporary choice")
+	}
+	c.lines[0], c.lines[2] = c.lines[2], c.lines[0]
+	if _, err := r.checkedScene(c, row, lib); err != errChanged {
+		t.Fatal("F3 order changed")
+	}
+	c, lib = sceneComparisonFixture(t, true)
+	if r, err = c.reviewSceneLogin(c.settingsRows(settingsScenes)[1], lib); err != nil || !r.once {
+		t.Fatal("unrelated unsupported current scene prevented review", err)
 	}
 }

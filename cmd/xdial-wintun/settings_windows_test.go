@@ -177,8 +177,8 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 	s.page = settingsScenes
 	s.refresh()
 	enabled := func() bool { v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsSceneLogin)); return v != 0 }
-	if enabled() {
-		t.Fatal("inactive scene can connect")
+	if title, ok := formText(s.ctrl(prefsSceneLogin)); !ok || title != "仅本次连接…" || !enabled() {
+		t.Fatal("missing one-session action", title)
 	}
 	s.label(prefsSearch, "#1")
 	sel, ok := s.selection()
@@ -202,7 +202,16 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for _, query := range []string{"#1", "#2"} {
+		s.label(prefsSearch, query)
+		sel, ok := s.selection()
+		if !ok || !enabled() {
+			t.Fatal("missing scene selection")
+		}
+		r, err = c.reviewSceneLogin(sel.row, lib)
+		if err != nil || r.once != (query == "#2") {
+			t.Fatal("wrong scene mode", err)
+		}
 		d := r.dialog()
 		loginWindow = &d
 		if s.canOpenSettingsLogin(sel) {
@@ -218,6 +227,20 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
 		if v, ok := formText(ui.ctrl(loginServer)); !ok || v != r.selection.server || style&0x800 == 0 || owner != s.hwnd || ui.ctrl(loginSceneVPN) == 0 || ui.ctrl(loginSceneCheck) == 0 {
 			t.Fatal("wrong gateway, controls or owner")
+		}
+		if title, ok := formText(ui.ctrl(loginHeading)); !ok || strings.Contains(title, "仅本次") != r.once {
+			t.Fatal("wrong heading", title)
+		}
+		load := func() (string, error) { return lib, nil }
+		plan, e := d.prepareSystem(true, load)
+		if e != nil || plan.payload != r.payload || plan.selected != r.selection || strings.Contains(plan.label, "仅本次") != r.once {
+			t.Fatal("wrong scene launch", e)
+		}
+		if _, err := d.prepareSystem(true, func() (string, error) { return lib + " ", nil }); err != errChanged {
+			t.Fatal("accepted stale library")
+		}
+		if _, err := d.prepareSystem(false, load); err != errChanged {
+			t.Fatal("gateway fallback allowed")
 		}
 		for _, id := range []uintptr{loginUser, loginPassword, loginLine, loginSystem, formSave} {
 			if ui.ctrl(id) != 0 {
@@ -235,7 +258,7 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 		}
 		loginWindow = nil
 		s.refresh()
-		if !enabled() || s.queries[settingsScenes] != "#1" || s.selected[settingsScenes] != sel.row.id || !tray.catalog.automatic {
+		if !enabled() || s.queries[settingsScenes] != query || s.selected[settingsScenes] != sel.row.id || !tray.catalog.automatic {
 			t.Fatal("lost scene on return")
 		}
 	}

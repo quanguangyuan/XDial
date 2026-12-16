@@ -46,7 +46,11 @@ func (sel systemSelection) review(c catalog, sample bool) (string, error) {
 func (sel systemSelection) scopeReview(c catalog, count int) string {
 	card := c.sceneCard(sel.scene)
 	line, _ := c.cardLine(sel.line)
-	return fmt.Sprintf("当前场景　%s\nVPN 线路　%s\n网关　%s\n\n场景选中 %d 个私网段，只接入网关允许的部分。直连和范围外流量沿用系统网络，不会被阻断。没有匹配的 VPN DNS 时停止。请在授权后输入账号密码。", card.scene, line, sel.server, count)
+	title := "当前场景"
+	if sel.scene != c.active {
+		title = "仅本次按所选场景连接（不切换当前场景）"
+	}
+	return fmt.Sprintf("%s　%s\nVPN 线路　%s\n网关　%s\n\n场景选中 %d 个私网段，只接入网关允许的部分。直连和范围外流量沿用系统网络，不会被阻断。没有匹配的 VPN DNS 时停止。请在授权后输入账号密码。", title, card.scene, line, sel.server, count)
 }
 
 // Freeze only the reviewed ordinals for the unelevated status window and
@@ -63,6 +67,9 @@ func (sel systemSelection) sessionLabel(c catalog, candidates int) string {
 		scene := slices.IndexFunc(c.scenes, func(s sceneRow) bool { return s.id == sel.scene }) + 1
 		if scene == 0 || sel.scene == "" || sel.temporary {
 			return ""
+		}
+		if sel.scene != c.active {
+			return fmt.Sprintf("仅本次 · F2 #%d · F3 #%d · 候选 %d 段", scene, line, candidates)
 		}
 		return fmt.Sprintf("F2 #%d · F3 #%d · 候选 %d 个私网段", scene, line, candidates)
 	}

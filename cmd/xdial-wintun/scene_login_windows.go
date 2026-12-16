@@ -42,6 +42,25 @@ func (s *settingsDialog) openSettingsLogin(selected settingsSelection) {
 	d.showFromTray()
 }
 
+func (d *loginDialog) checkedSettingsScene(library func() (string, error)) (sceneComparison, error) {
+	if settingsWindow == nil || d.settingsEntry == nil || !d.settingsEntry.permits(d.selection, true) || previewOnly() || tray.previewLocked {
+		return sceneComparison{}, errChanged
+	}
+	sel, ok := settingsWindow.selection()
+	if !ok || sel.page != settingsScenes {
+		return sceneComparison{}, errChanged
+	}
+	ui := settingsDialog{hwnd: d.hwnd}
+	if server, ok := formText(ui.ctrl(loginServer)); !ok || server != d.selection.server {
+		return sceneComparison{}, errChanged
+	}
+	lib, err := library()
+	if err != nil {
+		return sceneComparison{}, errLibrary
+	}
+	return d.settingsEntry.checkedScene(tray.catalog, sel.row, lib)
+}
+
 func (r *settingsLoginReview) dialog() loginDialog {
 	return loginDialog{selection: r.selection, server: r.selection.server, settingsEntry: r}
 }
@@ -64,6 +83,10 @@ func (r *settingsLoginReview) template() []uint16 {
 	if scoped {
 		title, detail, serverTitle = "按当前场景连接系统 VPN", r.scene, fmt.Sprintf("VPN 网关 · %d 个候选私网段", r.count)
 		hint = "仅接入场景和网关共同允许的私网。请先核对网段，确认 Windows 授权后再输入账号和密码。"
+		if r.once {
+			title = "仅本次按所选场景连接"
+			hint = "不更改当前场景和自动选择。仅接入所选场景与网关共同允许的私网。请先核对网段。"
+		}
 		action = loginSceneVPN
 	}
 	b := newDialogTemplate("XDial · 系统 VPN", 292, 201)

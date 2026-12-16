@@ -53,63 +53,81 @@ func runSystemWorker(id string, selected bool) error {
 	return windows.SetEvent(s.cleaned)
 }
 
-func (d *loginDialog) launchSystem(scoped bool) {
-	if d.settingsEntry != nil && !d.settingsEntry.permits(d.selection, scoped) {
-		return
+// Rebuild before and after the modal confirmation. A different endpoint,
+// scope or displayed selection always requires a new review.
+type systemLaunch struct {
+	selected               systemSelection
+	payload, review, label string
+}
+
+func (d *loginDialog) prepareSystem(scoped bool, library func() (string, error)) (systemLaunch, error) {
+	sel := d.selection
+	if d.server != sel.server || (d.settingsEntry != nil && !d.settingsEntry.permits(sel, scoped)) {
+		return systemLaunch{}, errChanged
 	}
+	plan := systemLaunch{selected: sel, payload: d.server}
+	candidates := 0
+	switch {
+	case scoped && d.settingsEntry != nil:
+		if _, err := d.checkedSettingsScene(library); err != nil {
+			return systemLaunch{}, err
+		}
+		plan.payload = d.settingsEntry.payload
+		candidates = d.settingsEntry.count
+	case scoped:
+		if sel.temporary || d.server == "" || !d.lineCurrent() {
+			return systemLaunch{}, errChanged
+		}
+		lib, err := library()
+		if err != nil {
+			return systemLaunch{}, errLibrary
+		}
+		scope, err := sel.sceneScope(tray.catalog, lib)
+		if err != nil {
+			return systemLaunch{}, err
+		}
+		plan.payload = scopedGateway(d.server, scope)
+		candidates = len(scope)
+	default:
+		review, err := sel.review(tray.catalog, previewOnly())
+		if err != nil || !d.lineCurrent() {
+			return systemLaunch{}, errChanged
+		}
+		plan.review = review
+	}
+	if scoped {
+		plan.review = sel.scopeReview(tray.catalog, candidates)
+	}
+	plan.label = sel.sessionLabel(tray.catalog, candidates)
+	if plan.label == "" || scoped != (candidates > 0) {
+		return systemLaunch{}, errChanged
+	}
+	return plan, nil
+}
+
+func (d *loginDialog) launchSystem(scoped bool) {
 	if d.system != nil || d.stopped != nil || d.finished || d.child != nil || d.pending != nil || d.closing || tray.previewLocked || tray.quitting || trayBuild != "1" || !tray.canStart() {
 		return
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
-	review, err := d.selection.review(tray.catalog, previewOnly())
-	if err != nil || d.selection.server != d.server {
-		ui.label(loginStatus, errChanged.Error())
+	plan, err := d.prepareSystem(scoped, currentLibrary)
+	if err != nil {
+		ui.label(loginStatus, err.Error())
 		return
 	}
-	if d.settingsEntry != nil && !scoped && !d.lineCurrent() {
-		ui.label(loginStatus, errChanged.Error())
-		return
-	}
-	selected := d.selection
-	payload := d.server
-	candidates := 0
-	if scoped {
-		if d.selection.temporary || d.server == "" || !d.lineCurrent() {
-			ui.label(loginStatus, "请先选择跟随当前场景的 VPN 线路。")
-			return
-		}
-		lib, e := currentLibrary()
-		if e != nil {
-			ui.label(loginStatus, errLibrary.Error())
-			return
-		}
-		scope, e := d.selection.sceneScope(tray.catalog, lib)
-		if e != nil {
-			ui.label(loginStatus, e.Error())
-			return
-		}
-		payload = scopedGateway(d.server, scope)
-		candidates = len(scope)
-		review = selected.scopeReview(tray.catalog, candidates)
-	}
-	label := selected.sessionLabel(tray.catalog, candidates)
-	if label == "" || scoped != (candidates > 0) {
-		ui.label(loginStatus, errChanged.Error())
-		return
-	}
-	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n" + review + "\n\n关闭窗口即断开。继续吗？"
+	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n" + plan.review + "\n\n关闭窗口即断开。继续吗？"
 	result, _, _ := user32.NewProc("MessageBoxW").Call(d.hwnd, uintptr(unsafe.Pointer(wide(prompt))), uintptr(unsafe.Pointer(wide("系统 VPN"))), 0x134)
 	if result != 6 || d.closing || tray.quitting {
 		return
 	}
-	if _, err = d.selection.review(tray.catalog, previewOnly()); err != nil || !tray.canStart() || tray.previewLocked {
+	if !tray.canStart() || tray.previewLocked || d.child != nil || d.pending != nil || d.finished {
+		return
+	}
+	if fresh, e := d.prepareSystem(scoped, currentLibrary); e != nil || fresh != plan {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
-	if selected != d.selection || !d.lineCurrent() || selected.sessionLabel(tray.catalog, candidates) != label {
-		ui.label(loginStatus, errChanged.Error())
-		return
-	}
+	payload := plan.payload
 	ui.label(loginPassword, "")
 	ui.label(loginUser, "")
 	exe, err := os.Executable()
@@ -136,7 +154,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	}
 	d.finished = true
 	d.scoped = scoped
-	d.sessionLabel = label
+	d.sessionLabel = plan.label
 	if !d.closing {
 		d.showSystemParent()
 	}

@@ -203,6 +203,11 @@ func (s *settingsDialog) buttons() {
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneLogin), checkVisible)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsLineLogin), connectVisible)
 	canLogin := ok && s.canOpenSettingsLogin(sel)
+	if ok && sel.page == settingsScenes && sel.row.id != tray.catalog.active {
+		s.label(prefsSceneLogin, "仅本次连接…")
+	} else {
+		s.label(prefsSceneLogin, "按场景连接…")
+	}
 	s.enable(prefsSceneLogin, canLogin && sel.page == settingsScenes)
 	s.enable(prefsLineLogin, canLogin && sel.page == settingsLines)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)

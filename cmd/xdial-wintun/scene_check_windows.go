@@ -27,21 +27,30 @@ func (d *loginDialog) openSceneCheck() {
 		return
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
-	if !d.lineCurrent() {
-		ui.label(loginStatus, errChanged.Error())
-		return
+	if d.settingsEntry != nil {
+		pair, err := d.checkedSettingsScene(currentLibrary)
+		if err != nil {
+			ui.label(loginStatus, err.Error())
+			return
+		}
+		d.check = &sceneCheckDialog{sceneComparison: pair}
+	} else {
+		if !d.lineCurrent() {
+			ui.label(loginStatus, errChanged.Error())
+			return
+		}
+		lib, err := currentLibrary()
+		if err != nil {
+			ui.label(loginStatus, errLibrary.Error())
+			return
+		}
+		plan, err := d.selection.sceneProgram(tray.catalog, lib)
+		if err != nil {
+			ui.label(loginStatus, err.Error())
+			return
+		}
+		d.beginCheck(plan)
 	}
-	lib, err := currentLibrary()
-	if err != nil {
-		ui.label(loginStatus, errLibrary.Error())
-		return
-	}
-	plan, err := d.selection.sceneProgram(tray.catalog, lib)
-	if err != nil {
-		ui.label(loginStatus, err.Error())
-		return
-	}
-	d.beginCheck(plan)
 	defer func() { d.check = nil }()
 	if !d.check.show(d.hwnd) && !d.closing {
 		ui.label(loginStatus, "无法打开场景网段检查窗口。")
