@@ -6,108 +6,24 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
-	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/miekg/dns"
 )
 
-// Only the assigned VPN bridge may resolve and dial browser destinations.
-// Nothing here changes machine DNS or falls back to a host socket.
-type webBridge interface {
-	DialTCP(context.Context, string) (net.Conn, error)
-	DialUDP(*net.UDPAddr, *net.UDPAddr) (net.Conn, error)
-}
-
-type webRoute struct {
-	bridge  webBridge
-	servers []netip.Addr
-}
-
-var errWebRoute = errors.New("VPN web destination unavailable")
-
-func (r webRoute) lookup(ctx context.Context, host string) (netip.Addr, error) {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if !ip.Is4() || !ip.IsGlobalUnicast() {
-			return netip.Addr{}, errWebRoute
-		}
-		return ip, nil
-	}
-	q := new(dns.Msg).SetQuestion(dns.Fqdn(host), dns.TypeA)
-	for _, server := range r.servers {
-		if ctx.Err() != nil {
-			break
-		}
-		for _, network := range []string{"udp", "tcp"} {
-			var conn net.Conn
-			var err error
-			if network == "udp" {
-				conn, err = r.bridge.DialUDP(nil, &net.UDPAddr{IP: server.AsSlice(), Port: 53})
-			} else {
-				conn, err = r.bridge.DialTCP(ctx, net.JoinHostPort(server.String(), "53"))
-			}
-			if err != nil {
-				break
-			}
-			client := dns.Client{Net: network, Timeout: 3 * time.Second}
-			answer, _, err := client.ExchangeWithConnContext(ctx, q, &dns.Conn{Conn: conn})
-			conn.Close()
-			if err != nil || !answer.Response || answer.Id != q.Id || len(answer.Question) != 1 || !strings.EqualFold(answer.Question[0].Name, q.Question[0].Name) || answer.Question[0].Qtype != dns.TypeA {
-				break
-			}
-			if answer.Truncated {
-				continue
-			}
-			if answer.Rcode == dns.RcodeNameError {
-				return netip.Addr{}, errWebRoute
-			}
-			if answer.Rcode != dns.RcodeSuccess {
-				break
-			}
-			name := q.Question[0].Name
-			for range 10 {
-				next := ""
-				for _, rr := range answer.Answer {
-					if !strings.EqualFold(rr.Header().Name, name) || rr.Header().Class != dns.ClassINET {
-						continue
-					}
-					switch rec := rr.(type) {
-					case *dns.CNAME:
-						next = rec.Target
-					case *dns.A:
-						if ip, ok := netip.AddrFromSlice(rec.A.To4()); ok && ip.IsGlobalUnicast() {
-							return ip, nil
-						}
-					}
-				}
-				if next == "" {
-					break
-				}
-				name = next
-			}
-			break
-		}
-	}
-	return netip.Addr{}, errWebRoute
-}
-
-func (r webRoute) dial(ctx context.Context, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil || !validVPNServer(addr) || (port != "443" && port != "8443") {
-		return nil, errWebRoute
-	}
-	ip, err := r.lookup(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	return r.bridge.DialTCP(ctx, net.JoinHostPort(ip.String(), port))
+type webMetrics struct {
+	connections, dnsErrors, connectErrors, unsupported atomic.Uint64
 }
 
 // Bind a fresh loopback port per session. The Windows owner check runs on
 // each accepted socket before any request is read. Track hijacked streams
 // too, since http.Server.Close alone does not stop CONNECT relays.
 type webProxy struct {
+	stats    webMetrics
+	mu       sync.Mutex
+	closing  bool
+	streams  sync.WaitGroup
+	once     sync.Once
 	listener net.Listener
 	server   *http.Server
 	cancel   context.CancelFunc
@@ -122,7 +38,17 @@ func startWebProxy(accept func(net.Conn) bool, dial func(context.Context, string
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &webProxy{listener: ln, cancel: cancel, done: make(chan struct{})}
 	p.server = &http.Server{ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		if p.closing {
+			p.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		p.streams.Add(1)
+		p.mu.Unlock()
+		defer p.streams.Done()
 		if r.Method != http.MethodConnect || r.RequestURI != r.Host || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			p.stats.unsupported.Add(1)
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -130,6 +56,14 @@ func startWebProxy(accept func(net.Conn) bool, dial func(context.Context, string
 		defer stop()
 		upstream, err := dial(timeout, r.Host)
 		if err != nil {
+			switch {
+			case errors.Is(err, errWebDNS):
+				p.stats.dnsErrors.Add(1)
+			case errors.Is(err, errWebPort):
+				p.stats.unsupported.Add(1)
+			default:
+				p.stats.connectErrors.Add(1)
+			}
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
@@ -142,12 +76,20 @@ func startWebProxy(accept func(net.Conn) bool, dial func(context.Context, string
 		if _, err = io.WriteString(local, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 			return
 		}
+		p.stats.connections.Add(1)
 		finished := make(chan struct{}, 2)
 		go func() { io.Copy(upstream, rw.Reader); finished <- struct{}{} }()
 		go func() { io.Copy(local, upstream); finished <- struct{}{} }()
+		remaining := 2
 		select {
 		case <-ctx.Done():
 		case <-finished:
+			remaining--
+		}
+		local.Close()
+		upstream.Close()
+		for range remaining {
+			<-finished
 		}
 	})}
 	p.server.SetKeepAlivesEnabled(false)
@@ -172,4 +114,17 @@ func (l ownedListener) Accept() (net.Conn, error) {
 		c.Close()
 	}
 }
-func (p *webProxy) close() { p.cancel(); p.server.Close(); p.listener.Close(); <-p.done }
+func (p *webProxy) close() {
+	p.once.Do(func() {
+		p.mu.Lock()
+		p.closing = true
+		p.mu.Unlock()
+		p.cancel()
+		p.server.Close()
+		p.listener.Close()
+		<-p.done
+		// A hijacked socket outlives Server.Close. Drain both copy directions
+		// before the session owner is allowed to destroy the bridge.
+		p.streams.Wait()
+	})
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/kafeifei/xdial/core/engine"
 	"golang.org/x/sys/windows"
 	"sslcon/auth"
 	"sslcon/session"
@@ -78,6 +79,31 @@ func TestAccountHiddenWindows(t *testing.T) {
 		if s, ok := formText(ui.ctrl(id)); !ok || s != "" {
 			t.Fatal("uncleared field")
 		}
+	}
+	ended := make(chan struct{})
+	stopped := 0
+	d.pending = nil
+	d.web = &webSession{stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{DownBytes: 2048} }, close: func() { stopped++ }}
+	d.since = time.Now()
+	d.showSession(true)
+	d.edge = &edgeSession{proxy: &webProxy{}, exited: ended, stop: func() { stopped++ }}
+	d.edge.proxy.stats.dnsErrors.Add(2)
+	d.refreshSession(time.Now())
+	if value, _ := formText(ui.ctrl(loginFailures)); !strings.Contains(value, "解析失败 2") {
+		t.Fatal(value)
+	}
+	if value, _ := formText(ui.ctrl(loginTraffic)); !strings.Contains(value, "2.0 KiB") {
+		t.Fatal(value)
+	}
+	close(ended)
+	d.refreshSession(time.Now())
+	if d.edge != nil || stopped != 1 || d.web == nil || calls.Load() != 1 {
+		t.Fatal("browser exit lost VPN session")
+	}
+	d.disconnect()
+	d.disconnect()
+	if stopped != 2 {
+		t.Fatal("duplicate cleanup")
 	}
 	if _, _, err := promptLocal("lab.invalid", func() bool { return true }); err != errCancelled {
 		t.Fatal("cancelled worker prompted")

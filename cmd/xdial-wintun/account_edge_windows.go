@@ -92,7 +92,13 @@ func launchJob(job windows.Handle, args []string) (windows.Handle, error) {
 	return pi.Process, nil
 }
 
-func openTunnelEdge(route webRoute) (func(), error) {
+type edgeSession struct {
+	proxy  *webProxy
+	exited <-chan struct{}
+	stop   func()
+}
+
+func openTunnelEdge(route webRoute) (*edgeSession, error) {
 	exe := edgePath()
 	if exe == "" {
 		return nil, os.ErrNotExist
@@ -118,11 +124,13 @@ func openTunnelEdge(route webRoute) (func(), error) {
 		stop()
 		return nil, err
 	}
+	exited := make(chan struct{})
 	go func() {
+		defer close(exited)
 		defer windows.CloseHandle(h)
 		if status, err := windows.WaitForSingleObject(h, windows.INFINITE); err == nil && status == windows.WAIT_OBJECT_0 {
 			os.RemoveAll(dir)
 		}
 	}()
-	return stop, nil
+	return &edgeSession{proxy: proxy, exited: exited, stop: stop}, nil
 }

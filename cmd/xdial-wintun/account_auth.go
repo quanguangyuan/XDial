@@ -26,6 +26,7 @@ const (
 )
 
 type webSession struct {
+	stats func() engine.VPNBridgeStats
 	route webRoute
 	done  <-chan struct{}
 	close func()
@@ -117,5 +118,5 @@ func connectAccount(ctx context.Context, server, user, password string) loginRes
 	}
 	bridge.Start(sess)
 	connected = true
-	return loginResult{status: loginConnected, session: &webSession{route: webRoute{bridge, servers}, done: sess.CloseChan, close: sync.OnceFunc(func() { bridge.Close(); sess.Close(); transport.NetConn().Close(); accountOwner.Unlock() })}}
+	return loginResult{status: loginConnected, session: &webSession{stats: bridge.Stats, route: webRoute{bridge, servers}, done: sess.CloseChan, close: sync.OnceFunc(func() { bridge.Close(); sess.Close(); transport.NetConn().Close(); accountOwner.Unlock() })}}
 }

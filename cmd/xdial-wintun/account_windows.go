@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,10 +18,15 @@ const (
 	loginPassword
 	loginReveal
 	loginStatus
+	loginUserTitle
+	loginPasswordTitle
+	loginElapsed
+	loginTraffic
+	loginConnections
+	loginFailures
 )
 
 // Only the single-host worker returns input to its caller.
-
 type loginDialog struct {
 	hwnd, font     uintptr
 	server         string
@@ -29,7 +36,9 @@ type loginDialog struct {
 	cancel         context.CancelFunc
 	closing        bool
 	web            *webSession
-	stopEdge       func()
+	edge           *edgeSession
+	since          time.Time
+	refreshed      time.Time
 	finished       bool
 	user, password string // worker only, never sent to the tray
 }
@@ -52,11 +61,16 @@ func (d *loginDialog) template() []uint16 {
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
 	b.item(0x82, 0xffff, 0x80, 14, 37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
 	b.item(0x81, loginServer, serverStyle, 14, 50, 238, 19, d.server)
-	b.item(0x82, 0xffff, 0x80, 14, 76, 238, 11, "用户名")
+	b.item(0x82, loginUserTitle, 0x80, 14, 76, 238, 11, "用户名")
 	b.item(0x81, loginUser, edit, 14, 88, 238, 19, "")
-	b.item(0x82, 0xffff, 0x80, 14, 113, 238, 11, "密码")
+	b.item(0x82, loginPasswordTitle, 0x80, 14, 113, 238, 11, "密码")
 	b.item(0x81, loginPassword, edit|0x20, 14, 125, 193, 19, "") // ES_PASSWORD
 	b.item(0x80, loginReveal, tab|3, 212, 125, 40, 19, "显示")
+	if d.stopped == nil {
+		for i, id := range []uint16{loginElapsed, loginTraffic, loginConnections, loginFailures} {
+			b.item(0x82, id, 0x80, 14, uint16(76+18*i), 238, 16, "")
+		}
+	}
 	b.item(0x82, loginStatus, 0x80, 14, 151, 238, 26, hint)
 	b.item(0x80, formCancel, tab, 120, 182, 58, 20, "取消")
 	b.item(0x80, formSave, tab|1, 184, 182, 68, 20, action)
@@ -179,15 +193,66 @@ func (d *loginDialog) submit() {
 	go func() { ch <- verify(ctx, server, user, password) }()
 }
 
+// The connected page replaces the cleared credential fields. Keep website
+// names and gateway answers out of both the status display and logs.
+func (d *loginDialog) showSession(connected bool) {
+	ui := settingsDialog{hwnd: d.hwnd}
+	show := func(visible bool, ids ...uintptr) {
+		var cmd uintptr
+		if visible {
+			cmd = 5
+		}
+		for _, id := range ids {
+			user32.NewProc("ShowWindow").Call(ui.ctrl(id), cmd)
+		}
+	}
+	show(!connected, loginUserTitle, loginUser, loginPasswordTitle, loginPassword, loginReveal)
+	show(connected, loginElapsed, loginTraffic, loginConnections, loginFailures)
+}
+
+func (d *loginDialog) closeEdge() {
+	if d.edge != nil {
+		d.edge.stop()
+		d.edge = nil
+	}
+}
+
+func (d *loginDialog) refreshSession(now time.Time) {
+	ui := settingsDialog{hwnd: d.hwnd}
+	if d.edge != nil {
+		select {
+		case <-d.edge.exited:
+			d.closeEdge()
+			d.refreshed = time.Time{}
+			ui.label(loginStatus, "专用 Edge 已退出。可重新打开，无需再次登录。")
+			ui.enable(formSave, true)
+		default:
+		}
+	}
+	if now.Sub(d.refreshed) < time.Second {
+		return
+	}
+	d.refreshed = now
+	elapsed := int(now.Sub(d.since) / time.Second)
+	ui.label(loginElapsed, fmt.Sprintf("已连接 %02d:%02d:%02d    隧道 DNS %d 个", elapsed/3600, elapsed/60%60, elapsed%60, len(d.web.route.servers)))
+	stats := d.web.stats()
+	ui.label(loginTraffic, "隧道流量    ↓ "+trafficSize(float64(stats.DownBytes))+"    ↑ "+trafficSize(float64(stats.UpBytes)))
+	if d.edge == nil {
+		ui.label(loginConnections, "等待打开专用 Edge 窗口")
+		ui.label(loginFailures, "仅支持 HTTPS 端口 443 和 8443")
+		return
+	}
+	m := &d.edge.proxy.stats
+	ui.label(loginConnections, fmt.Sprintf("本次 Edge 已建立 %d 条 TCP 连接", m.connections.Load()))
+	ui.label(loginFailures, fmt.Sprintf("解析失败 %d    连接失败 %d    不支持 %d", m.dnsErrors.Load(), m.connectErrors.Load(), m.unsupported.Load()))
+}
+
 func (d *loginDialog) disconnect() {
 	if d.cancel != nil {
 		d.cancel()
 		d.cancel = nil
 	}
-	if d.stopEdge != nil {
-		d.stopEdge()
-		d.stopEdge = nil
-	}
+	d.closeEdge()
 	if d.web != nil {
 		d.web.close()
 		d.web = nil
@@ -215,6 +280,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	switch msg {
 	case 0x110:
 		d.hwnd = hwnd
+		if d.stopped == nil {
+			d.showSession(false)
+		}
 		if t, _, _ := user32.NewProc("SetTimer").Call(hwnd, 1, 180, 0); t == 0 {
 			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
 			return 1
@@ -240,10 +308,12 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			case <-d.web.done:
 				d.disconnect()
 				ui.label(loginHeading, "浏览器 VPN 已断开")
+				ui.label(loginElapsed, "会话已结束 · 以下为上次统计")
 				ui.label(loginStatus, "VPN 隧道已断开。未自动重连。")
 				ui.enable(formSave, false)
 				ui.label(formCancel, "关闭")
 			default:
+				d.refreshSession(time.Now())
 			}
 		}
 		select {
@@ -257,6 +327,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 			ui.label(loginStatus, result.status)
 			if d.web != nil {
+				d.since = time.Now()
+				d.showSession(true)
+				d.refreshSession(time.Now())
 				ui.label(loginHeading, "浏览器 VPN 已连接")
 				ui.label(formCancel, "断开")
 				ui.label(formSave, "打开 Edge")
@@ -289,14 +362,15 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				d.submit()
 				return 1
 			}
-			if d.stopEdge != nil {
+			if d.edge != nil {
 				return 1
 			}
-			stop, err := openTunnelEdge(d.web.route)
+			edge, err := openTunnelEdge(d.web.route)
 			if err != nil {
 				ui.label(loginStatus, "隧道已连接，但无法启动独立 Edge。请检查 Edge 安装或系统策略。")
 			} else {
-				d.stopEdge = stop
+				d.edge = edge
+				d.refreshed = time.Time{}
 				ui.label(loginStatus, "请在新 Edge 窗口输入 HTTPS 网址。保持本窗口打开，点断开结束隧道。")
 				ui.enable(formSave, false)
 				user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))

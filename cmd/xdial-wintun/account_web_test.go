@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"io"
@@ -28,7 +29,7 @@ import (
 )
 
 // The DNS and TCP servers live entirely inside the synthetic CSTP gateway.
-func browserPeer(t *testing.T) *channel.Endpoint {
+func browserPeer(t *testing.T, cert tls.Certificate) *channel.Endpoint {
 	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
 	t.Cleanup(s.Destroy)
 	ep := channel.New(128, 1399, "")
@@ -47,18 +48,24 @@ func browserPeer(t *testing.T) *channel.Endpoint {
 	t.Cleanup(func() { u.Close() })
 	go func() {
 		var b [2048]byte
-		n, from, err := u.ReadFrom(b[:])
-		if err != nil {
-			return
+		for _, name := range []string{"app.example.com.", "target.example.com."} {
+			n, from, err := u.ReadFrom(b[:])
+			if err != nil {
+				return
+			}
+			var q dns.Msg
+			if q.Unpack(b[:n]) != nil || len(q.Question) != 1 || q.Question[0].Name != name {
+				return
+			}
+			a := new(dns.Msg).SetReply(&q)
+			if name == "app.example.com." {
+				a.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "target.example.com."}}
+			} else {
+				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, 53)}}
+			}
+			data, _ := a.Pack()
+			u.WriteTo(data, from)
 		}
-		var q dns.Msg
-		if q.Unpack(b[:n]) != nil || len(q.Question) != 1 || q.Question[0].Name != "app.example.test." {
-			return
-		}
-		a := new(dns.Msg).SetReply(&q)
-		a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, 53)}}
-		data, _ := a.Pack()
-		u.WriteTo(data, from)
 	}()
 	ln, err := gonet.ListenTCP(s, tcpip.FullAddress{NIC: 1, Addr: addr, Port: 443}, ipv4.ProtocolNumber)
 	if err != nil {
@@ -69,7 +76,13 @@ func browserPeer(t *testing.T) *channel.Endpoint {
 		c, err := ln.Accept()
 		if err == nil {
 			defer c.Close()
-			io.Copy(c, c)
+			server := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
+			req, err := http.ReadRequest(bufio.NewReader(server))
+			if err != nil || req.Host != "app.example.com" || req.URL.Path != "/probe" {
+				return
+			}
+			io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+			io.Copy(io.Discard, server)
 		}
 	}()
 	return ep
@@ -121,7 +134,7 @@ func TestAccountBrowserTunnel(t *testing.T) {
 		}
 		return
 	}
-	ep := browserPeer(t)
+	peer := make(chan *channel.Endpoint, 1)
 	var calls atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch calls.Add(1) {
@@ -143,12 +156,13 @@ func TestAccountBrowserTunnel(t *testing.T) {
 			c.SetDeadline(time.Now().Add(15 * time.Second))
 			io.WriteString(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: 192.0.2.2\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: 192.0.2.53\r\nX-CSTP-MTU: 1399\r\n\r\n")
 			rw.Flush()
-			serveBrowserPeer(ep, rw)
+			serveBrowserPeer(<-peer, rw)
 		default:
 			w.WriteHeader(403)
 		}
 	}))
 	defer srv.Close()
+	peer <- browserPeer(t, srv.TLS.Certificates[0])
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
 	x509.SetFallbackRoots(roots)
@@ -168,15 +182,28 @@ func TestAccountBrowserTunnel(t *testing.T) {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(12 * time.Second))
-	io.WriteString(c, "CONNECT app.example.test:443 HTTP/1.1\r\nHost: app.example.test:443\r\n\r\nhello")
+	io.WriteString(c, "CONNECT app.example.com:443 HTTP/1.1\r\nHost: app.example.com:443\r\n\r\n")
 	reader := bufio.NewReader(c)
 	res, err := http.ReadResponse(reader, &http.Request{Method: "CONNECT"})
 	if err != nil || res.StatusCode != 200 {
 		t.Fatal(err, res)
 	}
-	var b [5]byte
-	if _, err := io.ReadFull(reader, b[:]); err != nil || string(b[:]) != "hello" || calls.Load() != 3 {
-		t.Fatal(err, calls.Load())
+	client := tls.Client(c, &tls.Config{RootCAs: roots, ServerName: "app.example.com"})
+	if err := client.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(client, "GET /probe HTTP/1.1\r\nHost: app.example.com\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: "GET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(page.Body)
+	page.Body.Close()
+	stats := out.session.stats()
+	if err != nil || page.StatusCode != 200 || string(data) != "hello" || calls.Load() != 3 || p.stats.connections.Load() != 1 || stats.DownBytes == 0 || stats.UpBytes == 0 {
+		t.Fatal("missing HTTPS response or incorrect tunnel counters", err)
 	}
 	p.close()
 	out.session.close()
@@ -185,12 +212,12 @@ func TestAccountBrowserTunnel(t *testing.T) {
 	default:
 		t.Fatal("session open")
 	}
-	if _, err := reader.ReadByte(); err == nil {
+	if _, err := client.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Fatal("proxy leaked")
 	}
 }
 func TestAccountWebLimits(t *testing.T) {
-	for _, addr := range []string{"app.example.test:80", "app.example.test:443", "local:22", "app.example.test:0", "bad/path:443"} {
+	for _, addr := range []string{"app.example.test:80", "app.example.com:443", "local:22", "app.example.test:0", "bad/path:443"} {
 		if _, err := (webRoute{}).dial(t.Context(), addr); err == nil {
 			t.Fatal(addr)
 		}
