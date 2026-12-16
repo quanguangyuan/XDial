@@ -34,6 +34,7 @@ const (
 	prefsAddedRanges
 	prefsRemovedTitle
 	prefsRemovedRanges
+	prefsFindScenes
 )
 
 func settingsTemplate() []uint16 {
@@ -57,8 +58,9 @@ func settingsTemplate() []uint16 {
 	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
 	d.item(0x82, prefsStatus, 0x82, 244, 13, 224, 12, "")
 	d.item(0x82, 0xffff, 0x80, 116, 36, 26, 12, "搜索")
-	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 276, 18, "")
-	d.item(0x80, prefsClear, tab, 425, 32, 43, 18, "清除")
+	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 192, 18, "")
+	d.item(0x80, prefsClear, tab, 341, 32, 43, 18, "清除")
+	d.item(0x80, prefsFindScenes, tab, 390, 32, 78, 18, "查找场景")
 	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
 	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
 	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "本次连接…")
@@ -200,6 +202,18 @@ func (s *settingsDialog) buttons() {
 	} else if s.page == settingsScenes {
 		checkVisible = 5
 	}
+	var findVisible uintptr
+	if s.page == settingsLines {
+		findVisible = 5
+		s.label(prefsFindScenes, "查找场景")
+		_, usable := tray.catalog.sceneLine(sel.row)
+		s.enable(prefsFindScenes, ok && usable)
+	} else if s.page == settingsScenes && s.search.line.id != "" {
+		findVisible = 5
+		s.label(prefsFindScenes, "全部线路")
+		s.enable(prefsFindScenes, true)
+	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsFindScenes), findVisible)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneCheck), checkVisible)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneLogin), checkVisible)
@@ -227,12 +241,18 @@ func (s *settingsDialog) buttons() {
 	s.enable(prefsQuick, ok && quick.op != "")
 }
 func (s *settingsDialog) refresh() {
-	if s.dir != tray.options.dir || s.revision != tray.catalog.revision {
+	if s.dir != tray.options.dir {
 		s.search = sceneSearch{}
+	} else if s.revision != tray.catalog.revision {
+		s.search.ranges = nil
 	}
 	s.revision, s.dir, s.phase = tray.catalog.revision, tray.options.dir, tray.phase
 	p := settingsPages[s.page]
-	s.label(prefsHeading, p.title)
+	title := p.title
+	if s.page == settingsScenes && s.search.line.id != "" {
+		title = fmt.Sprintf("场景 · F3 #%d", s.search.line.ordinal)
+	}
+	s.label(prefsHeading, title)
 	mode := "本机配置库"
 	if previewOnly() {
 		mode = "离线示例 · 退出后丢弃"
@@ -339,6 +359,10 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				s.refresh()
 			}
 		}
+	case prefsFindScenes:
+		if notification == 0 {
+			s.findLineScenes()
+		}
 	case prefsClear:
 		s.queries[s.page] = ""
 		s.label(prefsSearch, "")
@@ -355,6 +379,33 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 	}
 	return 1
+}
+
+// Called with the settings callback guard held. Keep both page searches
+// and their selections. Only the scene results are restricted to this VPN.
+func (s *settingsDialog) findLineScenes() {
+	if !s.current() {
+		return
+	}
+	switch s.page {
+	case settingsLines:
+		sel, ok := s.selection()
+		if !ok {
+			return
+		}
+		line, ok := tray.catalog.sceneLine(sel.row)
+		if !ok || s.send(prefsNav, 0x186, uintptr(settingsScenes), 0) < 0 {
+			return
+		}
+		s.search.line = line
+		s.page = settingsScenes
+		s.label(prefsSearch, s.queries[s.page])
+	case settingsScenes:
+		s.search.line = sceneLineFilter{}
+	default:
+		return
+	}
+	s.refresh()
 }
 
 func (s *settingsDialog) run(id uintptr) {

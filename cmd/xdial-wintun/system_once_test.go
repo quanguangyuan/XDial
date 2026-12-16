@@ -35,8 +35,21 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	}
 	c.automatic = true
 	before := c.systemSelection(false)
-	var search sceneSearch
-	rows, input, _ := search.filter(c, c.settingsRows(settingsScenes), "ip="+target.Addr().String(), func() (string, error) { return lib, nil })
+	lines := filterNumberedRows(c.settingsRows(settingsLines), "Temporary", nil, false)
+	if len(lines) != 1 {
+		t.Fatal("missing temporary line")
+	}
+	pin, ok := c.sceneLine(lines[0])
+	if !ok || pin.id != "two" {
+		t.Fatal("wrong line restriction")
+	}
+	search := sceneSearch{line: pin}
+	read := func() (string, error) { return lib, nil }
+	scenes := c.settingsRows(settingsScenes)
+	if rows, _, _ := search.filter(c, scenes, "ip=10.253.255.240/29", read); len(rows) != 1 || rows[0].ordinal != 2 {
+		t.Fatal("line filter included the saved VPN")
+	}
+	rows, input, _ := search.filter(c, scenes, "ip="+target.Addr().String(), read)
 	if len(rows) != 1 || rows[0].ordinal != 2 || input != target.Addr().String() {
 		t.Fatal("missing alternate row")
 	}
@@ -51,7 +64,7 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if !c.automatic || before != c.systemSelection(false) || before.line != "one" || c.checkSnapshot(lib) != nil {
 		t.Fatal("changed saved scenario")
 	}
-	t.Log("F10 target address matched only the alternate scene")
+	t.Log("F10 VPN line and target matched only the alternate scene")
 	return r.payload
 }
 

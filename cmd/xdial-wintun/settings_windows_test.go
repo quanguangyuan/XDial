@@ -97,6 +97,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	checkHiddenSettingsScene(t, s, instance)
 	checkHiddenSceneLogin(t, s, instance)
 	checkHiddenLineLogin(t, s, instance)
+	checkHiddenFindScenes(t, s)
 }
 
 func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.Handle) {
@@ -355,5 +356,38 @@ func checkHiddenLineLogin(t *testing.T, s *settingsDialog, instance windows.Hand
 	s.refresh()
 	if s.selected[settingsLines] != "30" || !tray.catalog.automatic || tray.catalog.active != c.active {
 		t.Fatal("settings changed")
+	}
+}
+
+func checkHiddenFindScenes(t *testing.T, s *settingsDialog) {
+	t.Helper()
+	c, lib := sceneComparisonFixture(t, false)
+	tray.catalog, tray.phase, tray.options.dir, tray.sample = c, trayOnline, "", lib
+	s.page = settingsLines
+	s.queries[settingsLines] = "#3"
+	s.queries[settingsScenes] = "ip=172.16.0.1"
+	s.busy = true
+	defer func() { s.busy = false }()
+	s.refresh()
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsFindScenes)); v == 0 {
+		t.Fatal("read-only line lookup disabled")
+	}
+	s.findLineScenes()
+	if s.page != settingsScenes || s.send(prefsNav, 0x188, 0, 0) != int(settingsScenes) || s.sceneTarget != "172.16.0.1" || len(s.rows) != 1 || s.rows[0].ordinal != 2 {
+		t.Fatal("line lookup lost target or identity")
+	}
+	for id, want := range map[uintptr]string{prefsHeading: "场景 · F3 #3", prefsFindScenes: "全部线路", prefsSearch: "ip=172.16.0.1"} {
+		if v, ok := formText(s.ctrl(id)); !ok || v != want {
+			t.Fatal(id, v)
+		}
+	}
+	s.queries[settingsScenes] = "ip=10.1.3.1"
+	s.refresh()
+	if len(s.rows) != 0 {
+		t.Fatal("unmatched target kept a row")
+	}
+	s.findLineScenes()
+	if s.search.line.id != "" || s.sceneTarget != "10.1.3.1" || s.queries[settingsLines] != "#3" || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
+		t.Fatal("unexpected state after removing line restriction")
 	}
 }
