@@ -100,21 +100,36 @@ func (v vpnChoice) matchesUse(id string, u lineUse) bool {
 	return u.kind == "mapping" && u.index+1 == v.mapping
 }
 
+func (v vpnChoice) mappingRole(id string, u lineUse) string {
+	if v.matchesUse(id, u) {
+		return "来源"
+	}
+	if v.mapping > 0 && v.lineID == id && u.index+1 > v.mapping {
+		return "重复"
+	}
+	return "普通"
+}
+
+func (v vpnChoice) referenceLabel(id string, u lineUse) string {
+	if v.matchesUse(id, u) {
+		return "【单目标来源】" + u.label
+	}
+	if u.kind == "mapping" && v.mappingRole(id, u) == "重复" {
+		return u.label + fmt.Sprintf(" · 重复引用（F6 第 %d 条优先）", v.mapping)
+	}
+	if u.kind == "default" && v.mapping > 0 {
+		return u.label + fmt.Sprintf(" · 单目标由 F6 第 %d 条决定", v.mapping)
+	}
+	return u.label
+}
+
 // The direct index also drives deletion protection. Keep it intact and only
 // expand parent-group paths for the line the user actually inspects.
 func (c catalog) lineBrowserUses(id string) []lineUse {
 	direct := slices.Clone(c.lineUses[id])
 	origins := c.sceneVPNOrigins()
 	for i, ref := range direct {
-		v := origins[ref.owner]
-		switch {
-		case v.matchesUse(id, ref):
-			direct[i].label = "【单目标来源】" + ref.label
-		case ref.kind == "mapping" && v.lineID == id && ref.index+1 > v.mapping && v.mapping > 0:
-			direct[i].label += fmt.Sprintf(" · 重复引用（F6 第 %d 条优先）", v.mapping)
-		case ref.kind == "default" && v.mapping > 0:
-			direct[i].label += fmt.Sprintf(" · 单目标由 F6 第 %d 条决定", v.mapping)
-		}
+		direct[i].label = origins[ref.owner].referenceLabel(id, ref)
 	}
 	for _, ref := range direct {
 		if ref.kind != "group" {

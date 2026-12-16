@@ -48,9 +48,7 @@ func manualMenu() {
 	actions = append(actions, menuItem{title: "跨场景更换出口…", disabled: !tray.canStart() || r.refs == 0})
 	switch pick(actions) {
 	case 5:
-		changeRuleOutlets(c, r, pick, func(q string) string {
-			return numberedSearch(q, "搜索规则引用", "引用编号、场景或线路")
-		}, actionForm, message, changeOnce)
+		changeRuleOutlets(c, r, pick, outletReferenceSearch, actionForm, message, changeOnce)
 	case 4:
 		addRuleMapping(c, r, pick, sceneFilterSearch, actionForm, message, changeOnce)
 	case 0:

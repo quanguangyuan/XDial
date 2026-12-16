@@ -29,7 +29,7 @@ type memberOptions struct {
 	fixGroups, automaticGroups bool
 	replacement                string
 	groupReplacement           bool
-	sceneFilter, reorderFilter memberFilter
+	sceneFilter, rowFilter     memberFilter
 	transfer                   bool
 	reorderTotal               int
 	createGroup, appendGroup   bool

@@ -5,6 +5,14 @@ import (
 	"strings"
 )
 
+func outletReferenceSearch(query string) string {
+	fields := []formField{{Label: "原引用编号、关键词或筛选条件", Value: query}}
+	if actionForm(tray.hwnd, "筛选跨场景映射", "如 #2,5 场景=#1 映射=#2 单目标=来源。单目标可选来源、重复或普通。搜索保留已有勾选。", fields, "筛选") {
+		return strings.TrimSpace(fields[0].Value)
+	}
+	return query
+}
+
 func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	changeMappingOutlets(c, r, memberChoice{}, menu, search, form, notify, save)
 }

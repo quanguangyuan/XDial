@@ -61,8 +61,39 @@ func updateRuleOutlets(root editObject, p *config.Profile, src editSources, e ca
 	return checkedResources(root)
 }
 
+// Index saved reference numbers, including gaps for defaults and groups.
+// A search or the read-only partition never changes the winning binding.
+type outletReference struct{ scene, mapping, role string }
+
+func (ref outletReference) matches(key, value string) bool {
+	switch key {
+	case "场景":
+		return ref.scene == value
+	case "映射":
+		return ref.mapping == value
+	case "单目标":
+		return ref.role == value
+	}
+	return false
+}
+
 func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOptions {
 	opts := memberOptions{replacement: fmt.Sprintf("F3 #%d · %s", target.ordinal, target.label)}
+	origins := c.sceneVPNOrigins()
+	scenes := make(map[string]string, len(c.scenes))
+	for i, sc := range c.scenes {
+		scenes[sc.id] = "#" + strconv.Itoa(i+1)
+	}
+	refs := make(map[int]outletReference, len(uses))
+	opts.rowFilter = func(rows []memberChoice, query string, chosen map[string]bool, only bool) []memberChoice {
+		if only {
+			rows = matchingRows(rows, nil, nil, chosen, true)
+		}
+		return filterCatalogRows(rows, query, []string{"场景", "映射", "单目标"}, func(row memberChoice, key, value string) bool {
+			ref, ok := refs[row.ordinal]
+			return ok && value != "" && ref.matches(key, value)
+		})
+	}
 	for i, row := range c.referenceChoices(uses) {
 		u := uses[i]
 		// Keep F3 reference numbers even when defaults or groups occupy earlier rows.
@@ -74,11 +105,16 @@ func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOp
 		if u.index < 0 || u.index >= len(m.bindings) {
 			continue
 		}
+		line := m.bindings[u.index].line
+		v := origins[u.owner]
+		refs[row.ordinal] = outletReference{scenes[u.owner], "#" + strconv.Itoa(u.index+1), v.mappingRole(line, u)}
+		u.label = row.label
+		row.label = v.referenceLabel(line, u)
 		if m.remote {
 			opts.blocked = append(opts.blocked, row)
 			continue
 		}
-		if m.bindings[u.index].line == target.id {
+		if line == target.id {
 			row.label += " · 出口相同"
 			opts.blocked = append(opts.blocked, row)
 			continue

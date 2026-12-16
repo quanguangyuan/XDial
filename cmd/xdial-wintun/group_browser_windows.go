@@ -313,7 +313,7 @@ func chooseRowReorder(c catalog, title string, order []string, all, movable []me
 		return -1
 	}
 	var edit catalogEdit
-	ids := reviewGroupMembers(memberOptions{available: movable, reorderTotal: len(all), reorderFilter: filter}, pick, search, func(ids []string) bool {
+	ids := reviewGroupMembers(memberOptions{available: movable, reorderTotal: len(all), rowFilter: filter}, pick, search, func(ids []string) bool {
 		selected := map[string]bool{}
 		for _, id := range ids {
 			selected[id] = true

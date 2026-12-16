@@ -306,8 +306,8 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 	if options.createGroup || options.appendGroup || options.intervalLabel != "" || options.automaticGroups || options.replacement != "" {
 		filter = filterNumberedRows
 	}
-	if options.reorderFilter != nil {
-		filter = options.reorderFilter
+	if options.rowFilter != nil {
+		filter = options.rowFilter
 	} else if options.sceneFilter != nil {
 		filter = options.sceneFilter
 	}
@@ -362,8 +362,6 @@ func reviewBatch(options memberOptions, menu func([]menuItem) int, search func(s
 			} else if options.groupReplacement {
 				confirm = fmt.Sprintf("预览 %d 个组替换为 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的线路组"
-			} else if options.reorderFilter != nil {
-				filter = options.reorderFilter
 			} else if options.sceneFilter != nil {
 				confirm = fmt.Sprintf("预览 %d 个场景默认改用 %s…", len(chosen), options.replacement)
 				empty = "没有匹配的场景"

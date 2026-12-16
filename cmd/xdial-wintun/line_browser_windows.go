@@ -128,7 +128,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			return
 		}
 		if a == migrationIndex {
-			changeMappingOutlets(c, ruleRow{}, rows[i-start], menu, referenceSearch, actionForm, message, changeOnce)
+			changeMappingOutlets(c, ruleRow{}, rows[i-start], menu, outletReferenceSearch, actionForm, message, changeOnce)
 			return
 		}
 		if a == batchIndex {
