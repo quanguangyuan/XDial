@@ -253,6 +253,101 @@ def _review(
     }
 
 
+class LowRiskReviewTests(TestCase):
+    def test_low_risk_approval_and_merge_recheck_the_same_commit(self):
+        parser = scan.build_parser()
+        paths = ["docs/plans/platform.md", "docs/verification/checkpoint.md"]
+        pr = _make_pr(from_fork=False, pushed_at="2020-01-01T00:00:00Z")
+        payloads = []
+
+        def submit(cmd, *, stdin_text):
+            payload = json.loads(stdin_text)
+            payloads.append(payload)
+            pr["reviews"]["nodes"].append(_review(state="APPROVED", body=payload["body"]))
+            return "{}"
+
+        with (
+            mock.patch.object(scan, "load_local_config", return_value={"reviewer": "review-bot"}),
+            mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+            mock.patch.object(scan, "fetch_branch_rules_state", return_value=([], False)),
+            mock.patch.object(scan, "fetch_commit_changed_files", return_value=(paths, False)) as compare,
+            mock.patch.object(scan, "run_gh", side_effect=submit),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
+            scan.cmd_post_review(parser.parse_args([
+                "post-review", "72", SHA_A, "--kind", "low-risk", "--event", "APPROVE",
+                "--verdict", "pass", "--body", "仅新增方案和验证说明，运行行为不变。",
+            ]))
+            self.assertEqual(payloads[0]["commit_id"], SHA_A)
+            self.assertIn("kind=low-risk verdict=pass", payloads[0]["body"])
+            self.assertEqual(_evaluate_pr(pr, now=NOW)["action"], "ready_to_merge")
+            merge = parser.parse_args(["merge", "72", SHA_A, "--dry-run"])
+            self.assertEqual(scan.cmd_merge(merge), 0)
+            self.assertEqual(compare.call_count, 2)
+            compare.assert_called_with("xindong/XDial", base_sha=BASE_SHA, head_sha=SHA_A, expected_count=2)
+            compare.return_value = (paths, True)
+            with self.assertRaises(scan.CommandError):
+                scan.cmd_merge(merge)
+        self.assertEqual(scan.canonical_review_labels("low-risk", "pass"), {"review:low-risk", "review:approved"})
+
+    def test_sensitive_or_incomplete_files_veto_both_automatic_kinds(self):
+        for path in ("docs/plans/mobile.md", "core/engine/network_test.go", "ios/View.swift",
+                     "android/MainActivity.java", "macos/Title.swift", "appletv/Label.swift"):
+            self.assertFalse(scan.requires_manual_review(path), path)
+        for path in (".GITHUB/workflows/ci.yml", "scripts/pr-review/watch.py", "docs/agent/pr-review.md",
+                     "AGENTS.md", "macos/Host.entitlements", "android/AndroidManifest.xml",
+                     "core/engine/network.go", "patches/tun.patch", "go.mod", "ios/project.yml"):
+            self.assertTrue(scan.requires_manual_review(path), path)
+        for files in ([{"filename": "a.md", "status": "renamed", "previous_filename": "Makefile"}],
+                      [{"filename": "a.md", "status": "renamed"}], [], [{"filename": "a.md"}, {}]):
+            pr = _make_pr()
+            pr["changedFiles"] = len(files)
+            with self.subTest(files=files), mock.patch.object(
+                scan, "run_gh", return_value=json.dumps({"status": "ahead", "files": files}),
+            ), self.assertRaises(scan.CommandError):
+                scan.check_auto_review_scope("xindong/XDial", pr)
+
+    def test_low_risk_does_not_override_handoff_veto_or_live_gates(self):
+        wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
+        final = f"<!-- xdial-review head={SHA_A} base=main kind=low-risk verdict=pass -->"
+        approval = _review(state="APPROVED", body=final)
+        for kwargs in (
+            dict(reviews=[_review(body=wait), approval]),
+            dict(reviews=[_review(author="alice", state="CHANGES_REQUESTED"), approval]),
+            dict(reviews=[_review(state="DISMISSED", body=final)]),
+            dict(reviews=[approval], labels=["on-hold"]),
+            dict(reviews=[approval], checks=[]),
+            dict(reviews=[approval], unresolved_threads=1),
+            dict(reviews=[approval], pushed_at=NOW.isoformat()),
+            dict(reviews=[approval], base_ref="beta"),
+            dict(reviews=[approval], head_sha=SHA_B),
+        ):
+            with self.subTest(kwargs=kwargs):
+                result = _evaluate_pr(_make_pr(**kwargs), maintainers={"alice"}, now=NOW)
+                self.assertFalse(result["merge_eligibility"]["eligible"])
+
+    def test_stale_dispatch_cannot_post_approval_or_labels(self):
+        for kind in ("bug", "low-risk"):
+            args = scan.build_parser().parse_args([
+                "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", kind,
+                "--event", "APPROVE", "--verdict", "pass", "--body", "ok", "--sync-labels",
+            ])
+            for kwargs in (dict(unresolved_threads=1), dict(checks=[]), dict(mergeable="UNKNOWN"),
+                           dict(labels=["hold"]), dict(is_draft=True), dict(base_ref="beta"),
+                           dict(reviews=[_review(author="alice", state="CHANGES_REQUESTED")])):
+                with (
+                    self.subTest(kind=kind, kwargs=kwargs),
+                    mock.patch.object(scan, "load_local_config", return_value={}),
+                    mock.patch.object(scan, "fetch_single_pr", return_value=_make_pr(**kwargs)),
+                    mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+                    mock.patch.object(scan, "run_gh") as run,
+                ):
+                    with self.assertRaises(scan.CommandError):
+                        scan.cmd_post_review(args)
+                    run.assert_not_called()
+
+
 class ReviewMarkerContractTests(TestCase):
     def test_accepts_only_reviewer_submitted_last_line_matching_head_and_base(self):
         marker_line = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
@@ -1441,6 +1536,10 @@ class WatchDispatcherTests(TestCase):
         self.assertIn("公开仓卫生", prompt)
         self.assertIn("验证盲区", prompt)
         self.assertIn("最终审核", prompt)
+        self.assertIn("low-risk", prompt)
+        self.assertIn("纯方案文档", prompt)
+        self.assertIn("核心网络行为", prompt)
+        self.assertIn("不得降级", prompt)
         self.assertIn("不要直接退回作者", prompt)
         self.assertNotIn("即使 CI 尚未跑完", prompt)
 
