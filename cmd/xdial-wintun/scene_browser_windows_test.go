@@ -169,7 +169,7 @@ func TestTraySceneFormPreview(t *testing.T) {
 	}
 	editSceneForm(c, sc, form, func(body string) bool {
 		checks++
-		if checks > 2 || !strings.Contains(body, "Office") || !strings.Contains(body, "Free") || strings.Contains(body, ".invalid") {
+		if checks > 2 || !strings.Contains(body, "原默认出口　F3 第") || !strings.Contains(body, "新默认出口　F3 第") || !strings.Contains(body, "Office") || !strings.Contains(body, "Free") || strings.Contains(body, ".invalid") {
 			t.Fatal("unexpected confirmation")
 		}
 		return checks == 2

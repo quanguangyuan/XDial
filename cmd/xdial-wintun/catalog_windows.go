@@ -299,11 +299,10 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 				edit.keepSelection = fields[3].Selected == 1
 			}
 			if sc.id == "" || edit.lineID != sc.defaultID {
-				preview, ok := c.vpnPreview(edit)
+				body, ok := c.sceneEditPreview(edit)
 				if !ok {
 					return
 				}
-				body := fmt.Sprintf("场景名称　%s\n新默认线路　%s\n\n%s", safeLabel(edit.name), fields[2].Choices[j], preview)
 				if !confirm(body) {
 					continue
 				}

@@ -115,6 +115,33 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 	return "", true
 }
 
+// Existing scenes share the F3 default-outlet review, including the old
+// outlet and any group details. A new scene has no prior default.
+func (c catalog) sceneEditPreview(e catalogEdit) (string, bool) {
+	if e.op != "scene" {
+		return "", false
+	}
+	preview, ok := c.vpnPreview(e)
+	if !ok {
+		return "", false
+	}
+	var details string
+	if e.id == "" {
+		for i, l := range c.lines {
+			if l.id == e.lineID {
+				details = fmt.Sprintf("新默认线路　F3 第 %d 条 · %s", i+1, l.label())
+				break
+			}
+		}
+	} else {
+		_, details, ok = c.sceneOutletChange(e.id, e.lineID)
+	}
+	if !ok || details == "" {
+		return "", false
+	}
+	return fmt.Sprintf("场景名称　%s\n%s\n\n%s", safeLabel(e.name), details, preview), true
+}
+
 func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 	next, ok := c.proposedVPN(e)
 	if !ok {
@@ -157,6 +184,21 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 		status = "保存后无可拨 VPN"
 	} else if next == before {
 		status = "单目标 VPN 保持不变"
+	}
+	// Default-only edits preserve the binding order. Explain which saved
+	// binding won without running a second selection algorithm.
+	if next != "" && (e.op == "scene" || e.op == "defaultOutlet") {
+		source := "保存后采用新默认出口"
+		for i, b := range c.mappings[e.id].bindings {
+			if b.line == next {
+				source = fmt.Sprintf("F6 第 %d 条映射优先于默认出口", i+1)
+				break
+			}
+		}
+		status += "\n" + source
+		if !c.line(next).usable() {
+			status += "\n保存后的单目标 VPN 当前无法拨号"
+		}
 	}
 	return fmt.Sprintf("%s\n当前配置　%s\n保存后　　%s\n\n仅保存配置，不切换场景或发起连接。确认保存？", status, label(before), label(next)), true
 }

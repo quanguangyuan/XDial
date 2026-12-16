@@ -196,3 +196,61 @@ func TestSceneBrowserNewSelection(t *testing.T) {
 		t.Fatal("first scene", body)
 	}
 }
+
+func TestSceneBrowserDefaultReview(t *testing.T) {
+	lib := routeFixture(t)
+	for _, b := range []struct{ rule, line string }{{"one", "direct"}, {"two", "free"}} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: b.rule, lineID: b.line})
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := catalogEdit{op: "scene", id: "a", name: "Renamed", previousLineID: "direct", lineID: "g"}
+	body, ok := c.sceneEditPreview(e)
+	if !ok {
+		t.Fatal("missing edit review")
+	}
+	var group memberChoice
+	for _, r := range c.lineChoices() {
+		if r.id == "g" {
+			group = r
+		}
+	}
+	batch, pages, ok := c.sceneDefaultDraft(group, []string{"a", "b"})
+	if !ok || len(pages) != 2 {
+		t.Fatal(pages)
+	}
+	for _, page := range []string{body, pages[0]} {
+		for _, want := range []string{"原默认出口　F3 第", "新默认出口　F3 第", "F6 第 2 条映射优先于默认出口", "单目标 VPN 保持不变", "当前配置　F3 第", "保存后　　F3 第"} {
+			if !strings.Contains(page, want) {
+				t.Fatal(want, page)
+			}
+		}
+		if strings.Contains(page, ".invalid") || strings.Contains(page, "SENSITIVE") {
+			t.Fatal(page)
+		}
+	}
+	if strings.Contains(pages[1], "映射优先") || !strings.Contains(pages[1], "保存后无可拨 VPN") {
+		t.Fatal(pages[1])
+	}
+	for _, change := range []catalogEdit{e, batch} {
+		after, err := projectLibrary(editTestApply(t, lib, change))
+		if err != nil || after.scene("a").defaultID != "g" || after.scene("a").vpnID != "free" || after.active != c.active {
+			t.Fatal("preview does not match save")
+		}
+	}
+	e.previousLineID = "off"
+	if _, ok := c.sceneEditPreview(e); ok {
+		t.Fatal("stale preview")
+	}
+	e = catalogEdit{op: "scene", id: "b", name: "Other", previousLineID: "direct", lineID: "free"}
+	for i, l := range c.lines {
+		if l.id == "free" {
+			c.lines[i].insecure = true
+		}
+	}
+	if text, ok := c.sceneEditPreview(e); !ok || !strings.Contains(text, "采用新默认出口") || !strings.Contains(text, "当前无法拨号") {
+		t.Fatal(text)
+	}
+}
