@@ -60,12 +60,9 @@ func (d *loginDialog) launchSystem() {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
-	if d.server != "" {
-		lib, e := currentLibrary()
-		if e != nil || tray.catalog.checkSnapshot(lib) != nil {
-			ui.label(loginStatus, errChanged.Error())
-			return
-		}
+	if !d.lineCurrent() {
+		ui.label(loginStatus, errChanged.Error())
+		return
 	}
 	ui.label(loginPassword, "")
 	ui.label(loginUser, "")
@@ -93,7 +90,7 @@ func (d *loginDialog) launchSystem() {
 	}
 	d.finished = true
 	d.showSession(true)
-	for _, i := range []uintptr{loginSystem, formSave, loginServer, loginServerTitle} {
+	for _, i := range []uintptr{loginSystem, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
 	}
 	ui.label(loginHeading, "系统 VPN")

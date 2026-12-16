@@ -1,0 +1,67 @@
+package main
+
+import (
+	"golang.org/x/sys/windows"
+	"runtime"
+	"testing"
+	"unsafe"
+)
+
+// Only synthetic controls in a hidden dialog. No authentication, worker or profile access.
+func TestAccountLinesHiddenWindows(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	c := loginTestCatalog()
+	c.scenes[0].vpnID = ""
+	d := loginDialog{lines: c.accountLines(false)}
+	loginWindow = &d
+	defer func() { loginWindow = nil }()
+	tpl := d.template()
+	var instance windows.Handle
+	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
+		t.Fatal(err)
+	}
+	h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), 0, loginCallback, 0)
+	if h == 0 {
+		t.Fatal(e)
+	}
+	defer func() {
+		user32.NewProc("DestroyWindow").Call(h)
+		if d.font != 0 {
+			gdi.NewProc("DeleteObject").Call(d.font)
+		}
+	}()
+	ui := settingsDialog{hwnd: h}
+	if ui.send(loginLine, 0x146, 0, 0) != len(d.lines) || ui.send(loginLine, 0x147, 0, 0) != 0 {
+		t.Fatal("dropdown initialization")
+	}
+	for _, i := range []int{1, 3, 2, 0} {
+		ui.label(loginUser, "lab")
+		ui.label(loginPassword, "synthetic")
+		ui.send(loginPassword, 0xcc, 0, 0)
+		ui.send(loginReveal, 0xf1, 1, 0)
+		ui.send(loginLine, 0x14e, uintptr(i), 0)
+		loginProc(h, 0x111, loginLine|1<<16, ui.ctrl(loginLine))
+		if d.selection != d.lines[i].selection || d.pending != nil || d.child != nil {
+			t.Fatal("wrong row or automatic login")
+		}
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
+		if server, ok := formText(ui.ctrl(loginServer)); !ok || server != d.selection.server || (style&0x800 != 0) != (i != 0) {
+			t.Fatal("wrong gateway or read-only state")
+		}
+		for _, id := range []uintptr{loginUser, loginPassword} {
+			if v, ok := formText(ui.ctrl(id)); !ok || v != "" {
+				t.Fatal("account survived gateway change")
+			}
+		}
+		if ui.send(loginPassword, 0xd2, 0, 0) == 0 || ui.send(loginReveal, 0xf0, 0, 0) != 0 {
+			t.Fatal("mask not restored")
+		}
+	}
+	d.finished = true
+	ui.send(loginLine, 0x14e, 1, 0)
+	d.chooseLine()
+	if d.selection != d.lines[0].selection || d.lineCurrent() {
+		t.Fatal("changed completed selection or accepted unmatched row")
+	}
+}

@@ -11,6 +11,7 @@ import (
 type systemSelection struct {
 	revision            [32]byte
 	scene, line, server string
+	temporary           bool
 }
 
 func (c catalog) systemSelection(sample bool) systemSelection {
@@ -22,6 +23,14 @@ func (c catalog) systemSelection(sample bool) systemSelection {
 }
 
 func (sel systemSelection) review(c catalog, sample bool) (string, error) {
+	if sel.temporary {
+		line := c.line(sel.line)
+		if sample || sel.revision != c.revision || sel.scene != c.active || sel.line == "" || sel.line == c.selected().id || !line.usable() || !validVPNServer(line.server) || sel.server != line.server {
+			return "", errChanged
+		}
+		label, _ := c.cardLine(sel.line)
+		return fmt.Sprintf("仅本次使用　%s\n网关　%s\n\n不会修改已保存的场景，也不应用场景规则。请在授权后的窗口核对网关并输入用户名和密码。", label, sel.server), nil
+	}
 	if sel != c.systemSelection(sample) {
 		return "", errChanged
 	}

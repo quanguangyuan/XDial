@@ -68,6 +68,12 @@ The home cards show the original F2 scene number, binding count, default F3 outl
 
 While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to jump to the page containing the checked scene in the filtered results. This leaves automatic selection unchanged. If the search excludes that scene, clear or adjust the search to find it. Switching between selection, editing, copying, reordering and deletion keeps the page and search. A changed search starts on page one. Row numbers always refer to the full list.
 
+### Choose a VPN line for this login
+
+When the loaded library offers another eligible VPN line, F1 shows 本次 VPN 线路. The first entry follows the saved scene or allows manual entry when no gateway is selected. Other entries use the original F3 line numbers. Choose one before entering credentials. Changing the selection clears the username and password, resets password masking and updates the gateway. Disabled lines, sample gateways, invalid addresses and lines that skip certificate verification are excluded.
+
+This choice applies to 系统 VPN and 连接 Edge in this window only. Closing F1 restores the saved selection. No scene, automatic selection, line or password is written back. Both paths check the selected library revision before using its gateway. Reopen F1 after refreshing a changed library.
+
 ### System VPN for ordinary browsers
 
 Open the installed tray as a standard user. Press F1 and choose 系统 VPN… before entering credentials. Review the network changes and approve Windows authorization only for a trusted executable. The first connection may install the Wintun driver. The worker must run as the same user. If the active scene has an enabled VPN line with certificate verification and a valid server, check the F2 scene number, F3 line number and gateway in the confirmation. The worker pins that server in a read-only field. Cancel and select another scene or line to change it. Without an eligible selection, enter a trusted AnyConnect gateway in the new window. Enter the username and password there and choose 登录并连接. Keep the window open and use a regular browser with the Windows resolver. Choose 断开 to remove the temporary adapter. No credentials cross the process boundary and the worker does not retry authentication.
@@ -86,7 +92,7 @@ The isolated lab closes the synthetic gateway transport in one case and supplies
 
 ### Dedicated browser mode
 
-Press F1 or click 账号 · 登录 VPN for a browser-only AnyConnect connection as a standard user. Check the gateway host and port, enter the username and password, then choose 登录并连接. A trusted certificate, successful authentication, a CSTP tunnel and a usable IPv4 DNS server are required. The client submits the password once, keeps no saved password and does not reconnect automatically. Explicit -tray-preview and the self-check cannot log in.
+Press F1 or click 账号 · 登录 VPN for a browser-only AnyConnect connection as a standard user. Check the gateway host and port, enter the username and password, then choose 连接 Edge. A trusted certificate, successful authentication, a CSTP tunnel and a usable IPv4 DNS server are required. The client submits the password once, keeps no saved password and does not reconnect automatically. Explicit -tray-preview and the self-check cannot log in.
 
 Cancel interrupts the gateway dial, TLS handshake and initial form read, including a stalled username-only challenge. XDial waits for this attempt to release its connection before closing the dialog. Already transmitted fields cannot be recalled. There is no automatic login or retry.
 

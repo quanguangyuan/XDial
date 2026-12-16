@@ -26,6 +26,8 @@ const (
 	loginFailures
 	loginSystem
 	loginServerTitle
+	loginLineTitle
+	loginLine
 )
 
 // Only the single-host worker returns input to its caller.
@@ -36,6 +38,7 @@ type loginDialog struct {
 	cleanupWarning bool
 	server         string
 	selection      systemSelection
+	lines          []accountLine
 	stopped        func() bool
 	verify         func(context.Context, string, string, string) loginResult
 	pending        chan loginResult
@@ -55,7 +58,7 @@ var loginCallback = windows.NewCallback(loginProc)
 func (d *loginDialog) template() []uint16 {
 	const tab = 0x10000
 	const edit = tab | 0x800080
-	title, hint, action := "连接浏览器 VPN", "常用浏览器请先点左下角“系统 VPN”。此处直接登录仅连接专用 Edge。", "登录并连接"
+	title, hint, action := "选择 VPN 连接方式", "普通浏览器请先点“系统 VPN”。使用专用 Edge 请在此输入账号密码。", "连接 Edge"
 	serverStyle := uint32(edit)
 	if d.server != "" {
 		serverStyle |= 0x800
@@ -69,26 +72,34 @@ func (d *loginDialog) template() []uint16 {
 			hint = "已沿用当前线路的网关。请核对服务器后输入账号密码。更换线路请先取消。"
 		}
 	}
-	b := newDialogTemplate("XDial 账号", 266, 215)
+	var offset uint16
+	if len(d.lines) > 0 {
+		offset = 39
+	}
+	b := newDialogTemplate("XDial 账号", 266, 215+offset)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
-	b.item(0x82, loginServerTitle, 0x80, 14, 37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
-	b.item(0x81, loginServer, serverStyle, 14, 50, 238, 19, d.server)
-	b.item(0x82, loginUserTitle, 0x80, 14, 76, 238, 11, "用户名")
-	b.item(0x81, loginUser, edit, 14, 88, 238, 19, "")
-	b.item(0x82, loginPasswordTitle, 0x80, 14, 113, 238, 11, "密码")
-	b.item(0x81, loginPassword, edit|0x20, 14, 125, 193, 19, "") // ES_PASSWORD
-	b.item(0x80, loginReveal, tab|3, 212, 125, 40, 19, "显示")
+	if offset != 0 {
+		b.item(0x82, loginLineTitle, 0x80, 14, 37, 238, 12, "本次 VPN 线路（不修改场景）")
+		b.item(0x85, loginLine, tab|0x00200003, 14, 50, 238, 125, "")
+	}
+	b.item(0x82, loginServerTitle, 0x80, 14, offset+37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
+	b.item(0x81, loginServer, serverStyle, 14, offset+50, 238, 19, d.server)
+	b.item(0x82, loginUserTitle, 0x80, 14, offset+76, 238, 11, "用户名")
+	b.item(0x81, loginUser, edit, 14, offset+88, 238, 19, "")
+	b.item(0x82, loginPasswordTitle, 0x80, 14, offset+113, 238, 11, "密码")
+	b.item(0x81, loginPassword, edit|0x20, 14, offset+125, 193, 19, "") // ES_PASSWORD
+	b.item(0x80, loginReveal, tab|3, 212, offset+125, 40, 19, "显示")
 	if d.stopped == nil {
 		for i, id := range []uint16{loginElapsed, loginTraffic, loginConnections, loginFailures} {
-			b.item(0x82, id, 0x80, 14, uint16(76+18*i), 238, 16, "")
+			b.item(0x82, id, 0x80, 14, offset+uint16(76+18*i), 238, 16, "")
 		}
 	}
-	b.item(0x82, loginStatus, 0x80, 14, 151, 238, 26, hint)
+	b.item(0x82, loginStatus, 0x80, 14, offset+151, 238, 26, hint)
 	if d.system == nil && d.stopped == nil {
-		b.item(0x80, loginSystem, tab, 14, 182, 96, 20, "系统 VPN…")
+		b.item(0x80, loginSystem, tab, 14, offset+182, 96, 20, "系统 VPN…")
 	}
-	b.item(0x80, formCancel, tab, 120, 182, 58, 20, "取消")
-	b.item(0x80, formSave, tab|1, 184, 182, 68, 20, action)
+	b.item(0x80, formCancel, tab, 120, offset+182, 58, 20, "取消")
+	b.item(0x80, formSave, tab|1, 184, offset+182, 68, 20, action)
 	return b.template()
 }
 
@@ -112,7 +123,7 @@ func showAccount() {
 		}
 	}()
 	sel := tray.catalog.systemSelection(previewOnly())
-	d := loginDialog{server: sel.server, selection: sel, verify: connectAccount}
+	d := loginDialog{server: sel.server, selection: sel, lines: tray.catalog.accountLines(previewOnly()), verify: connectAccount}
 	if err := d.show(tray.hwnd); err != nil && !errors.Is(err, errCancelled) {
 		showError(err)
 	}
@@ -173,6 +184,10 @@ func (d *loginDialog) submit() {
 		ui.label(loginStatus, "请核对服务器地址和端口，不要填写网址或路径。")
 		return
 	}
+	if !d.lineCurrent() {
+		ui.label(loginStatus, errChanged.Error())
+		return
+	}
 	user, ok := formText(ui.ctrl(loginUser))
 	if !ok || strings.TrimSpace(user) == "" {
 		ui.label(loginStatus, "请输入用户名。")
@@ -201,7 +216,7 @@ func (d *loginDialog) submit() {
 	d.cancel = cancel
 	ch := make(chan loginResult, 1)
 	d.pending = ch
-	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem} {
+	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem, loginLine} {
 		ui.enable(id, false)
 	}
 	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
@@ -311,6 +326,10 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	switch msg {
 	case 0x110:
 		d.hwnd = hwnd
+		if !d.initLines() {
+			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
+			return 1
+		}
 		if d.stopped == nil {
 			d.showSession(false)
 		}
@@ -407,6 +426,10 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.requestClose()
 		return 1
 	case 0x111:
+		if w&0xffff == loginLine && w>>16 == 1 {
+			d.chooseLine()
+			return 1
+		}
 		if w>>16 != 0 {
 			return 0
 		}
