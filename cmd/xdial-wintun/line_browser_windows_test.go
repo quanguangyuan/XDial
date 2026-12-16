@@ -1215,3 +1215,37 @@ func TestLineBrowserVPNOriginNavigationWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayLineBrowserPageReturn(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c := pagedLineCatalog()
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	step := 0
+	created := ""
+	browseLines(c, false, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 10
+		case 2:
+			return 14
+		case 3:
+			return -1
+		case 4:
+			if !items[14].checked || !strings.HasPrefix(items[14].title, "28.") {
+				t.Fatal(items)
+			}
+			return 16
+		case 5:
+			return 2
+		}
+		t.Fatal("unexpected menu")
+		return -1
+	}, nil, func(sc sceneRow) { created = sc.defaultID })
+	if created != "30" || step != 5 {
+		t.Fatal(created, step)
+	}
+}

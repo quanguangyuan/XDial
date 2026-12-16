@@ -16,72 +16,37 @@ func lineBrowserSearch(query string) string {
 
 // Resolve a filtered result by its original row in the same catalog snapshot.
 func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
-	phase, sample := tray.phase, previewOnly()
+	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && sample == previewOnly()
+		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && dir == tray.options.dir
 	}
-	all := c.lineChoices()
-	query := ""
-	selected := c.selected().id
+	list := c.lineList()
 	for current() {
-		rows := c.filterLines(all, query)
-		title := "线路管理 · 勾选表示场景单目标 VPN"
-		if locked {
-			title = "连接期间只读 · 显示已保存的引用"
-		}
-		suffix := "…"
-		if query != "" {
-			suffix = fmt.Sprintf("（筛选结果 %d 条）…", len(rows))
-		}
-		items := []menuItem{
-			{title: title, disabled: true},
-			{title: fmt.Sprintf("搜索线路…（%d/%d）", len(rows), len(all))},
-			{title: "清除搜索", disabled: query == ""},
-			{title: "新增 VPN 线路…", disabled: locked},
-			{title: "全部线路测速范围（仅预览）…"},
-			{title: "当前列表测速范围（仅预览）…", disabled: len(rows) == 0},
-			{title: "多选线路新建组" + suffix, disabled: locked || len(rows) == 0},
-			{title: "多选线路加入已有组" + suffix, disabled: locked || len(rows) == 0 || len(c.groups) == 0},
-		}
-		start := len(items)
-		for _, row := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处直接引用", row.ordinal, row.label, len(c.lineUses[row.id])), checked: row.id == selected})
-		}
-		if len(rows) == 0 {
-			items = append(items, menuItem{title: "没有匹配的线路", disabled: true})
-		}
-		i := menu(items)
-		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || !current() {
-			return
-		}
-		switch i {
-		case 1:
-			query = search(query)
-			continue
-		case 2:
-			query = ""
-			continue
-		case 3:
+		choice := list.choose(c, locked, current, menu, search)
+		switch choice.action {
+		case "new":
 			if tray.canStart() {
 				showVPNForm(lineRow{})
 			}
 			return
-		case 4:
-			showLatencyScope("全部线路", c.latencyScope(all))
+		case "all":
+			showLatencyScope("全部线路", c.latencyScope(choice.scope))
 			continue
-		case 7:
-			appendLinesToGroup(c, rows, menu, memberSearch, groupBrowserSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
-			return
-		case 6:
-			if !locked && tray.phase == phase && sample == previewOnly() {
-				createLineGroup(c, rows, menu, memberSearch, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
-			}
-			return
-		case 5:
-			showLatencyScope("当前列表", c.latencyScope(rows))
+		case "filtered":
+			showLatencyScope("当前列表", c.latencyScope(choice.scope))
 			continue
+		case "appendGroup":
+			appendLinesToGroup(c, choice.scope, menu, memberSearch, groupBrowserSearch, func(body string) bool { return message("批量加入线路组", body, 0x134) }, changeOnce)
+			return
+		case "createGroup":
+			createLineGroup(c, choice.scope, menu, memberSearch, actionForm, func(body string) bool { return message("新建线路组", body, 0x134) }, applyChange, showError)
+			return
+		case "line":
+		default:
+			return
 		}
-		l := c.lines[rows[i-start].ordinal-1]
+		row := choice.row
+		l := c.lines[row.ordinal-1]
 		actions := lineActions(l, locked)
 		batchIndex := len(actions)
 		if !locked && l.canStartScene() {
@@ -120,19 +85,19 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			return
 		}
 		if a == groupIndex+1 {
-			removeGroupSlots(c, rows[i-start], menu, groupSearch, message, changeOnce)
+			removeGroupSlots(c, row, menu, groupSearch, message, changeOnce)
 			return
 		}
 		if a == groupIndex {
-			changeGroupSlots(c, rows[i-start], menu, groupSearch, actionForm, message, changeOnce)
+			changeGroupSlots(c, row, menu, groupSearch, actionForm, message, changeOnce)
 			return
 		}
 		if a == migrationIndex {
-			changeMappingOutlets(c, ruleRow{}, rows[i-start], menu, outletReferenceSearch, actionForm, message, changeOnce)
+			changeMappingOutlets(c, ruleRow{}, row, menu, outletReferenceSearch, actionForm, message, changeOnce)
 			return
 		}
 		if a == batchIndex {
-			changeSceneDefaults(c, rows[i-start], menu, sceneFilterSearch, message, changeOnce)
+			changeSceneDefaults(c, row, menu, sceneFilterSearch, message, changeOnce)
 			return
 		}
 		switch a {
@@ -153,18 +118,18 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				confirm := func(body string) bool { return message("保存前预览 · 场景线路", body, 0x134) }
 				switch a {
 				case 3:
-					setSceneOutlet(c, rows[i-start], menu, sceneFilterSearch, confirm, changeOnce)
+					setSceneOutlet(c, row, menu, sceneFilterSearch, confirm, changeOnce)
 				case 4:
-					addLineMappings(c, rows[i-start], menu, sceneFilterSearch, ruleSearch, confirm, changeOnce)
+					addLineMappings(c, row, menu, sceneFilterSearch, ruleSearch, confirm, changeOnce)
 				case 5:
-					replaceLineMappings(c, rows[i-start], menu, sceneFilterSearch, mappingFilterSearch, confirm, changeOnce)
+					replaceLineMappings(c, row, menu, sceneFilterSearch, mappingFilterSearch, confirm, changeOnce)
 				}
 			}
 			return
 		case 6:
 			if memberType(l.kind) {
 				if !locked && tray.phase == phase && sample == previewOnly() {
-					addLineToGroup(c, rows[i-start], menu, groupSearch, func(body string) bool { return message("加入线路组", body, 0x134) }, changeOnce)
+					addLineToGroup(c, row, menu, groupSearch, func(body string) bool { return message("加入线路组", body, 0x134) }, changeOnce)
 				}
 			} else if tray.canStart() {
 				showVPNForm(l)
@@ -172,22 +137,22 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			return
 		case 9:
 			if !locked {
-				editLineGroup(c, rows[i-start], removeGroupMember, menu, groupSearch, nil, func(body string) bool { return message("从指定组移除", body, 0x134) }, changeOnce)
+				editLineGroup(c, row, removeGroupMember, menu, groupSearch, nil, func(body string) bool { return message("从指定组移除", body, 0x134) }, changeOnce)
 			}
 			return
 		case 8:
 			if !locked {
-				editLineGroup(c, rows[i-start], replaceGroupMember, menu, groupSearch, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) }, changeOnce)
+				editLineGroup(c, row, replaceGroupMember, menu, groupSearch, memberSearch, func(body string) bool { return message("替换组成员", body, 0x134) }, changeOnce)
 			}
 			return
 		case 7:
 			if memberType(l.kind) {
 				if !locked && tray.phase == phase && sample == previewOnly() {
 					if len(actions) > groupIndex+1 {
-						fixGroupSlots(c, rows[i-start], menu, groupSearch, message, changeOnce)
+						fixGroupSlots(c, row, menu, groupSearch, message, changeOnce)
 						return
 					}
-					editLineGroup(c, rows[i-start], fixGroupOutlet, menu, groupSearch, nil, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
+					editLineGroup(c, row, fixGroupOutlet, menu, groupSearch, nil, func(body string) bool { return message("设为固定出口", body, 0x134) }, changeOnce)
 				}
 				return
 			}
