@@ -313,6 +313,8 @@ F6 marks the mapping that selects the single-host VPN in the saved scene. The he
 
 Use the versioned Setup.exe for the Wintun experiment. The Simplified Chinese wizard lets you choose a directory, an optional desktop shortcut and whether to open the panel on completion. Exit a previous tray from its own menu first. Installation does not start a connection, install a driver or enable autostart. The application remains unsigned. Use Windows Settings → Apps → Installed apps to remove the specific version. Local libraries and unrelated files are retained. Portable copies from earlier builds have no uninstall registration.
 
+Opening the same installed application again from Start or its desktop shortcut brings back the panel, leaving the current scenario, connection and edits intact. Finish any open menu or dialog first. If another copy is running, look for XDial in the taskbar notification area, including hidden icons. Exit that copy from its own menu before switching versions. Only the no-argument GUI participates in reopening. Explicit tray modes, the worker, CLI and hidden self-check stay separate.
+
 To package the GUI built above, use NSIS 3 with the verified GUI as PAYLOAD. From Git Bash on Windows, run the following with makensis on PATH.
 
     rev=$(git rev-parse --short=7 HEAD)

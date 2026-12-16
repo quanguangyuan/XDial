@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/sys/windows"
+	"os"
 	"runtime"
 	"time"
 	"unsafe"
@@ -26,7 +27,7 @@ var tray struct {
 	options                             trayOptions
 	hwnd, idleIcon, onlineIcon, restart uintptr
 	dpi                                 int32
-	checking, menu, quitting            bool
+	checking, menu, quitting, reopen    bool
 	dismissed, lastPoll                 time.Time
 }
 
@@ -438,6 +439,14 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	case 0x205:
 		trayMenu()
 		return 0
+	case reopenMessage:
+		if w != 0 || l != 0 {
+			return 0
+		}
+		return reopenPanel(hwnd, func() bool {
+			showTray()
+			return visible()
+		})
 	case trayMessage:
 		switch l {
 		case 0x202:
@@ -470,12 +479,23 @@ func runTray(o trayOptions, selfCheck bool) error {
 	if selfCheck {
 		mutex += "-self-check"
 	}
+	var shortcut string
+	if !selfCheck && shortcutLaunch(trayBuild, len(os.Args)) {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		shortcut = shortcutClass(exe)
+	}
 	lock, e := windows.CreateMutex(nil, false, wide(mutex))
 	if lock != 0 {
 		defer windows.CloseHandle(lock)
 	}
 	if e != nil {
-		return errors.New("tray instance unavailable")
+		if errors.Is(e, windows.ERROR_ALREADY_EXISTS) && shortcut != "" {
+			return requestTrayPanel(shortcut)
+		}
+		return errTrayInstance
 	}
 	if p := user32.NewProc("SetThreadDpiAwarenessContext"); p.Find() == nil {
 		p.Call(^uintptr(3))
@@ -502,6 +522,9 @@ func runTray(o trayOptions, selfCheck bool) error {
 		return errors.New("tray icon unavailable")
 	}
 	class := wide("XDialWintunTray")
+	if shortcut != "" {
+		class = wide(shortcut)
+	}
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	proc := windows.NewCallback(trayProc)
 	if selfCheck {
@@ -534,6 +557,8 @@ func runTray(o trayOptions, selfCheck bool) error {
 		return errors.New("tray monitor unavailable")
 	}
 	showTray()
+	tray.reopen = shortcut != ""
+	defer func() { tray.reopen = false }()
 	var m msg
 	for {
 		r, _, e := user32.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)

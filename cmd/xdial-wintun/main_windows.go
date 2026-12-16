@@ -30,7 +30,11 @@ var trayBuild string
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if shortcutLaunch(trayBuild, len(os.Args)) {
+			message("XDial Wintun", trayLaunchHint(err), 0x30)
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(trayExit(err))
 	}
 }
@@ -62,8 +66,11 @@ func run() error {
 	if *rules && !child {
 		return errScopedRules
 	}
-	if *preview || trayBuild == "1" && len(os.Args) == 1 {
-		if flag.NArg() != 0 || flag.NFlag() > 1 || windows.GetCurrentProcessToken().IsElevated() {
+	if *preview || shortcutLaunch(trayBuild, len(os.Args)) {
+		if windows.GetCurrentProcessToken().IsElevated() {
+			return errTrayElevated
+		}
+		if flag.NArg() != 0 || flag.NFlag() > 1 {
 			return errors.New("preview requires a standard user and no additional flags")
 		}
 		tray.previewLocked = *preview
@@ -97,7 +104,7 @@ func run() error {
 		}
 		if *panel {
 			if windows.GetCurrentProcessToken().IsElevated() {
-				return errors.New("start the tray without elevation")
+				return errTrayElevated
 			}
 			return runTray(trayOptions{*dir, target, *uplink, false}, false)
 		}
