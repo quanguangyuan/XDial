@@ -28,8 +28,11 @@ func catalogFor(dir string) (catalog, error) {
 	return projectLibrary(lib)
 }
 func message(title, body string, flags uintptr) bool {
+	return messageResult(title, body, flags) == 6
+}
+func messageResult(title, body string, flags uintptr) uintptr {
 	r, _, _ := user32.NewProc("MessageBoxW").Call(tray.hwnd, uintptr(unsafe.Pointer(wide(body))), uintptr(unsafe.Pointer(wide(title))), flags)
-	return r == 6
+	return r
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
 func reloadCatalog() {

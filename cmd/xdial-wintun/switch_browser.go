@@ -7,6 +7,10 @@ import "fmt"
 type switchBrowser struct {
 	all         []memberChoice
 	eligibility []error
+	query       string
+	reuse       bool
+	offset      int
+	reviewed    string
 }
 
 func (c catalog) switchBrowser(view trayView) switchBrowser {
@@ -52,10 +56,9 @@ func (b switchBrowser) page(c catalog, query string, reuse bool, offset int) ([]
 	return rows[offset:min(offset+switchPageSize, len(rows))], len(rows)
 }
 
-func chooseOnlineScene(c catalog, view trayView, live func() bool, menu func([]menuItem) int, search func(string) string) (sceneRow, error) {
-	b := c.switchBrowser(view)
-	query, reuse, offset := "", false, 0
+func (b *switchBrowser) choose(c catalog, live func() bool, menu func([]menuItem) int, search func(string) string) (sceneRow, error) {
 	for live() {
+		query, reuse, offset := b.query, b.reuse, b.offset
 		rows, total := b.page(c, query, reuse, offset)
 		items := []menuItem{
 			{title: "仅同一 VPN 可保留连接 · 不应用完整分流", disabled: true},
@@ -69,7 +72,11 @@ func chooseOnlineScene(c catalog, view trayView, live func() bool, menu func([]m
 		items = append(items, menuItem{})
 		start := len(items)
 		for _, r := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label), checked: r.id == c.active})
+			label := r.label
+			if r.id == b.reviewed {
+				label = "刚查看 · " + label
+			}
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, label), checked: r.id == c.active})
 		}
 		if total == 0 {
 			items = append(items, menuItem{title: "没有匹配的场景", disabled: true})
@@ -87,17 +94,74 @@ func chooseOnlineScene(c catalog, view trayView, live func() bool, menu func([]m
 		switch i {
 		case 1:
 			if next := search(query); next != query {
-				query, offset = next, 0
+				b.query, b.offset = next, 0
 			}
 		case 2:
-			query, offset = "", 0
+			b.query, b.offset = "", 0
 		case 3:
-			reuse, offset = !reuse, 0
+			b.reuse, b.offset = !reuse, 0
 		case 4:
-			offset -= switchPageSize
+			b.offset -= switchPageSize
 		case 5:
-			offset += switchPageSize
+			b.offset += switchPageSize
 		}
 	}
 	return sceneRow{}, errSwitchExpired
+}
+
+type switchDecision uint8
+
+const (
+	switchCancel switchDecision = iota
+	switchBack
+	switchAccept
+)
+
+// Keep the browser only for this F2 invocation. A reviewed proposal never
+// survives a return to the list, even if the next scene uses the same VPN.
+func reviewOnlineScenes(c catalog, view trayView, preview bool, live func() bool, menu func([]menuItem) int, search func(string) string, review func(string, bool) switchDecision) (switchProposal, error) {
+	b := c.switchBrowser(view)
+	current := c.sceneCard(c.active)
+	for {
+		sc, err := b.choose(c, live, menu, search)
+		if err != nil || sc.id == "" {
+			return switchProposal{}, err
+		}
+		proposal, reason := c.proposeSwitch(view, sc.id)
+		if reason == errSwitchExpired {
+			return switchProposal{}, reason
+		}
+		detail := "当前　" + current.details() + "\n\n目标　" + c.sceneCard(sc.id).details() + "\n\n"
+		selectable := reason == nil && (sc.id != c.active || c.automatic)
+		switch {
+		case reason != nil:
+			detail += reason.Error()
+		case !selectable:
+			detail += "已选中此场景。"
+		default:
+			detail += "保留线路　" + current.vpn + "\n\n"
+			if preview {
+				detail += "仅更改内存示例，没有真实连接。"
+			} else {
+				detail += "仅保存场景选择，保留现有单目标隧道。不会重新登录或应用完整分流。"
+			}
+			if c.automatic {
+				detail += "手动选择将关闭自动模式。"
+			}
+		}
+		switch review(detail, selectable) {
+		case switchBack:
+			b.reviewed = sc.id
+		case switchAccept:
+			if !selectable {
+				return switchProposal{}, nil
+			}
+			if !live() {
+				return switchProposal{}, errSwitchExpired
+			}
+			return proposal, nil
+		default:
+			return switchProposal{}, nil
+		}
+	}
 }

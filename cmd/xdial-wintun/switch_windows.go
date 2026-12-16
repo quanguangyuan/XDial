@@ -62,35 +62,12 @@ func onlineSceneMenu() {
 		showError(errSwitchExpired)
 		return
 	}
-	sc, err := chooseOnlineScene(c, view, live, pick, sceneFilterSearch)
+	proposal, err := reviewOnlineScenes(c, view, preview, live, pick, sceneFilterSearch, showSwitchReview)
 	if err != nil {
 		showError(err)
 		return
 	}
-	if sc.id == "" || sc.id == c.active && !c.automatic {
-		return
-	}
-	proposal, err := c.proposeSwitch(view, sc.id)
-	current := c.sceneCard(c.active)
-	detail := "当前　" + current.details() + "\n\n目标　" + c.sceneCard(sc.id).details() + "\n\n"
-	if err != nil {
-		message("场景比较", detail+err.Error(), 0x40)
-		return
-	}
-	detail += "保留线路　" + current.vpn + "\n\n"
-	if preview {
-		detail += "仅更改内存示例，没有真实连接。"
-	} else {
-		detail += "仅保存场景选择，保留现有单目标隧道。不会重新登录或应用完整分流。"
-	}
-	if c.automatic {
-		detail += "手动选择将关闭自动模式。"
-	}
-	if !message("确认选择此场景？", detail, 0x134) {
-		return
-	}
-	if !live() {
-		showError(errSwitchExpired)
+	if proposal.to == "" {
 		return
 	}
 	sample := &previewSelection{text: tray.sample}
@@ -112,4 +89,23 @@ func onlineSceneMenu() {
 	}
 	tray.catalog = updated
 	resetWifi()
+}
+
+func showSwitchReview(detail string, selectable bool) switchDecision {
+	if !selectable {
+		// MB_OKCANCEL | MB_ICONINFORMATION. There is no save action here.
+		if messageResult("场景比较", detail+"\n\n确定返回原列表，取消退出比较。", 0x41) == 1 {
+			return switchBack
+		}
+		return switchCancel
+	}
+	// MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2. Enter returns to the list.
+	switch messageResult("确认选择此场景？", detail+"\n\n选“是”确认选择，选“否”返回原列表，选“取消”退出比较。", 0x133) {
+	case 6:
+		return switchAccept
+	case 7:
+		return switchBack
+	default:
+		return switchCancel
+	}
 }
