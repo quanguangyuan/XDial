@@ -85,7 +85,13 @@ func (d *loginDialog) pollSystem() {
 	ui := settingsDialog{hwnd: d.hwnd}
 	if result, _ := windows.WaitForSingleObject(s.proc, 0); result != windows.WAIT_OBJECT_0 {
 		if !d.closing {
-			if ready, _ := windows.WaitForSingleObject(s.ready, 0); ready == windows.WAIT_OBJECT_0 {
+			if ended, _ := windows.WaitForSingleObject(s.restored, 0); ended == windows.WAIT_OBJECT_0 {
+				ui.label(loginHeading, "系统 VPN 已断开")
+				ui.label(loginElapsed, "内网转发已停止")
+				ui.label(loginTraffic, "请查看系统 VPN 窗口中的断开原因。")
+				ui.label(loginStatus, "没有自动重连。关闭窗口后可重新手动连接。")
+				ui.label(formCancel, "关闭")
+			} else if ready, _ := windows.WaitForSingleObject(s.ready, 0); ready == windows.WAIT_OBJECT_0 {
 				ui.label(loginTraffic, "连接详情和实时状态请查看系统 VPN 窗口。")
 				ui.label(loginStatus, "用完请点“停止”，等待临时网卡和路由撤销。")
 			}

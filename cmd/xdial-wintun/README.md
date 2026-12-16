@@ -78,6 +78,10 @@ Windows can send public DNS questions to the VPN or consult other adapters. Brow
 
 The isolated Windows lab checks direct UDP DNS and a normal TCP/TLS socket against a synthetic website. A separate hosted case asks Winsock to resolve one .test name and starts headless Edge with a temporary profile to load an HTTP page at another .test name. It checks tunnel replies and the page body without a proxy argument, resolver override or changes to browser trust. This cannot establish DNS precedence on a particular PC.
 
+The system worker checks its assigned address, route coverage and ordered IPv4 DNS list every three seconds. A competing route over the assigned address or a tunnel destination, a lost route or a changed DNS list ends forwarding. The worker retains the first failure category and the final counters. Both windows indicate a disconnected session. An unverified cleanup takes precedence over the detailed reason. Reconnection always requires a new manual login.
+
+The isolated lab closes the synthetic gateway transport in one case and supplies a competing route observation in another. The latter leaves other adapters unchanged. Both cases check that the temporary adapter and its routes disappear before a manual close and that no login is repeated.
+
 ### Dedicated browser mode
 
 Press F1 or click 账号 · 登录 VPN for a browser-only AnyConnect connection as a standard user. Check the gateway host and port, enter the username and password, then choose 登录并连接. A trusted certificate, successful authentication, a CSTP tunnel and a usable IPv4 DNS server are required. The client submits the password once, keeps no saved password and does not reconnect automatically. Explicit -tray-preview and the self-check cannot log in.

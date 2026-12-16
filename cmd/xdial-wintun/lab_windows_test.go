@@ -33,6 +33,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"sslcon/base"
+	"sslcon/session"
 )
 
 // Only the opt-in, disposable Windows runner changes its own adapter table.
@@ -45,7 +46,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"system-vpn", "system-browser", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "system-browser", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -58,7 +59,8 @@ func TestWintunLab(t *testing.T) {
 	}
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
-	if os.Getenv("XDIAL_LAB_CHILD") == "system-browser" || os.Getenv("XDIAL_LAB_CHILD") == "system-vpn" {
+	switch os.Getenv("XDIAL_LAB_CHILD") {
+	case "system-browser", "system-vpn", "system-peer-close", "system-conflict":
 		testSystemVPN(t, baseline)
 		return
 	}
@@ -689,8 +691,23 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if !routeAvailable(target) {
 		t.Fatal("existing lab route")
 	}
-	srv, roots, calls := accountLabServer(t, target.Addr().As4(), "10.253.255.240", "X-CSTP-Split-Include: 10.253.255.241/255.255.255.255\r\n")
-	result := connectTunnel(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password", openSystem)
+	mode := os.Getenv("XDIAL_LAB_CHILD")
+	transport := make(chan net.Conn, 1)
+	srv, roots, calls := accountLabServerObserved(t, target.Addr().As4(), "10.253.255.240", "X-CSTP-Split-Include: 10.253.255.241/255.255.255.255\r\n", transport)
+	open := openSystem
+	if mode == "system-conflict" {
+		// Feed a synthetic competing observation into the real periodic check.
+		// No change is made to another adapter or its routes.
+		open = func(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
+			return openSystemObserved(ctx, s, gateway, func(a *systemAdapter) error {
+				if err := a.health(); err != nil {
+					return err
+				}
+				return a.plan.checkRoutes(a.plan.routes, []netip.Prefix{target})
+			})
+		}
+	}
+	result := connectTunnel(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password", open)
 	w := result.session
 	if w == nil {
 		t.Fatal(result.status)
@@ -700,7 +717,31 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if routeIndex(t, target) == 0 || w.systemRoutes != 1 || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
 		t.Fatal("missing route or DNS")
 	}
-	if os.Getenv("XDIAL_LAB_CHILD") == "system-browser" {
+	if mode == "system-peer-close" || mode == "system-conflict" {
+		want := errSystemOverlap
+		if mode == "system-peer-close" {
+			want = errSystemPeer
+			select {
+			case c := <-transport:
+				c.Close()
+			case <-time.After(time.Second):
+				t.Fatal("no synthetic transport")
+			}
+		}
+		select {
+		case <-w.done:
+		case <-time.After(15 * time.Second):
+			t.Fatal("missing automatic cleanup")
+		}
+		if w.cleanupFailed() || !routeAvailable(target) || w.stopCause() != want || calls.Load() != 3 {
+			t.Fatal("unexpected stop", w.endedStatus(), calls.Load())
+		}
+		w.close()
+		w.close()
+		t.Log("system VPN unexpected stop verified before manual close, no extra authentication, adapter and route removed", mode)
+		return
+	}
+	if mode == "system-browser" {
 		checkSystemBrowser(t, w, target.Addr())
 		w.close()
 		if w.cleanupFailed() || !routeAvailable(target) || calls.Load() != 3 {

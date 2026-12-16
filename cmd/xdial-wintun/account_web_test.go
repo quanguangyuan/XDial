@@ -222,6 +222,10 @@ func TestAccountBrowserTunnel(t *testing.T) {
 	}
 }
 func accountLabServer(t *testing.T, ip [4]byte, client, extra string) (*httptest.Server, *x509.CertPool, *atomic.Int32) {
+	return accountLabServerObserved(t, ip, client, extra, nil)
+}
+
+func accountLabServerObserved(t *testing.T, ip [4]byte, client, extra string, connected chan<- net.Conn) (*httptest.Server, *x509.CertPool, *atomic.Int32) {
 	peer := make(chan *channel.Endpoint, 1)
 	var calls atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +248,9 @@ func accountLabServer(t *testing.T, ip [4]byte, client, extra string) (*httptest
 			c.SetDeadline(time.Now().Add(55 * time.Second))
 			io.WriteString(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: "+client+"\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: "+net.IP(ip[:]).String()+"\r\nX-CSTP-MTU: 1399\r\n"+extra+"\r\n")
 			rw.Flush()
+			if connected != nil {
+				connected <- c
+			}
 			serveBrowserPeer(<-peer, rw)
 		default:
 			w.WriteHeader(403)

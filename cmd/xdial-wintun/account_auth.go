@@ -30,6 +30,7 @@ type webSession struct {
 	systemRoutes  int
 	systemDNS     *systemDNSStats
 	cleanupFailed func() bool
+	stopCause     func() error
 	stats         func() engine.VPNBridgeStats
 	route         webRoute
 	done          <-chan struct{}

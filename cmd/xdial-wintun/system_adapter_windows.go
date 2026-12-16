@@ -53,49 +53,38 @@ func (a *systemAdapter) configure(ctx context.Context) bool {
 		return false
 	}
 	for until := time.Now().Add(3 * time.Second); time.Now().Before(until) && ctx.Err() == nil; time.Sleep(80 * time.Millisecond) {
-		if a.active() {
+		if a.health() == nil {
 			return true
 		}
 	}
 	return false
 }
 
-func (a *systemAdapter) active() bool {
+func (a *systemAdapter) health() error {
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
-		return false
+		return errSystemRouteLost
 	}
-	found := make(map[netip.Prefix]bool)
+	var own, other []netip.Prefix
 	for _, row := range rows {
 		p := row.DestinationPrefix.Prefix()
 		if row.InterfaceLUID == a.id {
-			if p.Bits() <= 0 {
-				return false
-			}
-			found[p] = true
-		} else if p.Bits() > 0 && a.plan.allowed.OverlapsPrefix(p) {
-			return false
+			own = append(own, p)
+		} else {
+			other = append(other, p)
 		}
 	}
-	for _, p := range a.plan.routes {
-		if !found[p] {
-			return false
-		}
+	if err := a.plan.checkRoutes(own, other); err != nil {
+		return err
 	}
-	dns, e := a.id.DNS()
-	if e != nil {
-		return false
+	if _, err = a.id.IPAddress(a.plan.local); err != nil {
+		return errSystemDevice
 	}
-	for i, v := range dns {
-		dns[i] = v.Unmap()
+	dns, err := a.id.DNS()
+	if err != nil {
+		return errSystemDNSChanged
 	}
-	for _, v := range a.plan.dns {
-		if !slices.Contains(dns, v) {
-			return false
-		}
-	}
-	_, err = a.id.IPAddress(a.plan.local)
-	return err == nil
+	return a.plan.checkDNS(dns)
 }
 
 func (a *systemAdapter) close() error {
@@ -123,6 +112,10 @@ func (a *systemAdapter) close() error {
 }
 
 func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
+	return openSystemObserved(ctx, s, gateway, (*systemAdapter).health)
+}
+
+func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway netip.Addr, check func(*systemAdapter) error) loginResult {
 	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
@@ -164,22 +157,22 @@ func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr)
 		return failed
 	}
 	a := &systemAdapter{dev: dev, id: id, plan: p}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	go func() {
 		select {
 		case <-ctx.Done():
 		case <-s.CloseChan:
-			cancel()
+			cancel(errSystemPeer)
 		}
 	}()
 	if !a.configure(ctx) || ctx.Err() != nil {
-		cancel()
+		cancel(nil)
 		if a.close() != nil {
 			return loginResult{status: systemCleanupWarning}
 		}
 		return loginResult{status: "临时网卡、内网路由或 DNS 未就绪，已断开。"}
 	}
-	w := forwardSystem(ctx, p, s, dev, func() error { cancel(); return a.close() })
+	w := forwardSystem(ctx, p, s, dev, func() error { cancel(nil); return a.close() })
 	go func() {
 		timer := time.NewTicker(3 * time.Second)
 		defer timer.Stop()
@@ -188,8 +181,8 @@ func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr)
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				if !a.active() {
-					cancel()
+				if err := check(a); err != nil {
+					cancel(err)
 					return
 				}
 			}

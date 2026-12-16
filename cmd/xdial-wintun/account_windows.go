@@ -340,10 +340,18 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if d.web != nil {
 			select {
 			case <-d.web.done:
+				status := d.web.endedStatus()
+				d.refreshed = time.Time{}
+				d.refreshSession(time.Now())
 				d.disconnect()
+				if d.system != nil {
+					windows.ResetEvent(d.system.ready)
+					windows.SetEvent(d.system.restored)
+					ui.label(loginConnections, "内网转发已停止")
+				}
 				ui.label(loginHeading, "VPN 已断开")
 				ui.label(loginElapsed, "会话已结束 · 以下为上次统计")
-				ui.label(loginStatus, "VPN 隧道已断开。未自动重连。")
+				ui.label(loginStatus, status)
 				if d.cleanupWarning {
 					ui.label(loginStatus, systemCleanupWarning)
 				}

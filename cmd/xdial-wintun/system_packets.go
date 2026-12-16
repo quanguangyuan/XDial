@@ -15,14 +15,14 @@ import (
 // The CSTP writer owns the packet after enqueue and prepends its own header.
 // Only one consumer reads each direction.
 func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, dev io.ReadWriter, cleanup func() error) *webSession {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	var up, down atomic.Uint64
 	dns := new(systemDNSStats)
 	var failed atomic.Bool
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	wg.Go(func() {
-		defer cancel()
+		defer cancel(errSystemDevice)
 		var buf [65535]byte
 		for ctx.Err() == nil {
 			n, err := dev.Read(buf[:])
@@ -41,20 +41,23 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 			case <-ctx.Done():
 				return
 			case <-s.CloseChan:
+				cancel(errSystemPeer)
 				return
 			}
 		}
 	})
 	wg.Go(func() {
-		defer cancel()
+		defer cancel(errSystemDevice)
 		for ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
 				return
 			case <-s.CloseChan:
+				cancel(errSystemPeer)
 				return
 			case pl, ok := <-s.PayloadIn:
 				if !ok || pl == nil {
+					cancel(errSystemPeer)
 					return
 				}
 				if pl.Type != 0 || !p.accepts(pl.Data, true) {
@@ -83,5 +86,10 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 		wg.Wait()
 		close(done)
 	}()
-	return &webSession{systemDNS: dns, systemRoutes: len(p.routes), route: webRoute{servers: p.dns}, done: done, cleanupFailed: failed.Load, close: func() { cancel(); <-done }, stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{UpBytes: up.Load(), DownBytes: down.Load()} }}
+	return &webSession{
+		systemDNS: dns, systemRoutes: len(p.routes), route: webRoute{servers: p.dns},
+		done: done, cleanupFailed: failed.Load, stopCause: func() error { return context.Cause(ctx) },
+		close: func() { cancel(nil); <-done },
+		stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{UpBytes: up.Load(), DownBytes: down.Load()} },
+	}
 }
