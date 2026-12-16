@@ -81,46 +81,9 @@ func chooseReference(c catalog, title string, uses []lineUse, menu func([]menuIt
 }
 
 func browseReferences(c catalog, title, emptyLabel string, uses []lineUse, menu func([]menuItem) int, search func(string) string, details ...string) lineUse {
-	phase, sample := tray.phase, previewOnly()
+	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.catalog.revision == c.revision && tray.phase == phase && sample == previewOnly()
+		return !tray.quitting && tray.catalog.revision == c.revision && tray.phase == phase && tray.options.dir == dir
 	}
-	all := c.referenceChoices(uses)
-	query := ""
-	for current() {
-		rows := filterMembers(all, query, nil, false)
-		items := []menuItem{{title: title, disabled: true}, {title: "返回"}}
-		if len(all) > 0 {
-			items = append(items, menuItem{title: fmt.Sprintf("搜索引用…（%d/%d）", len(rows), len(all))}, menuItem{title: "清除搜索", disabled: query == ""})
-		}
-		for _, line := range details {
-			items = append(items, menuItem{title: line, disabled: true})
-		}
-		start := len(items)
-		for _, r := range rows {
-			use := uses[r.ordinal-1]
-			active := (use.kind == "mapping" || use.kind == "default") && use.owner == c.active
-			items = append(items, menuItem{title: r.label, disabled: use.kind == "", checked: active})
-		}
-		if len(rows) == 0 {
-			empty := "没有匹配的引用"
-			if len(all) == 0 {
-				empty = emptyLabel
-			}
-			items = append(items, menuItem{title: empty, disabled: true})
-		}
-		i := menu(items)
-		if !current() || i < 2 || i >= len(items) || items[i].disabled {
-			break
-		}
-		switch i {
-		case 2:
-			query = search(query)
-		case 3:
-			query = ""
-		default:
-			return uses[rows[i-start].ordinal-1]
-		}
-	}
-	return lineUse{}
+	return c.pickReference(title, emptyLabel, uses, current, menu, search, details...)
 }

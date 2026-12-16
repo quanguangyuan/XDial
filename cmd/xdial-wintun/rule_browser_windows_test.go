@@ -224,3 +224,34 @@ func TestRuleBrowserAddToSceneWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayLineReferencePages(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, uses := referenceListFixture()
+	c.lineUses = map[string][]lineUse{"line": uses}
+	tray.catalog, tray.phase, tray.quitting, tray.options.dir = c, trayOnline, false, "first"
+	step := 0
+	got := chooseLineReferences(c, lineRow{id: "line"}, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 2
+		case 2:
+			return 4
+		case 3:
+			return 6
+		case 4:
+			return 9
+		}
+		t.Fatal("extra menu")
+		return -1
+	}, func(string) string { return "同名" })
+	if got != uses[32] || tray.catalog.active != "a" {
+		t.Fatal(got)
+	}
+	got = chooseReference(c, "引用", uses, func([]menuItem) int { tray.options.dir = "second"; return 10 }, nil)
+	if got != (lineUse{}) {
+		t.Fatal("changed directory allowed navigation")
+	}
+}

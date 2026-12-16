@@ -90,6 +90,8 @@ F3 → 查看引用 also lists scene defaults and rule mappings that use the ins
 
 Use 搜索引用 in F3, F5 or F8 to filter saved references with space-separated words. F8 → 查看引用场景 shows each mapping separately. Search by scene, outlet, protocol or source. The check mark indicates the active scene. Selecting a result opens F6 with 【引用】 on the original mapping number, even for repeated uses of the same rule. This never activates a scene. Reading references while connected keeps mappings read-only. 清除搜索 restores the full list.
 
+Reference lists with more than 12 entries are paged. Search covers the full list. 仅看当前场景 narrows the results to checked defaults and mappings, including indirect group paths when shown. Turn it off to return to the previous page. Changing the search starts on page one. Opening a result keeps the original saved scene and mapping position even when names repeat. Download rows remain read-only.
+
 In F5, choose 搜索线路组 and separate keywords with spaces to match a group name, source, fixed outlet or status (自动选择, 订阅, 空组). Clear the search with 清除搜索. Results retain their original numbers. Opening a group does not switch outlets. Groups with a recorded source also show it in the line and outlet pickers. While connected, browsing stays available and edits are disabled.
 
 In F5, choose 自动选择 or open a member and choose 设为固定出口. Review the original group and member numbers, previous choice, reference count and test settings before saving. Automatic mode clears the fixed outlet. Neither action reorders members, changes the active scene or starts a probe. Cancel to keep the current selection. The current choice is disabled.
