@@ -28,6 +28,7 @@ const (
 	prefsSceneCheck
 	prefsCurrentResult
 	prefsSceneLogin
+	prefsLineLogin
 )
 
 func settingsTemplate() []uint16 {
@@ -45,6 +46,7 @@ func settingsTemplate() []uint16 {
 	} {
 		d.item(0x80, b.id, tab, 10, uint16(148+i*21), 84, 18, b.title)
 	}
+	d.item(0x80, prefsLineLogin, tab, 10, 253, 84, 18, "线路系统 VPN…")
 	d.item(0x80, prefsSceneLogin, tab, 10, 253, 84, 18, "按场景连接…")
 	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
 	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
@@ -194,7 +196,10 @@ func (s *settingsDialog) buttons() {
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneCheck), checkVisible)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneLogin), checkVisible)
-	s.enable(prefsSceneLogin, ok && s.canOpenSceneLogin(sel))
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsLineLogin), connectVisible)
+	canLogin := ok && s.canOpenSettingsLogin(sel)
+	s.enable(prefsSceneLogin, canLogin && sel.page == settingsScenes)
+	s.enable(prefsLineLogin, canLogin && sel.page == settingsLines)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
 	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
@@ -377,9 +382,10 @@ func (s *settingsDialog) run(id uintptr) {
 		case settingsScenes:
 			catalogMenu(false)
 		}
-	case prefsSceneLogin:
-		if sel, ok := s.selection(); ok && s.canOpenSceneLogin(sel) {
-			s.openSceneLogin(sel.row)
+	case prefsSceneLogin, prefsLineLogin:
+		if sel, ok := s.selection(); ok && s.canOpenSettingsLogin(sel) &&
+			((id == prefsSceneLogin && sel.page == settingsScenes) || (id == prefsLineLogin && sel.page == settingsLines)) {
+			s.openSettingsLogin(sel)
 		}
 	case prefsSceneCheck:
 		if sel, ok := s.selection(); ok && sel.page == settingsScenes && !tray.menu && s.check == nil {

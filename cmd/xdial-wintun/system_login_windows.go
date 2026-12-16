@@ -54,7 +54,7 @@ func runSystemWorker(id string, selected bool) error {
 }
 
 func (d *loginDialog) launchSystem(scoped bool) {
-	if d.sceneEntry != nil && (!scoped || d.sceneEntry.selection != d.selection) {
+	if d.settingsEntry != nil && !d.settingsEntry.permits(d.selection, scoped) {
 		return
 	}
 	if d.system != nil || d.stopped != nil || d.finished || d.child != nil || d.pending != nil || d.closing || tray.previewLocked || tray.quitting || trayBuild != "1" || !tray.canStart() {
@@ -63,6 +63,10 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	ui := settingsDialog{hwnd: d.hwnd}
 	review, err := d.selection.review(tray.catalog, previewOnly())
 	if err != nil || d.selection.server != d.server {
+		ui.label(loginStatus, errChanged.Error())
+		return
+	}
+	if d.settingsEntry != nil && !scoped && !d.lineCurrent() {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}

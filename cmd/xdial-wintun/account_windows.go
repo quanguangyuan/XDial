@@ -48,7 +48,7 @@ type loginDialog struct {
 	notice          systemNotice // last status rendered by the tray parent
 	cleanupWarning  bool
 	scoped          bool
-	sceneEntry      *sceneLoginReview // settings review only, never a credential form
+	settingsEntry   *settingsLoginReview // settings review only, never a credential form
 	viewingCoverage bool
 	check           *sceneCheckDialog
 	server          string
@@ -71,8 +71,8 @@ var loginWindow *loginDialog
 var loginCallback = windows.NewCallback(loginProc)
 
 func (d *loginDialog) template() []uint16 {
-	if d.sceneEntry != nil {
-		return d.sceneEntry.template()
+	if d.settingsEntry != nil {
+		return d.settingsEntry.template()
 	}
 	const tab = 0x10000
 	const edit = tab | 0x800080
@@ -436,7 +436,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
 			return 1
 		}
-		if d.stopped == nil && d.sceneEntry == nil {
+		if d.stopped == nil && d.settingsEntry == nil {
 			d.showSession(false)
 			if ui.ctrl(loginSceneVPN) != 0 {
 				d.enableSceneButtons()
@@ -451,7 +451,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if d.font != 0 {
 			ui.send(loginHeading, 0x30, d.font, 1)
 		}
-		if d.sceneEntry != nil {
+		if d.settingsEntry != nil {
 			user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
 			return 0
 		}
@@ -559,7 +559,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 			return 1
 		}
-		if d.sceneEntry != nil && w&0xffff != formCancel && w&0xffff != loginSceneVPN && w&0xffff != loginSceneCheck {
+		if d.settingsEntry != nil && !d.settingsEntry.allowsCommand(w&0xffff) {
 			return 1
 		}
 		if w&0xffff == loginTarget && w>>16 == 0x300 { // EN_CHANGE

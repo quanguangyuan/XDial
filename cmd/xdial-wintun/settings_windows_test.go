@@ -2,6 +2,7 @@ package main
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -95,6 +96,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	}
 	checkHiddenSettingsScene(t, s, instance)
 	checkHiddenSceneLogin(t, s, instance)
+	checkHiddenLineLogin(t, s, instance)
 }
 
 func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.Handle) {
@@ -178,7 +180,7 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 	for i := 0; i < 2; i++ {
 		d := r.dialog()
 		loginWindow = &d
-		if s.canOpenSceneLogin(sel) {
+		if s.canOpenSettingsLogin(sel) {
 			t.Fatal("nested account allowed")
 		}
 		tpl := d.template()
@@ -211,5 +213,80 @@ func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Han
 		if !enabled() || s.queries[settingsScenes] != "#1" || s.selected[settingsScenes] != sel.row.id || !tray.catalog.automatic {
 			t.Fatal("lost scene on return")
 		}
+	}
+}
+
+func checkHiddenLineLogin(t *testing.T, s *settingsDialog, instance windows.Handle) {
+	t.Helper()
+	oldBuild, oldLogin := trayBuild, loginWindow
+	defer func() { trayBuild, loginWindow = oldBuild, oldLogin }()
+	trayBuild = "1"
+	c, lib := lineReviewFixture()
+	tray.catalog, tray.phase = c, trayIdle
+	s.page = settingsLines
+	s.queries[s.page] = "#30"
+	s.refresh()
+	enabled := func(id uintptr) bool { v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(id)); return v != 0 }
+	sel, ok := s.selection()
+	if !ok || sel.row.ordinal != 30 || !enabled(prefsLineLogin) || !enabled(prefsConnect) || enabled(prefsSceneLogin) {
+		t.Fatal("wrong line actions")
+	}
+	tray.previewLocked = true
+	s.refresh()
+	if enabled(prefsLineLogin) {
+		t.Fatal("preview line login")
+	}
+	tray.previewLocked = false
+	tray.phase = trayOnline
+	s.refresh()
+	if enabled(prefsLineLogin) {
+		t.Fatal("online line login")
+	}
+	tray.phase = trayIdle
+	s.refresh()
+	for _, i := range []int{29, 27} {
+		r, err := c.reviewLineLogin(c.settingsRows(settingsLines)[i], lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := r.dialog()
+		loginWindow = &d
+		if s.canOpenSettingsLogin(sel) || !r.allowsCommand(loginSystem) || r.allowsCommand(loginSceneVPN) || r.allowsCommand(formSave) {
+			t.Fatal("unsafe command set")
+		}
+		tpl := d.template()
+		h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), s.hwnd, loginCallback, 0)
+		if h == 0 {
+			t.Fatal(e)
+		}
+		ui := settingsDialog{hwnd: h}
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
+		if v, ok := formText(ui.ctrl(loginServer)); !ok || v != r.selection.server || style&0x800 == 0 || ui.ctrl(loginSystem) == 0 {
+			t.Fatal("incorrect gateway review")
+		}
+		if text, ok := formText(ui.ctrl(loginTraffic)); !ok || text != r.line {
+			t.Fatal("wrong original number")
+		}
+		if text, ok := formText(ui.ctrl(loginStatus)); !ok || !strings.Contains(text, "不应用场景规则") {
+			t.Fatal("missing scope warning")
+		}
+		for _, id := range []uintptr{loginUser, loginPassword, loginSceneCheck, loginSceneVPN, formSave, loginLine} {
+			if ui.ctrl(id) != 0 {
+				t.Fatal("unexpected line control", id)
+			}
+			loginProc(h, 0x111, id, 0)
+		}
+		if d.pending != nil || d.child != nil || d.verify != nil || d.finished || d.closing {
+			t.Fatal("unexpected attempt")
+		}
+		user32.NewProc("DestroyWindow").Call(h)
+		if d.font != 0 {
+			gdi.NewProc("DeleteObject").Call(d.font)
+		}
+		loginWindow = nil
+	}
+	s.refresh()
+	if s.selected[settingsLines] != "30" || !tray.catalog.automatic || tray.catalog.active != c.active {
+		t.Fatal("settings changed")
 	}
 }

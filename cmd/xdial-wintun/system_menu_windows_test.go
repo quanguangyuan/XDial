@@ -30,7 +30,7 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 	for _, d := range []loginDialog{{}, {server: r.selection.server, selection: r.selection}, r.dialog()} {
 		loginWindow = &d
 		settingsWindow = nil
-		if d.sceneEntry != nil {
+		if d.settingsEntry != nil {
 			settingsWindow = &settingsDialog{busy: true}
 			d.scoped = true
 		}

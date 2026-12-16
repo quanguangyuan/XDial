@@ -193,18 +193,46 @@ func (c catalog) sceneLoginSelection(row memberChoice, sample bool) systemSelect
 	return c.systemSelection(sample)
 }
 
-type sceneLoginReview struct {
+type settingsLoginReview struct {
+	page        settingsPage
 	selection   systemSelection
 	scene, line string
 	count       int
 }
 
-func (c catalog) reviewSceneLogin(row memberChoice, lib string) (sceneLoginReview, error) {
+func (c catalog) reviewSceneLogin(row memberChoice, lib string) (settingsLoginReview, error) {
 	sel := c.sceneLoginSelection(row, false)
 	scope, err := sel.sceneScope(c, lib)
 	if err != nil {
-		return sceneLoginReview{}, err
+		return settingsLoginReview{}, err
 	}
 	line, _ := c.cardLine(sel.line)
-	return sceneLoginReview{selection: sel, scene: c.sceneCard(sel.scene).scene, line: line, count: len(scope)}, nil
+	return settingsLoginReview{page: settingsScenes, selection: sel, scene: c.sceneCard(sel.scene).scene, line: line, count: len(scope)}, nil
+}
+
+// An explicit line action uses the gateway policy even if the chosen line
+// is also the saved scene VPN. Never infer scope from the temporary flag.
+func (c catalog) reviewLineLogin(row memberChoice, lib string) (settingsLoginReview, error) {
+	sel := c.accountSelection(row, false)
+	if sel.server == "" || c.checkSnapshot(lib) != nil {
+		return settingsLoginReview{}, errChanged
+	}
+	if _, err := sel.review(c, false); err != nil {
+		return settingsLoginReview{}, err
+	}
+	line, _ := c.cardLine(sel.line)
+	return settingsLoginReview{page: settingsLines, selection: sel, line: line}, nil
+}
+
+func (r settingsLoginReview) permits(sel systemSelection, scoped bool) bool {
+	if sel.server == "" || sel != r.selection {
+		return false
+	}
+	switch r.page {
+	case settingsLines:
+		return !scoped && r.count == 0
+	case settingsScenes:
+		return scoped && !sel.temporary && r.count > 0
+	}
+	return false
 }

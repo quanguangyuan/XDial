@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"strings"
 	"testing"
 )
@@ -179,7 +180,7 @@ func TestSettingsSceneLoginSelection(t *testing.T) {
 		t.Fatal("sample can log in")
 	}
 	for _, row := range []memberChoice{rows[1], {id: active.id, ordinal: 2}, {id: rows[1].id, ordinal: 1}, {}} {
-		if got, err := c.reviewSceneLogin(row, lib); err != errChanged || got != (sceneLoginReview{}) {
+		if got, err := c.reviewSceneLogin(row, lib); err != errChanged || got != (settingsLoginReview{}) {
 			t.Fatal("wrong scene accepted")
 		}
 	}
@@ -194,7 +195,52 @@ func TestSettingsSceneLoginSelection(t *testing.T) {
 		t.Fatal("active scenario mismatch")
 	}
 	c, lib = sceneComparisonFixture(t, true)
-	if got, err := c.reviewSceneLogin(c.settingsRows(settingsScenes)[0], lib); err != errSceneUnsupported || got != (sceneLoginReview{}) {
+	if got, err := c.reviewSceneLogin(c.settingsRows(settingsScenes)[0], lib); err != errSceneUnsupported || got != (settingsLoginReview{}) {
 		t.Fatal("unsupported scene widened")
+	}
+}
+
+func lineReviewFixture() (catalog, string) {
+	c := loginTestCatalog()
+	const lib = "synthetic-line-snapshot"
+	c.revision = sha256.Sum256([]byte(lib))
+	return c, lib
+}
+
+func TestSettingsLineLoginReview(t *testing.T) {
+	c, lib := lineReviewFixture()
+	before := c.systemSelection(false)
+	rows := c.settingsRows(settingsLines)
+	filtered := filterNumberedRows(rows, "#30", nil, false)
+	if len(filtered) != 1 {
+		t.Fatal("line filter")
+	}
+	r, err := c.reviewLineLogin(filtered[0], lib)
+	if err != nil || r.selection.line != "30" || !r.selection.temporary || !strings.Contains(r.line, "F3 #30") || !r.permits(r.selection, false) || r.permits(r.selection, true) {
+		t.Fatal("invalid line review", err)
+	}
+	other := c.accountSelection(rows[3], false)
+	if other.server != r.selection.server || r.permits(other, false) {
+		t.Fatal("same gateway changed identity")
+	}
+	active, err := c.reviewLineLogin(rows[27], lib)
+	if err != nil || active.selection != before || !active.permits(before, false) || active.permits(before, true) {
+		t.Fatal("gateway review inferred scene scope")
+	}
+	for _, row := range []memberChoice{{id: "4", ordinal: 30}, rows[6], rows[16], rows[25], rows[4], {}} {
+		if got, e := c.reviewLineLogin(row, lib); e != errChanged || got != (settingsLoginReview{}) {
+			t.Fatal("unsafe line accepted", row.ordinal)
+		}
+	}
+	if _, err := c.reviewLineLogin(filtered[0], lib+" "); err != errChanged {
+		t.Fatal("stale library accepted")
+	}
+	if !c.automatic || c.systemSelection(false) != before {
+		t.Fatal("changed default")
+	}
+	c, lib = sceneComparisonFixture(t, false)
+	scene, err := c.reviewSceneLogin(c.settingsRows(settingsScenes)[0], lib)
+	if err != nil || scene.permits(scene.selection, false) || !scene.permits(scene.selection, true) {
+		t.Fatal("scene review widened")
 	}
 }
