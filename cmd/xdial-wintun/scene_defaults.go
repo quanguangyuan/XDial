@@ -68,29 +68,39 @@ func (c catalog) sceneDefaultOptions(target memberChoice) memberOptions {
 	return opts
 }
 
-func (c catalog) sceneDefaultDraft(target memberChoice, ids []string) (catalogEdit, []string, bool) {
+func (c catalog) sceneDefaultDraft(target memberChoice, ids []string) (catalogEdit, outletReview, bool) {
 	if len(ids) == 0 || target.ordinal < 1 || target.ordinal > len(c.lines) || c.lines[target.ordinal-1].id != target.id {
-		return catalogEdit{}, nil, false
+		return catalogEdit{}, outletReview{}, false
 	}
 	e := catalogEdit{op: "defaultOutlets", lineID: target.id, sceneDefaults: map[string]string{}}
-	var pages []string
+	var review outletReview
+	numbers := make(map[string]int, len(c.scenes))
+	for i, sc := range c.scenes {
+		numbers[sc.id] = i + 1
+	}
 	for _, id := range ids {
 		single, body, ok := c.sceneOutletChange(id, target.id)
 		_, duplicate := e.sceneDefaults[id]
 		if !ok || duplicate || single.id != id {
-			return catalogEdit{}, nil, false
+			return catalogEdit{}, outletReview{}, false
 		}
-		preview, ok := c.vpnPreview(single)
+		change, ok := c.projectVPNChange(single)
 		if !ok {
-			return catalogEdit{}, nil, false
+			return catalogEdit{}, outletReview{}, false
 		}
-		preview, _, _ = strings.Cut(preview, "\n\n")
+		number := numbers[id]
+		effect := review.record(number, change, c.line(change.after.lineID).usable())
+		if change.after.mapping > 0 {
+			review.overridden = append(review.overridden, number)
+		}
+		body += "\n本场景 · " + effect
+		preview, _, _ := strings.Cut(c.formatVPNPreview(single, change), "\n\n")
 		lines := strings.Split(body+"\n"+preview, "\n")
 		for i, line := range lines {
 			lines[i] = reviewLabel(line)
 		}
-		pages = append(pages, strings.Join(lines, "\n"))
+		review.pages = append(review.pages, strings.Join(lines, "\n"))
 		e.sceneDefaults[id] = single.previousLineID
 	}
-	return e, pages, true
+	return e, review, true
 }

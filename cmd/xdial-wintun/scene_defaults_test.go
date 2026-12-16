@@ -24,7 +24,8 @@ func sceneDefaultsFixture(t *testing.T) (catalog, string, memberChoice) {
 func TestLineBrowserSceneDefaults(t *testing.T) {
 	c, lib, target := sceneDefaultsFixture(t)
 	ids := []string{"a", "b"}
-	e, pages, ok := c.sceneDefaultDraft(target, ids)
+	e, review, ok := c.sceneDefaultDraft(target, ids)
+	pages := review.pages
 	if !ok || len(pages) != 2 || !strings.Contains(pages[0], "F2 第 1 项") || !strings.Contains(pages[1], "F2 第 2 项") || !strings.Contains(pages[1], "保留 1 条") {
 		t.Fatal(pages)
 	}
@@ -116,5 +117,43 @@ func TestLineBrowserSceneDefaultFilters(t *testing.T) {
 	}
 	if rows := opts.sceneFilter(opts.blocked, query, nil, false); len(rows) != 1 || rows[0].id != "b" || !strings.Contains(rows[0].label, "只读") {
 		t.Fatal(rows)
+	}
+}
+
+func TestLineBrowserSceneDefaultImpact(t *testing.T) {
+	_, lib, _, direct := vpnMigrationFixture(t)
+	lib = editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "b", previousLineID: "direct", lineID: "free"})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, r, ok := c.sceneDefaultDraft(direct, []string{"b", "a"})
+	if !ok || len(r.pages) != 2 || !strings.Contains(r.pages[0], "本场景 · 失去 VPN") || !strings.Contains(r.pages[1], "本场景 · 选择不变") {
+		t.Fatal(r)
+	}
+	for _, want := range []string{"失去 VPN 1 个 · #2", "选择不变 1 个 · #1", "其中 F6 映射优先 1 个 · #1"} {
+		if !strings.Contains(r.summary(), want) {
+			t.Fatal(r.summary())
+		}
+	}
+	after, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.scene("b").vpnID != "" || after.scene("a").vpnID != "free" || after.scene("a").defaultID != "direct" || after.scene("b").defaultID != "direct" || after.active != c.active || after.automatic != c.automatic {
+		t.Fatal("saved defaults differ from preview")
+	}
+	_, only, ok := c.sceneDefaultDraft(direct, []string{"b"})
+	if !ok || len(only.overridden) != 0 || len(only.unchanged) != 0 || !strings.Contains(only.summary(), "失去 VPN 1 个 · #2") {
+		t.Fatal(only)
+	}
+	for i, l := range c.lines {
+		if l.id == "free" {
+			c.lines[i].insecure = true
+		}
+	}
+	_, blocked, ok := c.sceneDefaultDraft(direct, []string{"a"})
+	if !ok || !strings.Contains(blocked.summary(), "其中保存后不可拨 1 个 · #1") {
+		t.Fatal(blocked)
 	}
 }

@@ -31,7 +31,7 @@ func TestLineBrowserSceneDefaultsWindows(t *testing.T) {
 			return i
 		}, nil, func(_, body string, _ uintptr) bool {
 			confirms++
-			if !strings.Contains(body, "F2 第 2 项") || strings.Contains(body, "F2 第 1 项") {
+			if !strings.Contains(body, "新增 VPN 1 个 · #2") || !strings.Contains(body, "F2 第 2 项") || strings.Contains(body, "F2 第 1 项") {
 				t.Fatal(body)
 			}
 			switch mode {
@@ -88,7 +88,9 @@ func TestLineBrowserSceneDefaultFiltersWindows(t *testing.T) {
 		}
 		searches++
 		return queries[searches-1]
-	}, func(_, body string, _ uintptr) bool { return strings.Contains(body, "2 个场景") }, func(e catalogEdit) {
+	}, func(_, body string, _ uintptr) bool {
+		return strings.Contains(body, "2 个场景") && strings.Contains(body, "新增 VPN 2 个 · #1 #2")
+	}, func(e catalogEdit) {
 		saves++
 		if len(e.sceneDefaults) != 2 || e.sceneDefaults["a"] != "direct" || e.sceneDefaults["b"] != "direct" || e.lineID != target.id {
 			t.Fatal(e)

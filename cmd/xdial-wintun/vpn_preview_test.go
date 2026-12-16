@@ -217,7 +217,8 @@ func TestSceneBrowserDefaultReview(t *testing.T) {
 			group = r
 		}
 	}
-	batch, pages, ok := c.sceneDefaultDraft(group, []string{"a", "b"})
+	batch, review, ok := c.sceneDefaultDraft(group, []string{"a", "b"})
+	pages := review.pages
 	if !ok || len(pages) != 2 {
 		t.Fatal(pages)
 	}

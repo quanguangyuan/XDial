@@ -78,10 +78,10 @@ func changeSceneDefaults(c catalog, target memberChoice, menu func([]menuItem) i
 		return
 	}
 	reviewOutletBatch(c.sceneDefaultOptions(target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
-		e, pages, ok := c.sceneDefaultDraft(target, ids)
+		e, review, ok := c.sceneDefaultDraft(target, ids)
 		total := fmt.Sprintf("%d 个场景", len(ids))
-		summary := fmt.Sprintf("将 %s 的默认出口设为 F3 #%d · %s。\n保留映射和自动选择，不切换场景或发起连接。\n确认全部保存？选“否”返回改选。", total, target.ordinal, reviewLabel(target.label))
-		return e, ok && reviewChangePages(pages, total, "确认批量设置默认出口", summary, current, menu, notify)
+		summary := fmt.Sprintf("将 %s 的默认出口设为 F3 #%d · %s。\n%s\n保留映射和自动选择，不切换场景或发起连接。\n确认全部保存？选“否”返回改选。", total, target.ordinal, reviewLabel(target.label), review.summary())
+		return e, ok && reviewChangePages(review.pages, total, "确认批量设置默认出口", summary, current, menu, notify)
 	})
 }
 

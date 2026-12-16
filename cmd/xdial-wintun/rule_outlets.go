@@ -126,10 +126,10 @@ func (c catalog) ruleOutletOptions(uses []lineUse, target memberChoice) memberOp
 
 // Count a scene once even when the selected bindings span multiple pages.
 type outletReview struct {
-	pages                 []string
-	lost, switched, added []int
-	originOnly, unchanged []int
-	unavailable           []int
+	pages                   []string
+	lost, switched, added   []int
+	originOnly, unchanged   []int
+	unavailable, overridden []int
 }
 
 func (r *outletReview) record(number int, change vpnChange, usable bool) string {
@@ -176,6 +176,7 @@ func (r outletReview) summary() string {
 	write("新增 VPN", r.added)
 	write("仅来源变化", r.originOnly)
 	write("选择不变", r.unchanged)
+	write("其中 F6 映射优先", r.overridden)
 	write("其中保存后不可拨", r.unavailable)
 	return s.String()
 }
