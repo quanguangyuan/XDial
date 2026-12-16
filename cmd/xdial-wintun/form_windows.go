@@ -25,6 +25,9 @@ func editForm(owner uintptr, title, hint string, fields []formField) bool {
 	return actionForm(owner, title, hint, fields, "保存")
 }
 func actionForm(owner uintptr, title, hint string, fields []formField, action string) bool {
+	if owner == tray.hwnd {
+		owner = dialogOwner()
+	}
 	if len(fields) < 1 || len(fields) > maxFormFields || formDraft != nil {
 		return false
 	}
@@ -59,30 +62,8 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 		inner  = width - 2*margin
 		tab    = 0x00010000 // WS_TABSTOP
 	)
-	// WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_MODALFRAME | DS_SETFONT
-	b := []uint16{0x08c0, 0x80c8, 0, 0, 0, 0, 0, width, 0, 0, 0}
-	valid := true
-	text := func(s string) {
-		u, err := windows.UTF16FromString(s)
-		if err != nil || u[0] == 0xffff { // reserved resource ordinal prefix
-			valid = false
-			return
-		}
-		b = append(b, u...)
-	}
-	text(title)
-	b = append(b, 9)
-	text("Microsoft YaHei UI")
-	item := func(class, id uint16, style uint32, x, y, w, h uint16, caption string) {
-		if len(b)%2 != 0 {
-			b = append(b, 0)
-		}
-		style |= 0x50000000 // WS_CHILD | WS_VISIBLE
-		b = append(b, uint16(style), uint16(style>>16), 0, 0, x, y, w, h, id, 0xffff, class)
-		text(caption)
-		b = append(b, 0) // no creation data
-		b[4]++
-	}
+	dialog := newDialogTemplate(title, width, 0)
+	item := dialog.item
 	y := uint16(margin)
 	if hint != "" {
 		item(0x82, 0xffff, 0x80, margin, y, inner, 20, hint) // STATIC | SS_NOPREFIX
@@ -115,11 +96,8 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 	}
 	item(0x80, formSave, tab|1, width-margin-110, y, 52, 16, action) // BS_DEFPUSHBUTTON
 	item(0x80, formCancel, tab, width-margin-52, y, 52, 16, "取消")
-	b[8] = y + 16 + margin
-	if !valid {
-		return nil
-	}
-	return b
+	dialog.data[8] = y + 16 + margin
+	return dialog.template()
 }
 
 func initFormChoices(hwnd uintptr) bool {
@@ -229,4 +207,43 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	}
 	user32.NewProc("EndDialog").Call(hwnd, result)
 	return 1
+}
+
+// Dialog units scale with the system font. Each DLGITEMTEMPLATE starts on
+// a DWORD boundary, with the count kept in the shared DLGTEMPLATE header.
+type dialogTemplate struct {
+	data    []uint16
+	invalid bool
+}
+
+func newDialogTemplate(title string, width, height uint16) *dialogTemplate {
+	d := &dialogTemplate{data: []uint16{0x08c0, 0x80c8, 0, 0, 0, 0, 0, width, height, 0, 0}}
+	d.text(title)
+	d.data = append(d.data, 9)
+	d.text("Microsoft YaHei UI")
+	return d
+}
+func (d *dialogTemplate) text(s string) {
+	u, err := windows.UTF16FromString(s)
+	if err != nil || u[0] == 0xffff {
+		d.invalid = true
+		return
+	}
+	d.data = append(d.data, u...)
+}
+func (d *dialogTemplate) item(class, id uint16, style uint32, x, y, w, h uint16, caption string) {
+	if len(d.data)%2 != 0 {
+		d.data = append(d.data, 0)
+	}
+	style |= 0x50000000
+	d.data = append(d.data, uint16(style), uint16(style>>16), 0, 0, x, y, w, h, id, 0xffff, class)
+	d.text(caption)
+	d.data = append(d.data, 0)
+	d.data[4]++
+}
+func (d *dialogTemplate) template() []uint16 {
+	if d.invalid {
+		return nil
+	}
+	return d.data
 }

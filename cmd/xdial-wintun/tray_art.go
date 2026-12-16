@@ -105,6 +105,15 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	if phase == trayStarting || phase == trayStopping {
 		s.arc(264, 129, 61, -90, 30, 2.5, 0xf5d599)
 	}
+	// Settings and overflow have separate hit targets.
+	s.circle(289, 25, 14, 0xdce2e3)
+	s.circle(289, 25, 13, 0xffffff)
+	for i := 0; i < 8; i++ {
+		a := float64(i) * math.Pi / 4
+		s.line(289+5*math.Cos(a), 25+5*math.Sin(a), 289+7*math.Cos(a), 25+7*math.Sin(a), 2.6, 0x396369)
+	}
+	s.circle(289, 25, 5.8, 0x396369)
+	s.circle(289, 25, 2.5, 0xffffff)
 	s.circle(327, 25, 14, 0xdce2e3)
 	s.circle(327, 25, 13, 0xffffff)
 	for _, x := range []float64{322, 327, 332} {
@@ -144,7 +153,7 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	}
 	s.circle(37, float64(badgeY+11), 4, color)
 	labels := []panelText{
-		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, panelVersion()},
+		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 179, 29, 13, 500, 0x536872, panelVersion()},
 		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
 		{153, 213, 191, 30, 12, 400, 0x536872, target},

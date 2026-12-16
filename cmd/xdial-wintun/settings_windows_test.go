@@ -1,0 +1,71 @@
+package main
+
+import (
+	"runtime"
+	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Instantiate the real dialog and its child controls with no WS_VISIBLE,
+// no installed tray, no saved profile and no synthetic mouse or keyboard events.
+func TestSettingsHiddenWindows(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	old, prev := tray, settingsWindow
+	defer func() { tray, settingsWindow = old, prev }()
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.catalog, tray.phase, tray.options, tray.quitting = c, trayIdle, trayOptions{}, false
+	s := &settingsDialog{}
+	settingsWindow = s
+	template := settingsTemplate()
+	var instance windows.Handle
+	if err := windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance); err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&template[0])), 0, settingsCallback, 0)
+	if h == 0 {
+		t.Fatal(err)
+	}
+	defer func() {
+		user32.NewProc("DestroyWindow").Call(h)
+		if s.headingFont != 0 {
+			gdi.NewProc("DeleteObject").Call(s.headingFont)
+		}
+	}()
+	if v, _, _ := user32.NewProc("IsWindowVisible").Call(h); v != 0 || dialogOwner() != h || s.send(prefsNav, 0x18b, 0, 0) != 4 {
+		t.Fatal("wrong settings window")
+	}
+	for i := range settingsPages {
+		s.page = settingsPage(i)
+		s.refresh()
+		if s.send(prefsRows, 0x18b, 0, 0) != len(c.settingsRows(s.page)) {
+			t.Fatal("native row count", i)
+		}
+	}
+	s.page = settingsLines
+	s.refresh()
+	s.label(prefsSearch, "Free VPN")
+	if sel, ok := s.selection(); !ok || !sel.edit || sel.row.id != "free" || len(s.rows) != 1 {
+		t.Fatal("filter or editor binding")
+	}
+	tray.phase = trayOnline
+	if _, ok := s.selection(); ok {
+		t.Fatal("accepted stale phase")
+	}
+	s.refresh()
+	if sel, ok := s.selection(); !ok || sel.edit {
+		t.Fatal("online editing")
+	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsAdd)); v != 0 {
+		t.Fatal("online create enabled")
+	}
+	tray.options.dir = "changed"
+	if _, ok := s.selection(); ok {
+		t.Fatal("accepted stale library")
+	}
+}

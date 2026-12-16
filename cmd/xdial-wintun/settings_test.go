@@ -1,0 +1,68 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSettingsPageBindings(t *testing.T) {
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range []int{len(c.lines), len(c.groups), len(c.rules), len(c.scenes)} {
+		page := settingsPage(n)
+		rows := c.settingsRows(page)
+		if want == 0 || len(rows) != want {
+			t.Fatal(page, want, len(rows))
+		}
+		for i, r := range rows {
+			if r.ordinal != i+1 || strings.Contains(r.label, ".invalid") || strings.Contains(r.label, "SENSITIVE") {
+				t.Fatal("unsafe display or ordinal")
+			}
+			sel, ok := c.settingsSelection(page, r, false)
+			if !ok || sel.edit || sel.primary == "" || sel.related == "" {
+				t.Fatal("missing read-only route")
+			}
+			r.id = "stale"
+			if _, ok := c.settingsSelection(page, r, true); ok {
+				t.Fatal("accepted stale selection")
+			}
+		}
+	}
+	if _, ok := c.settingsSelection(settingsLines, memberChoice{}, true); ok {
+		t.Fatal("empty selection")
+	}
+	active := filterNumberedRows(c.settingsRows(settingsScenes), "当前", nil, false)
+	if len(active) != 1 || active[0].id != c.active {
+		t.Fatal("active scene missing")
+	}
+}
+
+func TestSettingsFilteredEdit(t *testing.T) {
+	lib, c, want := duplicateVPNFixture(t)
+	rows := filterNumberedRows(c.settingsRows(settingsLines), "Free VPN", nil, false)
+	if len(rows) != 2 || !strings.Contains(rows[1].label, "来源 #3") {
+		t.Fatal("missing duplicate source")
+	}
+	sel, ok := c.settingsSelection(settingsLines, rows[1], true)
+	if !ok || !sel.edit || sel.row.id != want.id || sel.row.ordinal != want.ordinal {
+		t.Fatal("wrong edit target")
+	}
+	l := c.lines[sel.row.ordinal-1]
+	fields := l.vpnFields(sel.row.ordinal, c.lineUses[l.id])
+	fields[0].Value = "Changed"
+	e := catalogEdit{op: "vpn", id: l.id}
+	if !l.readVPNFields(&e, fields) {
+		t.Fatal("could not edit line")
+	}
+	next, err := projectLibrary(editTestApply(t, lib, e))
+	if err != nil || next.line(l.id).name != "Changed" || next.line("free").name != "Free" {
+		t.Fatal("wrong saved line")
+	}
+	for _, r := range c.settingsRows(settingsLines) {
+		if s, ok := c.settingsSelection(settingsLines, r, true); !ok || (c.line(r.id).remote && s.edit) {
+			t.Fatal("subscription editable")
+		}
+	}
+}

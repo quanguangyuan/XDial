@@ -271,26 +271,10 @@ func trayMenu() {
 	} else {
 		add(7, "选择场景…")
 	}
-	add(8, "管理线路…")
-	add(12, "线路组…　F5")
-	add(13, "场景规则映射…　F6")
-	add(14, "分流预览…　F7")
-	add(15, "管理规则…　F8")
-	add(16, "自动场景…　F9")
+	add(23, "设置…　F10")
 	add(17, "连接诊断…　F11")
 	if !previewOnly() {
 		add(18, "流量统计…")
-	}
-	if !tray.previewLocked && tray.canStart() {
-		add(9, "打开配置库与连接设置…")
-		if !previewOnly() {
-			add(20, "配置来源…")
-			add(11, "导入本地配置…")
-			if !tray.catalog.remoteEditor {
-				add(21, "从文件更新当前来源…")
-				add(22, "移除当前本地来源…")
-			}
-		}
 	}
 	add(10, "当前场景详情")
 	add(4, "刷新状态")
@@ -301,34 +285,16 @@ func trayMenu() {
 	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
 	tray.menu = false
 	switch choice {
-	case 20:
-		sourceMenu()
+	case 23:
+		showSettings()
 	case 19:
 		startOrStop(true)
 	case 7:
 		catalogMenu(false)
-	case 8:
-		catalogMenu(true)
-	case 9:
-		setupTray()
 	case 18:
 		showTraffic()
 	case 17:
 		showDiagnostics()
-	case 16:
-		automaticMenu()
-	case 15:
-		manualMenu()
-	case 14:
-		showScenarioPlan()
-	case 12, 13:
-		routingMenu(choice == 12)
-	case 11:
-		importLocal(false)
-	case 21:
-		importLocal(true)
-	case 22:
-		removeCurrentSource()
 	case 10:
 		message("当前场景", tray.catalog.description(), 0x40)
 	case 6:
@@ -389,6 +355,13 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			hideTray()
 		}
 		return 0
+	case 0x104: // F10 normally arrives as WM_SYSKEYDOWN.
+		if w == 0x79 && l&(1<<29) == 0 {
+			if l&(1<<30) == 0 {
+				showSettings()
+			}
+			return 0
+		}
 	case 0x100:
 		if l&(1<<30) != 0 {
 			return 0
@@ -402,6 +375,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		case 0x72:
 			catalogMenu(true)
+		case 0x79:
+			showSettings()
 		case 0x7a:
 			showDiagnostics()
 		case 0x78:
@@ -432,6 +407,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 		} else if (x-264)*(x-264)+(y-129)*(y-129) <= 62*62 {
 			toggleConnection()
+		} else if x >= 271 && x < 307 && y >= 7 && y <= 43 {
+			showSettings()
 		} else if x >= 309 && x < 345 && y >= 7 && y <= 43 {
 			trayMenu()
 		}
@@ -448,6 +425,12 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return visible()
 		})
 	case trayMessage:
+		if settingsWindow != nil {
+			if l == 0x202 && !settingsWindow.busy {
+				user32.NewProc("SetForegroundWindow").Call(settingsWindow.hwnd)
+			}
+			return 0
+		}
 		switch l {
 		case 0x202:
 			if visible() {

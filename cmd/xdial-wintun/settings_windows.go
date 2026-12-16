@@ -1,0 +1,415 @@
+package main
+
+import (
+	"fmt"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	prefsNav = 401 + iota
+	prefsHeading
+	prefsSearch
+	prefsClear
+	prefsRows
+	prefsCount
+	prefsAdd
+	prefsRelated
+	prefsMore
+	prefsLibrary
+	prefsSources
+	prefsAutomatic
+	prefsPlan
+	prefsMappings
+	prefsStatus
+)
+
+func settingsTemplate() []uint16 {
+	const tab = 0x10000
+	const list = tab | 0x101 // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
+	d := newDialogTemplate("XDial 设置", 480, 282)
+	d.item(0x82, 0xffff, 0x80, 12, 12, 80, 11, "配置")
+	d.item(0x83, prefsNav, list, 10, 29, 84, 90, "")
+	d.item(0x82, 0xffff, 0x80, 12, 132, 80, 11, "通用")
+	for i, b := range []struct {
+		id    uint16
+		title string
+	}{
+		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"},
+	} {
+		d.item(0x80, b.id, tab, 10, uint16(148+i*21), 84, 18, b.title)
+	}
+	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
+	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
+	d.item(0x82, prefsStatus, 0x82, 244, 13, 224, 12, "")
+	d.item(0x82, 0xffff, 0x80, 116, 36, 26, 12, "搜索")
+	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 276, 18, "")
+	d.item(0x80, prefsClear, tab, 425, 32, 43, 18, "清除")
+	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 163, "")
+	d.item(0x82, prefsCount, 0x4080, 116, 226, 352, 12, "")
+	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")
+	d.item(0x80, prefsRelated, tab, 198, 250, 66, 20, "")
+	d.item(0x80, prefsAdd, tab, 270, 250, 75, 20, "")
+	d.item(0x80, formSave, tab|1, 351, 250, 63, 20, "打开")
+	d.item(0x80, formCancel, tab, 420, 250, 48, 20, "关闭")
+	return d.template()
+}
+
+// Only the tray UI thread owns this dialog. Nested editors belong to it so
+// a modal prompt cannot fall behind the settings window or the hidden tray.
+var settingsWindow *settingsDialog
+var settingsCallback = windows.NewCallback(settingsProc)
+
+type settingsDialog struct {
+	hwnd, headingFont uintptr
+	page              settingsPage
+	rows              []memberChoice
+	queries, selected [len(settingsPages)]string
+	revision          [32]byte
+	dir               string
+	phase             trayPhase
+	busy              bool
+}
+
+func dialogOwner() uintptr {
+	if settingsWindow != nil && settingsWindow.hwnd != 0 {
+		return settingsWindow.hwnd
+	}
+	return tray.hwnd
+}
+
+func showSettings() {
+	if settingsWindow != nil || tray.menu || tray.quitting || formDraft != nil {
+		return
+	}
+	template := settingsTemplate()
+	var instance windows.Handle
+	if len(template) == 0 || windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance) != nil {
+		return
+	}
+	s := &settingsDialog{}
+	settingsWindow = s
+	wasVisible := visible()
+	if wasVisible {
+		hideTray()
+	}
+	result, _, _ := user32.NewProc("DialogBoxIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&template[0])), tray.hwnd, settingsCallback, 0)
+	settingsWindow = nil
+	if s.headingFont != 0 {
+		gdi.NewProc("DeleteObject").Call(s.headingFont)
+	}
+	if wasVisible && !tray.quitting {
+		showTray()
+	}
+	if result == ^uintptr(0) {
+		message("XDial 设置", "无法打开设置窗口。", 0x30)
+	}
+}
+
+func (s *settingsDialog) ctrl(id uintptr) uintptr {
+	h, _, _ := user32.NewProc("GetDlgItem").Call(s.hwnd, id)
+	return h
+}
+func (s *settingsDialog) send(id, msg, w, l uintptr) int {
+	r, _, _ := user32.NewProc("SendDlgItemMessageW").Call(s.hwnd, id, msg, w, l)
+	return int(int32(r))
+}
+func (s *settingsDialog) addString(id uintptr, text string) int {
+	r, _, _ := user32.NewProc("SendDlgItemMessageW").Call(s.hwnd, id, 0x180, 0, uintptr(unsafe.Pointer(wide(text))))
+	return int(int32(r))
+}
+func (s *settingsDialog) label(id uintptr, text string) {
+	user32.NewProc("SetDlgItemTextW").Call(s.hwnd, id, uintptr(unsafe.Pointer(wide(text))))
+}
+func (s *settingsDialog) enable(id uintptr, on bool) {
+	var v uintptr
+	if on {
+		v = 1
+	}
+	user32.NewProc("EnableWindow").Call(s.ctrl(id), v)
+}
+func (s *settingsDialog) init() bool {
+	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(s.hwnd)
+	if dpi == 0 {
+		dpi = 96
+	}
+	s.headingFont, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(20*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+	if s.headingFont != 0 {
+		s.send(prefsHeading, 0x30, s.headingFont, 1)
+	}
+	for i, p := range settingsPages {
+		if s.addString(prefsNav, "   "+p.title) != i {
+			return false
+		}
+	}
+	s.send(prefsNav, 0x1a0, 0, 32*dpi/96) // LB_SETITEMHEIGHT
+	s.send(prefsRows, 0x1a0, 0, 30*dpi/96)
+	s.send(prefsNav, 0x186, 0, 0)
+	s.refresh()
+	return true
+}
+
+func (s *settingsDialog) current() bool {
+	return !tray.quitting && s.revision == tray.catalog.revision && s.dir == tray.options.dir && s.phase == tray.phase
+}
+func (s *settingsDialog) selection() (settingsSelection, bool) {
+	i := s.send(prefsRows, 0x188, 0, 0) // LB_GETCURSEL
+	if !s.current() || i < 0 || i >= len(s.rows) {
+		return settingsSelection{}, false
+	}
+	return tray.catalog.settingsSelection(s.page, s.rows[i], tray.canStart())
+}
+func (s *settingsDialog) buttons() {
+	sel, ok := s.selection()
+	if ok {
+		s.selected[s.page] = sel.row.id
+	} else {
+		sel.primary, sel.related = "打开", "查看关联"
+	}
+	s.label(formSave, sel.primary)
+	s.label(prefsRelated, sel.related)
+	s.enable(formSave, ok)
+	s.enable(prefsRelated, ok)
+}
+func (s *settingsDialog) refresh() {
+	s.revision, s.dir, s.phase = tray.catalog.revision, tray.options.dir, tray.phase
+	p := settingsPages[s.page]
+	s.label(prefsHeading, p.title)
+	mode := "本机配置库"
+	if previewOnly() {
+		mode = "离线示例 · 退出后丢弃"
+	}
+	if !tray.canStart() {
+		mode += " · 连接期间只读"
+	}
+	s.label(prefsStatus, mode)
+	s.enable(prefsLibrary, tray.canStart() && !tray.previewLocked)
+	s.enable(prefsSources, tray.canStart() && !tray.previewLocked && !previewOnly())
+	s.enable(prefsAutomatic, tray.canStart())
+	s.label(prefsMore, p.more)
+	s.label(prefsAdd, "＋ "+p.add)
+	s.enable(prefsAdd, tray.canStart())
+	s.enable(prefsClear, s.queries[s.page] != "")
+	all := tray.catalog.settingsRows(s.page)
+	rows := filterNumberedRows(all, s.queries[s.page], nil, false)
+	s.send(prefsRows, 0xb, 0, 0)   // WM_SETREDRAW
+	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
+	index := 0
+	for i, row := range rows {
+		title := fmt.Sprintf("  %d.   %s", row.ordinal, row.label)
+		if s.addString(prefsRows, title) != i {
+			s.send(prefsRows, 0x184, 0, 0)
+			rows = nil
+			break
+		}
+		if row.id == s.selected[s.page] {
+			index = i
+		}
+	}
+	s.rows = rows
+	if len(rows) > 0 {
+		s.send(prefsRows, 0x186, uintptr(index), 0)
+	}
+	s.send(prefsRows, 0xb, 1, 0)
+	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
+	count := fmt.Sprintf("显示 %d / %d 项　·　双击打开，输入 #编号 精确查找", len(rows), len(all))
+	if len(rows) == 0 {
+		count = "没有匹配的" + p.title + "，请调整搜索条件。"
+		if len(all) == 0 {
+			count = "暂无" + p.title
+		}
+	}
+	s.label(prefsCount, count)
+	s.buttons()
+}
+
+func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
+	s := settingsWindow
+	if s == nil || s.busy {
+		return 0
+	}
+	if msg == 0x110 { // WM_INITDIALOG
+		s.hwnd = hwnd
+		s.busy = true
+		ok := s.init()
+		s.busy = false
+		if !ok {
+			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
+		}
+		return 1
+	}
+	if msg != 0x111 || hwnd != s.hwnd {
+		return 0
+	}
+	id, notification := w&0xffff, w>>16
+	if id == formCancel {
+		user32.NewProc("EndDialog").Call(hwnd, 0)
+		return 1
+	}
+	s.busy = true
+	defer func() { s.busy = false }()
+	if !s.current() {
+		s.refresh()
+		return 1
+	}
+	switch id {
+	case prefsNav:
+		if notification == 1 {
+			n := s.send(prefsNav, 0x188, 0, 0)
+			if n >= 0 && n < len(settingsPages) {
+				s.page = settingsPage(n)
+				s.label(prefsSearch, s.queries[n])
+				s.refresh()
+			}
+		}
+	case prefsSearch:
+		if notification == 0x300 { // EN_CHANGE
+			if q, ok := formText(s.ctrl(prefsSearch)); ok {
+				s.queries[s.page] = q
+				s.refresh()
+			}
+		}
+	case prefsClear:
+		s.queries[s.page] = ""
+		s.label(prefsSearch, "")
+		s.refresh()
+	case prefsRows:
+		if notification == 1 {
+			s.buttons()
+		} else if notification == 2 {
+			s.run(formSave)
+		}
+	default:
+		if notification == 0 {
+			s.run(id)
+		}
+	}
+	return 1
+}
+
+func (s *settingsDialog) run(id uintptr) {
+	if !s.current() {
+		return
+	}
+	defer func() {
+		if tray.options.dir != s.dir {
+			s.queries, s.selected = [len(settingsPages)]string{}, [len(settingsPages)]string{}
+			s.label(prefsSearch, "")
+		}
+		s.refresh()
+		refreshTray()
+	}()
+	switch id {
+	case prefsLibrary:
+		setupTray()
+	case prefsSources:
+		if previewOnly() || !tray.canStart() || tray.previewLocked {
+			return
+		}
+		locked := tray.catalog.remoteEditor
+		switch pick([]menuItem{{title: "管理配置来源…"}, {title: "导入本地配置…"}, {title: "从文件更新当前来源…", disabled: locked}, {title: "移除当前本地来源…", disabled: locked}}) {
+		case 0:
+			sourceMenu()
+		case 1:
+			importLocal(false)
+		case 2:
+			importLocal(true)
+		case 3:
+			removeCurrentSource()
+		}
+	case prefsAutomatic:
+		if tray.canStart() {
+			automaticMenu()
+		}
+	case prefsPlan:
+		showScenarioPlan()
+	case prefsMappings:
+		routingMenu(false)
+	case prefsMore:
+		switch s.page {
+		case settingsLines:
+			catalogMenu(true)
+		case settingsGroups:
+			routingMenu(true)
+		case settingsRules:
+			manualMenu()
+		case settingsScenes:
+			catalogMenu(false)
+		}
+	case prefsAdd:
+		if !tray.canStart() {
+			return
+		}
+		switch s.page {
+		case settingsLines:
+			showVPNForm(lineRow{}, 0, editForm, applyChange)
+		case settingsGroups:
+			groupName(lineRow{})
+		case settingsRules:
+			manualForm(catalogEdit{op: "manualRule", enabled: true}, 0)
+		case settingsScenes:
+			showSceneForm(sceneRow{})
+		}
+	case formSave, prefsRelated:
+		if sel, ok := s.selection(); ok {
+			sel.open(tray.catalog, id == prefsRelated)
+		}
+	}
+}
+
+func (s settingsSelection) open(c catalog, related bool) {
+	i := s.row.ordinal - 1
+	if related {
+		var use lineUse
+		switch s.page {
+		case settingsLines:
+			use = chooseLineReferences(c, c.lines[i], pick, referenceSearch)
+		case settingsGroups:
+			use = browseReferences(c, s.row.label+" · 含父组", "暂无关联场景", c.groupSceneUses(s.row.id), pick, referenceSearch)
+		case settingsRules:
+			use = chooseReference(c, s.row.label, c.ruleUses(s.row.id), pick, referenceSearch)
+		case settingsScenes:
+			mappingMenu(c, c.scenes[i])
+			return
+		}
+		if use.kind != "" {
+			openLineUse(c, use)
+		}
+		return
+	}
+	switch s.page {
+	case settingsLines:
+		if s.edit {
+			showVPNForm(c.lines[i], i+1, editForm, applyChange)
+			return
+		}
+	case settingsGroups:
+		openLineUse(c, lineUse{kind: "group", owner: s.row.id, index: -1})
+		return
+	case settingsRules:
+		r := c.rules[i]
+		if s.edit {
+			lib, err := currentLibrary()
+			if err != nil {
+				showError(err)
+				return
+			}
+			e, err := c.manualDraft(lib, r.id)
+			if err != nil {
+				showError(err)
+				return
+			}
+			manualForm(e, r.refs)
+			return
+		}
+		message("规则详情", s.row.label+"\n\n"+r.summary, 0x40)
+		return
+	case settingsScenes:
+		if s.edit {
+			showSceneForm(c.scenes[i])
+			return
+		}
+	}
+	message(settingsPages[s.page].title+"详情", s.row.label, 0x40)
+}

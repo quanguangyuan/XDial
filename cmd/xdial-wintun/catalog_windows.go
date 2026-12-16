@@ -31,7 +31,7 @@ func message(title, body string, flags uintptr) bool {
 	return messageResult(title, body, flags) == 6
 }
 func messageResult(title, body string, flags uintptr) uintptr {
-	r, _, _ := user32.NewProc("MessageBoxW").Call(tray.hwnd, uintptr(unsafe.Pointer(wide(body))), uintptr(unsafe.Pointer(wide(title))), flags)
+	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(body))), uintptr(unsafe.Pointer(wide(title))), flags)
 	return r
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
@@ -127,11 +127,12 @@ func pick(items []menuItem) int {
 	defer user32.NewProc("DestroyMenu").Call(m)
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
-	if !visible() {
+	owner := dialogOwner()
+	if owner == tray.hwnd && !visible() {
 		showTray()
 	}
-	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
-	id, _, _ := user32.NewProc("TrackPopupMenu").Call(m, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
+	user32.NewProc("SetForegroundWindow").Call(owner)
+	id, _, _ := user32.NewProc("TrackPopupMenu").Call(m, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, owner, 0)
 	if id == 0 || id > uintptr(len(items)) || items[id-1].disabled || items[id-1].title == "" {
 		return -1
 	}
