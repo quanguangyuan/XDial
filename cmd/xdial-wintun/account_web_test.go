@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,17 +50,25 @@ func browserPeer(t *testing.T, cert tls.Certificate, ip [4]byte) *channel.Endpoi
 	t.Cleanup(func() { u.Close() })
 	go func() {
 		var b [2048]byte
-		for _, name := range []string{"app.example.com.", "target.example.com."} {
+		for {
 			n, from, err := u.ReadFrom(b[:])
 			if err != nil {
 				return
 			}
 			var q dns.Msg
-			if q.Unpack(b[:n]) != nil || len(q.Question) != 1 || q.Question[0].Name != name {
-				return
+			if q.Unpack(b[:n]) != nil || len(q.Question) != 1 {
+				continue
+			}
+			name := q.Question[0].Name
+			switch strings.ToLower(name) {
+			case "app.example.com.", "target.example.com.", "resolver.xdial.test.", "browser.xdial.test.":
+			default:
+				continue
 			}
 			a := new(dns.Msg).SetReply(&q)
-			if name == "app.example.com." {
+			if q.Question[0].Qtype != dns.TypeA {
+				// Empty AAAA or HTTPS answer. The lab endpoint is IPv4 only.
+			} else if strings.EqualFold(name, "app.example.com.") {
 				a.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "target.example.com."}}
 			} else {
 				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IP(ip[:])}}
@@ -67,6 +77,22 @@ func browserPeer(t *testing.T, cert tls.Certificate, ip [4]byte) *channel.Endpoi
 			u.WriteTo(data, from)
 		}
 	}()
+	if ip[0] == 10 {
+		web, e := gonet.ListenTCP(s, tcpip.FullAddress{NIC: 1, Addr: addr, Port: 8080}, ipv4.ProtocolNumber)
+		if e != nil {
+			t.Fatal(e)
+		}
+		server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.Host != "browser.xdial.test:8080" || r.URL.Path != "/page" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, "<!doctype html><p>xdial-system-page-loaded</p>")
+		})}
+		go server.Serve(web)
+		t.Cleanup(func() { server.Close(); web.Close() })
+	}
 	ln, err := gonet.ListenTCP(s, tcpip.FullAddress{NIC: 1, Addr: addr, Port: 443}, ipv4.ProtocolNumber)
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +116,16 @@ func browserPeer(t *testing.T, cert tls.Certificate, ip [4]byte) *channel.Endpoi
 func serveBrowserPeer(ep *channel.Endpoint, rw *bufio.ReadWriter) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var mu sync.Mutex
+	send := func(kind byte, data []byte) error {
+		mu.Lock()
+		defer mu.Unlock()
+		h := [8]byte{'S', 'T', 'F', 1, 0, 0, kind, 0}
+		binary.BigEndian.PutUint16(h[4:], uint16(len(data)))
+		rw.Write(h[:])
+		rw.Write(data)
+		return rw.Flush()
+	}
 	go func() {
 		for {
 			pkt := ep.ReadContext(ctx)
@@ -98,12 +134,9 @@ func serveBrowserPeer(ep *channel.Endpoint, rw *bufio.ReadWriter) {
 			}
 			v := pkt.ToView()
 			pkt.DecRef()
-			h := [8]byte{'S', 'T', 'F', 1}
-			binary.BigEndian.PutUint16(h[4:], uint16(len(v.AsSlice())))
-			rw.Write(h[:])
-			rw.Write(v.AsSlice())
+			err := send(0, v.AsSlice())
 			v.Release()
-			if rw.Flush() != nil {
+			if err != nil {
 				return
 			}
 		}
@@ -115,6 +148,9 @@ func serveBrowserPeer(ep *channel.Endpoint, rw *bufio.ReadWriter) {
 		}
 		b := make([]byte, binary.BigEndian.Uint16(h[4:]))
 		if _, err := io.ReadFull(rw, b); err != nil {
+			return
+		}
+		if h[6] == 3 && send(4, nil) != nil {
 			return
 		}
 		if h[6] != 0 {
@@ -205,7 +241,7 @@ func accountLabServer(t *testing.T, ip [4]byte, client, extra string) (*httptest
 				return
 			}
 			defer c.Close()
-			c.SetDeadline(time.Now().Add(15 * time.Second))
+			c.SetDeadline(time.Now().Add(55 * time.Second))
 			io.WriteString(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: "+client+"\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: "+net.IP(ip[:]).String()+"\r\nX-CSTP-MTU: 1399\r\n"+extra+"\r\n")
 			rw.Flush()
 			serveBrowserPeer(<-peer, rw)

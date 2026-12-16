@@ -25,6 +25,7 @@ const (
 	loginConnections
 	loginFailures
 	loginSystem
+	loginServerTitle
 )
 
 // Only the single-host worker returns input to its caller.
@@ -53,7 +54,7 @@ var loginCallback = windows.NewCallback(loginProc)
 func (d *loginDialog) template() []uint16 {
 	const tab = 0x10000
 	const edit = tab | 0x800080
-	title, hint, action := "连接浏览器 VPN", "仅专用 Edge 窗口通过隧道访问 HTTPS。不保存密码，不改系统网络。", "登录并连接"
+	title, hint, action := "连接浏览器 VPN", "常用浏览器请先点左下角“系统 VPN”。此处直接登录仅连接专用 Edge。", "登录并连接"
 	serverStyle := uint32(edit)
 	if d.server != "" {
 		serverStyle |= 0x800
@@ -66,7 +67,7 @@ func (d *loginDialog) template() []uint16 {
 	}
 	b := newDialogTemplate("XDial 账号", 266, 215)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
-	b.item(0x82, 0xffff, 0x80, 14, 37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
+	b.item(0x82, loginServerTitle, 0x80, 14, 37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
 	b.item(0x81, loginServer, serverStyle, 14, 50, 238, 19, d.server)
 	b.item(0x82, loginUserTitle, 0x80, 14, 76, 238, 11, "用户名")
 	b.item(0x81, loginUser, edit, 14, 88, 238, 19, "")
@@ -249,7 +250,7 @@ func (d *loginDialog) refreshSession(now time.Time) {
 	ui.label(loginTraffic, "隧道流量    ↓ "+trafficSize(float64(stats.DownBytes))+"    ↑ "+trafficSize(float64(stats.UpBytes)))
 	if d.system != nil {
 		ui.label(loginConnections, fmt.Sprintf("已接入 %d 条内网路由", d.web.systemRoutes))
-		ui.label(loginFailures, "使用系统 DNS 的普通浏览器可直接访问")
+		ui.label(loginFailures, d.web.systemDNS.summary())
 		return
 	}
 	if d.edge == nil {

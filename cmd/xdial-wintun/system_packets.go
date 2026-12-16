@@ -17,6 +17,7 @@ import (
 func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, dev io.ReadWriter, cleanup func() error) *webSession {
 	ctx, cancel := context.WithCancel(ctx)
 	var up, down atomic.Uint64
+	dns := new(systemDNSStats)
 	var failed atomic.Bool
 	var wg sync.WaitGroup
 	done := make(chan struct{})
@@ -35,6 +36,7 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 			copy(data, buf[:n])
 			select {
 			case s.PayloadOutTLS <- &proto.Payload{Data: data}:
+				dns.observe(p, buf[:n], false)
 				up.Add(uint64(n))
 			case <-ctx.Done():
 				return
@@ -61,6 +63,9 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 				}
 				size := len(pl.Data)
 				n, err := dev.Write(pl.Data)
+				if err == nil && n == size {
+					dns.observe(p, pl.Data, true)
+				}
 				vpn.ReleasePayloadBuffer(pl)
 				if err != nil || (n != 0 && n != size) {
 					return
@@ -78,5 +83,5 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 		wg.Wait()
 		close(done)
 	}()
-	return &webSession{systemRoutes: len(p.routes), route: webRoute{servers: p.dns}, done: done, cleanupFailed: failed.Load, close: func() { cancel(); <-done }, stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{UpBytes: up.Load(), DownBytes: down.Load()} }}
+	return &webSession{systemDNS: dns, systemRoutes: len(p.routes), route: webRoute{servers: p.dns}, done: done, cleanupFailed: failed.Load, close: func() { cancel(); <-done }, stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{UpBytes: up.Load(), DownBytes: down.Load()} }}
 }

@@ -28,6 +28,7 @@ const (
 
 type webSession struct {
 	systemRoutes  int
+	systemDNS     *systemDNSStats
 	cleanupFailed func() bool
 	stats         func() engine.VPNBridgeStats
 	route         webRoute

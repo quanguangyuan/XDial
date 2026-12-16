@@ -67,10 +67,12 @@ func (d *loginDialog) launchSystem() {
 	}
 	d.finished = true
 	d.showSession(true)
-	for _, i := range []uintptr{loginSystem, formSave, loginServer} {
+	for _, i := range []uintptr{loginSystem, formSave, loginServer, loginServerTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
 	}
 	ui.label(loginHeading, "系统 VPN")
+	ui.label(loginElapsed, "此窗口用于停止本次连接")
+	ui.label(loginTraffic, "请在授权后的窗口输入账号密码")
 	ui.label(loginStatus, "请在系统 VPN 窗口完成登录。关闭任一窗口均会断开。")
 	ui.label(formCancel, "停止")
 }
@@ -84,7 +86,8 @@ func (d *loginDialog) pollSystem() {
 	if result, _ := windows.WaitForSingleObject(s.proc, 0); result != windows.WAIT_OBJECT_0 {
 		if !d.closing {
 			if ready, _ := windows.WaitForSingleObject(s.ready, 0); ready == windows.WAIT_OBJECT_0 {
-				ui.label(loginStatus, "连接详情和实时状态请查看系统 VPN 窗口。")
+				ui.label(loginTraffic, "连接详情和实时状态请查看系统 VPN 窗口。")
+				ui.label(loginStatus, "用完请点“停止”，等待临时网卡和路由撤销。")
 			}
 		}
 		return

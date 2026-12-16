@@ -11,7 +11,13 @@ import (
 	"sslcon/session"
 )
 
-var errSystemPlan = errors.New("没有可安全接入的内网路由或 DNS，请检查网关分流和本地网段冲突。")
+var (
+	errSystemPlan     = errors.New("网关的地址、MTU 或分流格式不受支持，已停止接入。")
+	errSystemDynamic  = errors.New("此网关要求按域名动态分流。系统 VPN 暂不支持，已停止接入。")
+	errSystemConflict = errors.New("网关分配的地址与本机已有路由冲突。请检查本地网络或其他 VPN。")
+	errSystemScope    = errors.New("排除本地和保留网段后，没有可用的私有 IPv4 路由。")
+	errSystemDNS      = errors.New("可用内网范围内没有 VPN DNS。请核对网关下发的 DNS 和分流范围。")
+)
 
 type systemPlan struct {
 	local   netip.Addr
@@ -42,8 +48,11 @@ func splitNetwork(s string) (netip.Prefix, error) {
 // outside the tunnel. Never treat a malformed include as a full tunnel.
 func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Prefix) (systemPlan, error) {
 	var empty systemPlan
+	if s.DynamicSplitTunneling {
+		return empty, errSystemDynamic
+	}
 	local, err := netip.ParseAddr(s.VPNAddress)
-	if err != nil || !local.Is4() || !local.IsPrivate() || !gateway.IsValid() || local == gateway || s.MTU < 576 || s.MTU > 1500 || s.DynamicSplitTunneling || len(s.SplitInclude)+len(s.SplitExclude) > 512 {
+	if err != nil || !local.Is4() || !local.IsPrivate() || !gateway.IsValid() || local == gateway || s.MTU < 576 || s.MTU > 1500 || len(s.SplitInclude)+len(s.SplitExclude) > 512 {
 		return empty, errSystemPlan
 	}
 	var b netipx.IPSetBuilder
@@ -80,7 +89,7 @@ func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Pre
 			continue
 		}
 		if p.Contains(local) {
-			return empty, errSystemPlan
+			return empty, errSystemConflict
 		}
 		b.RemovePrefix(p.Masked())
 	}
@@ -93,7 +102,10 @@ func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Pre
 		return empty, errSystemPlan
 	}
 	plan := systemPlan{local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
-	if len(plan.routes) == 0 || len(plan.routes) > 512 {
+	if len(plan.routes) == 0 {
+		return empty, errSystemScope
+	}
+	if len(plan.routes) > 512 {
 		return empty, errSystemPlan
 	}
 	seen := map[netip.Addr]bool{}
@@ -108,7 +120,7 @@ func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Pre
 		}
 	}
 	if len(plan.dns) == 0 {
-		return empty, errSystemPlan
+		return empty, errSystemDNS
 	}
 	return plan, nil
 }

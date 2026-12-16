@@ -123,7 +123,7 @@ func (a *systemAdapter) close() error {
 }
 
 func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
-	failed := loginResult{status: errSystemPlan.Error()}
+	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
 		return failed
@@ -133,7 +133,10 @@ func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr)
 		existing = append(existing, row.DestinationPrefix.Prefix())
 	}
 	p, err := planSystem(s, gateway, existing)
-	if err != nil || ctx.Err() != nil {
+	if err != nil {
+		return loginResult{status: err.Error()}
+	}
+	if ctx.Err() != nil {
 		return failed
 	}
 	name := "XDial-" + rand.Text()[:18]
@@ -192,5 +195,5 @@ func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr)
 			}
 		}
 	}()
-	return loginResult{status: "可在常用浏览器打开内网网址。保持此窗口打开，点断开结束连接。", session: w}
+	return loginResult{status: "请用常用浏览器打开内网完整域名。若打不开且无查询，请检查浏览器安全 DNS 和代理。", session: w}
 }

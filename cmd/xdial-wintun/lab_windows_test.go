@@ -24,8 +24,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -43,7 +45,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"system-vpn", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "system-browser", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -56,7 +58,7 @@ func TestWintunLab(t *testing.T) {
 	}
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
-	if os.Getenv("XDIAL_LAB_CHILD") == "system-vpn" {
+	if os.Getenv("XDIAL_LAB_CHILD") == "system-browser" || os.Getenv("XDIAL_LAB_CHILD") == "system-vpn" {
 		testSystemVPN(t, baseline)
 		return
 	}
@@ -698,6 +700,14 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if routeIndex(t, target) == 0 || w.systemRoutes != 1 || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
 		t.Fatal("missing route or DNS")
 	}
+	if os.Getenv("XDIAL_LAB_CHILD") == "system-browser" {
+		checkSystemBrowser(t, w, target.Addr())
+		w.close()
+		if w.cleanupFailed() || !routeAvailable(target) || calls.Load() != 3 {
+			t.Fatal("browser cleanup or authentication count")
+		}
+		return
+	}
 	client := dns.Client{Net: "udp4", Timeout: 3 * time.Second}
 	for i, name := range []string{"app.example.com.", "target.example.com."} {
 		answer, _, err := client.Exchange(new(dns.Msg).SetQuestion(name, dns.TypeA), net.JoinHostPort(w.route.servers[0].String(), "53"))
@@ -729,9 +739,44 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if e != nil || string(data) != "hello" || calls.Load() != 3 || w.stats().UpBytes == 0 || w.stats().DownBytes == 0 {
 		t.Fatal("missing tunnel response or extra login")
 	}
+	if w.systemDNS.queries.Load() < 2 || w.systemDNS.replies.Load() < 2 {
+		t.Fatal("missing tunnel DNS counters")
+	}
 	w.close()
 	if w.cleanupFailed() || !routeAvailable(target) {
 		t.Fatal("system cleanup unverified")
 	}
 	t.Log("system VPN OS UDP DNS and TCP HTTPS verified, adapter and route removed")
+}
+
+// Ask Winsock to choose its DNS server, then let Edge resolve a different
+// synthetic name. No proxy, resolver mapping, custom root or user profile.
+func checkSystemBrowser(t *testing.T, w *webSession, want netip.Addr) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted Windows lab only")
+	}
+	before := w.systemDNS.replies.Load()
+	var result *syscall.AddrinfoW
+	if err := syscall.GetAddrInfoW(wide("resolver.xdial.test."), nil, &syscall.AddrinfoW{Family: windows.AF_INET, Socktype: windows.SOCK_STREAM}, &result); err != nil {
+		t.Fatal("Winsock DNS lookup failed", err)
+	}
+	defer syscall.FreeAddrInfoW(result)
+	if result == nil || result.Addr == nil || result.Family != windows.AF_INET || result.Addrlen < 16 || netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(result.Addr)).Addr) != want || w.systemDNS.replies.Load() <= before {
+		t.Fatal("Winsock did not use tunnel DNS")
+	}
+	t.Log("Winsock selected tunnel DNS for synthetic name")
+	exe := edgePath()
+	if exe == "" {
+		t.Fatal("Edge unavailable for system VPN check")
+	}
+	before = w.systemDNS.replies.Load()
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--user-data-dir="+t.TempDir(), "--no-first-run", "--disable-background-networking", "--headless", "--dump-dom", "http://browser.xdial.test:8080/page")
+	cmd.WaitDelay = 3 * time.Second
+	out, err := cmd.Output()
+	if err != nil || !bytes.Contains(out, []byte("<p>xdial-system-page-loaded</p>")) || w.systemDNS.replies.Load() <= before {
+		t.Fatal("Edge DNS or synthetic page not verified", err)
+	}
+	t.Log("Edge resolved a second name and loaded the synthetic HTTP page via Wintun")
 }
