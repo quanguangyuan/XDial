@@ -113,7 +113,7 @@ func (e *systemPlanIssue) details() [4]string {
 func (e *systemPlanIssue) advice() string {
 	switch {
 	case e.reasons&outsideScene != 0:
-		return "请在 F6 核对当前场景的 VPN 网段及顺序，范围需覆盖 VPN DNS。"
+		return "请在 F6 核对本次所选场景的 VPN 网段及顺序，范围需覆盖 VPN DNS。"
 	case e.reasons&existingRoute != 0:
 		return "请核对本机网络或其他 VPN 的重叠网段。已有路由保持不变。"
 	case e.reasons&outsideInclude != 0 && e.scoped && e.cause == errSystemScope:

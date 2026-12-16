@@ -44,7 +44,7 @@ func TestSystemCoverage(t *testing.T) {
 		}
 	}
 	for input, want := range map[string]string{
-		"10.8.0.53": "已接入", "10.8.0.2": "分配给本机", "10.8.0.1": "服务器", "10.8.1.53": "当前场景", "10.8.0.200": "范围不含", "10.8.0.104": "明确排除", "10.8.0.64": "已有的路由", "203.0.113.1": "私有 IPv4", "": "仅本地匹配", "10.8.0.5:80": "完整", "example.invalid": "完整", "::ffff:10.8.0.53": "完整", "10.8.0.0/24": "部分接入",
+		"10.8.0.53": "已接入", "10.8.0.2": "分配给本机", "10.8.0.1": "服务器", "10.8.1.53": "本次所选场景", "10.8.0.200": "范围不含", "10.8.0.104": "明确排除", "10.8.0.64": "已有的路由", "203.0.113.1": "私有 IPv4", "": "仅本地匹配", "10.8.0.5:80": "完整", "example.invalid": "完整", "::ffff:10.8.0.53": "完整", "10.8.0.0/24": "部分接入",
 	} {
 		if got := p.explainTarget(input); !strings.Contains(got, want) {
 			t.Fatal(input, got)
@@ -119,6 +119,20 @@ func TestSystemCIDRQueryValidation(t *testing.T) {
 		got := p.explainTarget(input)
 		if !strings.Contains(got, want) || got != preview.explain(input) {
 			t.Error(input, got)
+		}
+	}
+}
+
+func TestSystemCoverageMatchingRoutes(t *testing.T) {
+	p := coverageFixture(t, true)
+	for query, want := range map[string]string{
+		"": p.routeList(), "10.8.0.53": "10.8.0.32/27", " 10.8.0.48/28 ": "10.8.0.32/27",
+		"10.8.0.64/26": "10.8.0.80/28", "10.8.0.0/24": p.routeList(),
+		"10.8.0.64": "没有匹配的接入路由。", "10.8.1.0/24": "没有匹配的接入路由。",
+		"10.8.0.53/24": "", "example.invalid": "", "::ffff:10.8.0.53": "", "10.0.0.0/7": "",
+	} {
+		if got := p.matchingRoutes(query); got != want {
+			t.Errorf("%s: got %q want %q", query, got, want)
 		}
 	}
 }

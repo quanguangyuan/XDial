@@ -1,0 +1,81 @@
+package main
+
+import (
+	"encoding/json"
+	"net/netip"
+	"testing"
+
+	"github.com/kafeifei/xdial/core/config"
+	"sslcon/session"
+)
+
+// A filtered, identically named second scene must select a different VPN
+// and a different /32, even though both scenes have one candidate address.
+func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix) string {
+	t.Helper()
+	p := scopedFixture()
+	p.RuleSets[0].CIDRs = []string{other.String()}
+	p.RuleSets[1].CIDRs = []string{target.String()}
+	p.Scenarios[0].Name = "Office"
+	p.Scenarios[0].DefaultLineID = "direct"
+	p.Scenarios[0].Bindings = []config.RuleBinding{{RuleSetID: "first", LineID: "one"}}
+	p.Lines = append(p.Lines, config.Line{ID: "two", Name: "Temporary", Type: config.LineTypeVPN, Enabled: true, VPNServer: endpoint})
+	p.Scenarios = append(p.Scenarios, config.Scenario{ID: "alternate", Name: "Office", DefaultLineID: "direct", Bindings: []config.RuleBinding{{RuleSetID: "second", LineID: "two"}}})
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := config.NewProfileLibrary(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.automatic = true
+	before := c.systemSelection(false)
+	rows := filterNumberedRows(c.settingsRows(settingsScenes), "#2", nil, false)
+	if len(rows) != 1 {
+		t.Fatal("missing alternate row")
+	}
+	r, err := c.reviewSceneLogin(rows[0], lib)
+	if err != nil || !r.once || !r.permits(r.selection, true) || r.permits(r.selection, false) || r.selection.line != "two" || r.selection.server != endpoint {
+		t.Fatal("wrong F10 review", err)
+	}
+	pair, err := r.checkedScene(c, rows[0], lib)
+	if err != nil || pair.changes == nil || pair.changes.view("").added != target.String() || pair.changes.view("").removed != other.String() {
+		t.Fatal("review differs from preview", err)
+	}
+	if !c.automatic || before != c.systemSelection(false) || before.line != "one" || c.checkSnapshot(lib) != nil {
+		t.Fatal("changed saved scenario")
+	}
+	return r.payload
+}
+
+func TestSystemOneSessionPayload(t *testing.T) {
+	target := netip.MustParsePrefix("10.253.255.241/32")
+	other := netip.MustParsePrefix("10.253.255.242/32")
+	const endpoint = "127.0.0.1:8443"
+	record, err := encodeGateway(oneSessionPayload(t, endpoint, target, other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := record.decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, scope, err := parseGateway(raw)
+	if err != nil || host != endpoint || len(scope) != 1 || scope[0] != target {
+		t.Fatal("worker received wrong scope", err)
+	}
+	s := &session.ConnSession{MTU: 1399, VPNAddress: "10.253.255.240", DNS: []string{other.Addr().String(), target.Addr().String()}, SplitInclude: []string{"10.253.255.240/29"}}
+	plan, err := planSystemScope(s, netip.MustParseAddr("127.0.0.1"), nil, scope)
+	if err != nil || len(plan.dns) != 1 || plan.dns[0] != target.Addr() || plan.routeList() != target.String() || plan.excludedBy(other.Addr()) != outsideScene {
+		t.Fatal("unexpected route or DNS scope", err)
+	}
+	s.DNS = s.DNS[:1]
+	if _, err = planSystemScope(s, netip.MustParseAddr("127.0.0.1"), nil, scope); err == nil {
+		t.Fatal("accepted DNS outside the selected scene")
+	}
+}

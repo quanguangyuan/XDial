@@ -46,7 +46,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"system-vpn", "system-browser", "system-scene", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "system-browser", "system-scene", "system-once", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -60,7 +60,7 @@ func TestWintunLab(t *testing.T) {
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
 	switch os.Getenv("XDIAL_LAB_CHILD") {
-	case "system-browser", "system-vpn", "system-scene", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict":
+	case "system-browser", "system-vpn", "system-scene", "system-once", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict":
 		testSystemVPN(t, baseline)
 		return
 	}
@@ -705,6 +705,12 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 			include = "10.253.255.240/255.255.255.248"
 		}
 	}
+	if mode == "system-once" {
+		if !routeAvailable(other) {
+			t.Fatal("existing alternate test route")
+		}
+		include = "10.253.255.240/255.255.255.248"
+	}
 	if mode == "system-scene" {
 		include = "10.253.255.240/255.255.255.248"
 		p := scopedFixture()
@@ -731,7 +737,30 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 			})
 		}
 	}
-	result := connectTunnel(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password", open)
+	endpoint := srv.Listener.Addr().String()
+	if mode == "system-once" {
+		// Exercise the tray's mapped record without launching a worker. Only the
+		// ephemeral loopback listener may be used for this synthetic connection.
+		payload := oneSessionPayload(t, endpoint, target, other)
+		var sender traySession
+		defer sender.close()
+		id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
+		if args, err := sender.systemArgs(id, payload); err != nil || args != "-system-line-worker "+id {
+			t.Fatal("F10 gateway handoff", err)
+		}
+		raw, err := readGateway(id)
+		sender.releaseGateway()
+		if err != nil || raw != payload {
+			t.Fatal("changed gateway record", err)
+		}
+		host, scope, err := parseGateway(raw)
+		if err != nil || host != endpoint || len(scope) != 1 || scope[0] != target {
+			t.Fatal("unexpected temporary scene scope", err)
+		}
+		endpoint = host
+		open = systemWithScope(scope)
+	}
+	result := connectTunnel(t.Context(), endpoint, "synthetic", "test-password", open)
 	if mode == "system-no-route" || mode == "system-no-dns" {
 		if result.session != nil {
 			result.session.close()
@@ -757,8 +786,11 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	}
 	defer w.close()
 	checkDefaults(t, baseline, "system VPN active")
-	if routeIndex(t, target) == 0 || w.systemPlan == nil || len(w.systemPlan.routes) != 1 || w.systemPlan.routes[0] != target || w.systemPlan.coverage.scoped != (mode == "system-scene") || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
+	if routeIndex(t, target) == 0 || w.systemPlan == nil || len(w.systemPlan.routes) != 1 || w.systemPlan.routes[0] != target || w.systemPlan.coverage.scoped != (mode == "system-scene" || mode == "system-once") || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
 		t.Fatal("missing route or DNS")
+	}
+	if mode == "system-once" && (!routeAvailable(other) || w.systemPlan.excludedBy(other.Addr()) != outsideScene || w.systemPlan.matchingRoutes("10.253.255.240/29") != target.String()) {
+		t.Fatal("saved scene route captured")
 	}
 	if mode == "system-peer-close" || mode == "system-conflict" {
 		want := errSystemOverlap
@@ -829,6 +861,12 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	w.close()
 	if w.cleanupFailed() || !routeAvailable(target) {
 		t.Fatal("system cleanup unverified")
+	}
+	if mode == "system-once" {
+		if !routeAvailable(other) || calls.Load() != 3 {
+			t.Fatal("unexpected residual route or extra authentication")
+		}
+		t.Log("F10 temporary scene mapping verified, saved scene route excluded")
 	}
 	t.Log("system VPN OS UDP DNS and TCP HTTPS verified, adapter and route removed")
 }

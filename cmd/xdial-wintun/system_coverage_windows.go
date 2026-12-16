@@ -33,7 +33,6 @@ func (d *loginDialog) showCoverage(open bool) {
 		ui.label(loginHeading, "接入范围 · "+plan.coverage.mode())
 		ui.label(loginCoverage, "返回连接状态")
 		ui.label(loginCoverageSummary, plan.coverageSummary())
-		ui.label(loginPrefixes, plan.routeList())
 		ui.send(loginTarget, 0xc5, 64, 0) // EM_SETLIMITTEXT
 	} else {
 		ui.label(loginHeading, d.systemHeading())
@@ -63,15 +62,13 @@ func (d *loginDialog) updateTarget() {
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
 	plan := d.activePlan()
-	if plan == nil {
-		ui.label(loginTargetResult, "")
-		return
-	}
 	input, ok := formText(ui.ctrl(loginTarget))
-	if !ok {
+	if plan == nil || !ok {
+		ui.label(loginPrefixes, "")
 		ui.label(loginTargetResult, "")
 		return
 	}
+	ui.label(loginPrefixes, plan.matchingRoutes(input))
 	ui.label(loginTargetResult, plan.explainTarget(input))
 }
 

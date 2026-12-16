@@ -140,6 +140,12 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		if v, ok := formText(ui.ctrl(loginPrefixes)); !ok || v != plan.routeList() {
 			t.Fatal("wrong list")
 		}
+		for _, tc := range []struct{ input, want string }{{"10.8.0.53", "10.8.0.32/27"}, {"10.8.0.64/26", "10.8.0.80/28"}, {"10.8.0.53/24", ""}, {"", plan.routeList()}} {
+			ui.label(loginTarget, tc.input)
+			if got, ok := formText(ui.ctrl(loginPrefixes)); !ok || got != tc.want {
+				t.Fatal("wrong filtered routes", got)
+			}
+		}
 		ui.label(loginTarget, "10.8.0.64")
 		if v, _ := formText(ui.ctrl(loginTargetResult)); !strings.Contains(v, "已有的路由") {
 			t.Fatal(v)

@@ -42,6 +42,34 @@ func (p systemPlan) routeList() string {
 	return prefixList(p.routes)
 }
 
+// Keep the installed prefix intact even when a query covers only part of it.
+// The coverage counts, in contrast, refer only to addresses inside the query.
+func (p systemPlan) matchingRoutes(input string) string {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return p.routeList()
+	}
+	var target netip.Prefix
+	if strings.Contains(input, "/") {
+		target, _ = queryPrefix(input)
+	} else if addr, err := netip.ParseAddr(input); err == nil && addr.Is4() && addr.IsPrivate() {
+		target = netip.PrefixFrom(addr, 32)
+	}
+	if !target.IsValid() {
+		return ""
+	}
+	var matches []netip.Prefix
+	for _, route := range p.routes {
+		if route.Overlaps(target) {
+			matches = append(matches, route)
+		}
+	}
+	if len(matches) == 0 {
+		return "没有匹配的接入路由。"
+	}
+	return prefixList(matches)
+}
+
 // Use the same canonical RFC 1918 boundary as the route builder. Never
 // silently widen a host with a mask into the surrounding network.
 func queryPrefix(input string) (netip.Prefix, string) {
@@ -109,7 +137,7 @@ func (p systemPlan) explainPrefix(target netip.Prefix) string {
 func (p systemPlan) explainTarget(input string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return "输入 IPv4 或网段（如 10.1.2.0/24）。仅本地匹配，不测试连通性。"
+		return "输入 IPv4 或网段筛选路由，清空可查看全部。仅本地匹配，不测试连通性。"
 	}
 	if strings.Contains(input, "/") {
 		target, hint := queryPrefix(input)
@@ -126,7 +154,7 @@ func (p systemPlan) explainTarget(input string) string {
 	case outsidePrivate:
 		return "未接入 · 仅支持私有 IPv4 地址。"
 	case outsideScene:
-		return "未接入 · 当前场景未将此地址分配给该 VPN。"
+		return "未接入 · 本次所选场景未将此地址分配给该 VPN。"
 	case outsideInclude:
 		return "未接入 · 网关下发的接入范围不含此地址。"
 	case gatewayExcluded:
