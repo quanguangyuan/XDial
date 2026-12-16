@@ -152,7 +152,7 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 			plan.dns = append(plan.dns, a)
 			seen[a] = true
 		}
-		if len(plan.dns) == 3 {
+		if len(plan.dns) == maxSystemDNS {
 			break
 		}
 	}

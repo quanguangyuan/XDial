@@ -37,6 +37,8 @@ const (
 	loginTarget
 	loginTargetResult
 	loginReturn
+	loginDNS
+	loginDNSDetails
 )
 
 // Only the single-host worker returns input to its caller.
@@ -51,6 +53,7 @@ type loginDialog struct {
 	scoped          bool
 	settingsEntry   *settingsLoginReview // settings review only, never a credential form
 	viewingCoverage bool
+	viewingDNS      bool
 	check           *sceneCheckDialog
 	server          string
 	selection       systemSelection
@@ -132,6 +135,8 @@ func (d *loginDialog) template() []uint16 {
 	}
 	if d.system != nil {
 		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
+		b.item(0x80, loginDNS, tab, 184, 182, 68, 20, "VPN DNS")
+		b.item(0x82, loginDNSDetails, 0x80, 14, 34, 238, 144, "")
 		b.item(0x82, loginCoverageSummary, 0x80, 14, 34, 238, 33, "")
 		b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 68, 238, 54, "") // read-only multiline, vertical scroll
 		b.item(0x82, loginTargetTitle, 0x80, 14, 131, 68, 14, "IPv4 或网段")
@@ -320,7 +325,7 @@ func (d *loginDialog) showSession(connected bool) {
 	show(connected, loginElapsed, loginTraffic, loginConnections, loginFailures)
 	if d.system != nil {
 		show(connected && d.web != nil && d.web.systemPlan != nil, loginCoverage)
-		show(false, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult)
+		show(false, loginDNS, loginDNSDetails, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult)
 	}
 }
 
@@ -356,6 +361,9 @@ func (d *loginDialog) refreshSession(now time.Time) {
 			ui.label(loginConnections, fmt.Sprintf("%s · 已接入 %d 条路由", p.coverage.mode(), len(p.routes)))
 		}
 		ui.label(loginFailures, d.web.systemDNS.summary())
+		if d.viewingDNS {
+			d.refreshDNS()
+		}
 		return
 	}
 	if d.edge == nil {
@@ -582,6 +590,8 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			return 1
 		}
 		switch w & 0xffff {
+		case loginDNS:
+			d.showDNS(!d.viewingDNS)
 		case loginCoverage:
 			d.showCoverage(!d.viewingCoverage)
 		case loginSystem:

@@ -11,10 +11,13 @@ import (
 )
 
 func TestSystemDNSCounters(t *testing.T) {
-	s := &session.ConnSession{VPNAddress: "10.0.0.9", MTU: 1399, DNS: []string{"10.0.0.53"}}
+	s := &session.ConnSession{VPNAddress: "10.0.0.9", MTU: 1399, DNS: []string{"10.0.0.53", "10.0.0.53", "10.0.0.9", "10.0.0.17", "10.0.0.129", "10.0.0.222"}}
 	p, err := planSystem(s, netip.MustParseAddr("127.0.0.1"), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(p.dns) != 3 || p.dns[1].String() != "10.0.0.17" {
+		t.Fatal("resolver ordering")
 	}
 	var m systemDNSStats
 	if !strings.Contains(m.summary(), "尚未") {
@@ -64,6 +67,30 @@ func TestSystemDNSCounters(t *testing.T) {
 	}
 	if m.queries.Load() != 1 || m.replies.Load() != 2 || m.failures.Load() != 1 || !strings.Contains(m.summary(), "错误 1") {
 		t.Fatal(m.summary())
+	}
+	for _, addr := range []string{"10.0.0.17", "10.0.0.222"} {
+		ip := netip.MustParseAddr(addr)
+		q, r := packet(false), packet(true)
+		copy(q[16:20], ip.AsSlice())
+		copy(r[12:16], ip.AsSlice())
+		observe(q, false)
+		observe(r, true)
+	}
+	got := m.details(p)
+	for _, want := range []string{
+		"DNS 1　10.0.0.53 → 10.0.0.32/27\r\n查询 1 · 回复 2 · 错误 1",
+		"DNS 2　10.0.0.17 → 10.0.0.16/28\r\n查询 1 · 回复 1 · 错误 0",
+		"DNS 3　10.0.0.129 → 10.0.0.128/25\r\n查询 0 · 回复 0 · 错误 0",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatal(got)
+		}
+	}
+	if strings.Contains(got, "10.0.0.222") || m.queries.Load() != 2 || m.replies.Load() != 3 || m.failures.Load() != 1 {
+		t.Fatal("counted unconfigured resolver")
+	}
+	if strings.Contains(new(systemDNSStats).details(p), "查询 1") {
+		t.Fatal("counter carried to next session")
 	}
 }
 

@@ -120,13 +120,13 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
 		return style&0x10000000 != 0
 	}
-	if visible(loginCoverage) || visible(loginTarget) {
+	if visible(loginCoverage) || visible(loginTarget) || visible(loginDNS) || visible(loginDNSDetails) {
 		t.Fatal("route controls before login")
 	}
 	plan := coverageFixture(t, true)
 	done := make(chan struct{})
 	closed := 0
-	d.web = &webSession{systemPlan: &plan, done: done, close: func() { closed++ }}
+	d.web = &webSession{systemPlan: &plan, systemDNS: new(systemDNSStats), done: done, close: func() { closed++ }}
 	d.scoped = true
 	d.showSession(true)
 	if !visible(loginCoverage) || visible(loginTarget) {
@@ -158,13 +158,34 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		if v, ok := formText(ui.ctrl(loginTargetResult)); !ok || !strings.Contains(v, "部分接入 · 78 / 256") || !strings.Contains(v, "网关范围外 128") {
 			t.Fatal(v)
 		}
+		loginProc(h, 0x111, loginDNS, ui.ctrl(loginDNS))
+		if !d.viewingDNS || !visible(loginDNSDetails) || visible(loginTarget) || visible(loginPrefixes) || !visible(formCancel) {
+			t.Fatal("DNS details layout")
+		}
+		d.web.systemDNS.byServer[0].queries.Add(1)
+		d.refreshDNS()
+		if v, ok := formText(ui.ctrl(loginDNSDetails)); !ok || v != d.web.systemDNS.details(plan) || !strings.Contains(v, "10.8.0.53 → 10.8.0.32/27") {
+			t.Fatal("DNS route mismatch")
+		}
 		if i == 0 {
+			loginProc(h, 0x111, loginDNS, ui.ctrl(loginDNS))
+			if v, _ := formText(ui.ctrl(loginTarget)); v != "10.8.0.0/24" || d.viewingDNS || !visible(loginTarget) {
+				t.Fatal("lost route filter")
+			}
+			if v, _ := formText(ui.ctrl(loginDNSDetails)); v != "" {
+				t.Fatal("retained DNS")
+			}
+			d.showDNS(true)
 			d.showCoverage(false)
 			if !visible(loginTraffic) || visible(loginTarget) || visible(loginPassword) {
 				t.Fatal("return to status")
 			}
 		} else {
 			close(done)
+			d.refreshDNS()
+			if v, _ := formText(ui.ctrl(loginDNSDetails)); v != "" {
+				t.Fatal("stale DNS")
+			}
 			d.updateTarget()
 			if v, _ := formText(ui.ctrl(loginTargetResult)); v != "" {
 				t.Fatal("stale query")
@@ -176,7 +197,7 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 				t.Fatal("stale details after disconnect")
 			}
 		}
-		for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTarget, loginTargetResult} {
+		for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTarget, loginTargetResult, loginDNSDetails} {
 			if v, ok := formText(ui.ctrl(id)); !ok || v != "" || visible(id) {
 				t.Fatal("retained address or query", id)
 			}

@@ -855,6 +855,9 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if e != nil || string(data) != "hello" || calls.Load() != 3 || w.stats().UpBytes == 0 || w.stats().DownBytes == 0 {
 		t.Fatal("missing tunnel response or extra login")
 	}
+	if w.systemDNS.byServer[0].queries.Load() < 2 || w.systemDNS.byServer[0].replies.Load() < 2 || !strings.Contains(w.systemDNS.details(*w.systemPlan), target.Addr().String()+" → "+target.String()) {
+		t.Fatal("missing DNS server counters or route")
+	}
 	if w.systemDNS.queries.Load() < 2 || w.systemDNS.replies.Load() < 2 {
 		t.Fatal("missing tunnel DNS counters")
 	}

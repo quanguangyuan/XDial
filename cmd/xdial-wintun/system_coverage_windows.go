@@ -39,6 +39,11 @@ func (d *loginDialog) showCoverage(open bool) {
 		ui.label(loginCoverage, "接入范围…")
 	}
 	d.viewingCoverage = open
+	d.viewingDNS = false
+	ui.label(loginDNS, "VPN DNS")
+	ui.label(loginDNSDetails, "")
+	user32.NewProc("ShowWindow").Call(ui.ctrl(loginDNSDetails), 0)
+	user32.NewProc("ShowWindow").Call(ui.ctrl(loginDNS), details)
 	for _, id := range []uintptr{loginServerTitle, loginServer, loginElapsed, loginTraffic, loginConnections, loginFailures, loginStatus} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(id), stats)
 	}
@@ -54,6 +59,46 @@ func (d *loginDialog) showCoverage(open bool) {
 	} else if !d.closing {
 		user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
 	}
+}
+
+// Keep the route filter while switching pages. DNS addresses live only
+// in the authorized worker's visible detail control.
+func (d *loginDialog) showDNS(open bool) {
+	if !d.viewingCoverage || d.viewingDNS == open {
+		return
+	}
+	plan := d.activePlan()
+	if plan == nil {
+		return
+	}
+	ui := settingsDialog{hwnd: d.hwnd}
+	d.viewingDNS = open
+	var dns, routes uintptr = 0, 5
+	if open {
+		dns, routes = 5, 0
+		ui.label(loginHeading, "本次 VPN DNS")
+		ui.label(loginDNS, "返回路由")
+		d.refreshDNS()
+	} else {
+		ui.label(loginHeading, "接入范围 · "+plan.coverage.mode())
+		ui.label(loginDNS, "VPN DNS")
+		ui.label(loginDNSDetails, "")
+		d.updateTarget()
+	}
+	for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult} {
+		user32.NewProc("ShowWindow").Call(ui.ctrl(id), routes)
+	}
+	user32.NewProc("ShowWindow").Call(ui.ctrl(loginDNSDetails), dns)
+}
+
+func (d *loginDialog) refreshDNS() {
+	ui := settingsDialog{hwnd: d.hwnd}
+	plan := d.activePlan()
+	if !d.viewingDNS || plan == nil {
+		ui.label(loginDNSDetails, "")
+		return
+	}
+	ui.label(loginDNSDetails, d.web.systemDNS.details(*plan))
 }
 
 func (d *loginDialog) updateTarget() {
