@@ -58,14 +58,14 @@ func changeMappingOutlets(c catalog, r ruleRow, source memberChoice, menu func([
 	target := lines[i]
 	reviewOutletBatch(c.ruleOutletOptions(uses, target), current, menu, search, save, func(ids []string) (catalogEdit, bool) {
 		var e catalogEdit
-		var pages []string
+		var review outletReview
 		var ok bool
 		if source.id != "" {
-			e, pages, ok = c.lineOutletDraft(source, target, ids)
+			e, review, ok = c.lineOutletDraft(source, target, ids)
 		} else {
-			e, pages, ok = c.ruleOutletDraft(r, uses, target, ids)
+			e, review, ok = c.ruleOutletDraft(r, uses, target, ids)
 		}
-		return e, ok && reviewOutletPages(pages, len(ids), len(e.sceneBindings), target, current, menu, notify)
+		return e, ok && reviewOutletPages(review, len(ids), len(e.sceneBindings), target, current, menu, notify)
 	})
 }
 
@@ -106,9 +106,9 @@ func reviewOutletBatch(opts memberOptions, current func() bool, menu func([]menu
 	}
 }
 
-func reviewOutletPages(pages []string, count, scenes int, target memberChoice, current func() bool, menu func([]menuItem) int, notify func(string, string, uintptr) bool) bool {
-	summary := fmt.Sprintf("将 %d 个场景的 %d 条映射改用 F3 #%d · %s。\n保留条件、顺序和默认出口，不切换场景或连接。\n确认全部保存？选“否”返回改选。", scenes, count, target.ordinal, reviewLabel(target.label))
-	return reviewChangePages(pages, fmt.Sprintf("%d 个场景、%d 条映射", scenes, count), "确认跨场景更换出口", summary, current, menu, notify)
+func reviewOutletPages(review outletReview, count, scenes int, target memberChoice, current func() bool, menu func([]menuItem) int, notify func(string, string, uintptr) bool) bool {
+	summary := fmt.Sprintf("将 %d 个场景的 %d 条映射改用 F3 #%d · %s。\n%s\n保留条件、顺序和默认出口，不切换场景或连接。\n确认全部保存？选“否”返回改选。", scenes, count, target.ordinal, reviewLabel(target.label), review.summary())
+	return reviewChangePages(review.pages, fmt.Sprintf("%d 个场景、%d 条映射", scenes, count), "确认跨场景更换出口", summary, current, menu, notify)
 }
 
 func reviewChangePages(pages []string, total, title, summary string, current func() bool, menu func([]menuItem) int, notify func(string, string, uintptr) bool) bool {

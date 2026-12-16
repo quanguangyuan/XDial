@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRuleBrowserOutletsWindows(t *testing.T) {
 	saved := tray
@@ -51,7 +54,7 @@ func TestRuleBrowserPageReviewWindows(t *testing.T) {
 	} {
 		current := true
 		step, confirmed := 0, 0
-		ok := reviewOutletPages([]string{"a", "b", "c"}, 9, 3, memberChoice{ordinal: 1}, func() bool { return current }, func(items []menuItem) int {
+		ok := reviewOutletPages(outletReview{pages: []string{"a", "b", "c"}, unchanged: []int{1, 2, 3}}, 9, 3, memberChoice{ordinal: 1}, func() bool { return current }, func(items []menuItem) int {
 			if step >= len(tc.steps) {
 				t.Fatal("extra step")
 			}
@@ -61,7 +64,13 @@ func TestRuleBrowserPageReviewWindows(t *testing.T) {
 				current = false
 			}
 			return i
-		}, func(string, string, uintptr) bool { confirmed++; return true })
+		}, func(_, body string, _ uintptr) bool {
+			if !strings.Contains(body, "选择不变 3 个 · #1 #2 #3") {
+				t.Fatal(body)
+			}
+			confirmed++
+			return true
+		})
 		if ok != tc.save || (confirmed == 1) != tc.save || step != len(tc.steps) {
 			t.Fatal(tc, step, confirmed)
 		}

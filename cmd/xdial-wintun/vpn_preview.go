@@ -202,6 +202,10 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	return c.formatVPNPreview(e, change), true
+}
+
+func (c catalog) formatVPNPreview(e catalogEdit, change vpnChange) string {
 	before, next := change.before.lineID, change.after.lineID
 	label := func(id string) string {
 		for i, l := range c.lines {
@@ -232,7 +236,7 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 		if next != "" && !c.line(next).usable() {
 			candidate += "（当前无法拨号）"
 		}
-		return fmt.Sprintf("当前场景　%s\n当前单目标 VPN　%s\n新场景单目标 VPN　%s\n\n保存后%s，%s。不会发起连接。确认新建？", active, label(current.vpnID), candidate, action, automatic), true
+		return fmt.Sprintf("当前场景　%s\n当前单目标 VPN　%s\n新场景单目标 VPN　%s\n\n保存后%s，%s。不会发起连接。确认新建？", active, label(current.vpnID), candidate, action, automatic)
 	}
 	status := "单目标 VPN 将改变"
 	if next == "" {
@@ -257,5 +261,5 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 	if next != "" && !c.line(next).usable() {
 		status += "\n保存后的单目标 VPN 当前无法拨号"
 	}
-	return fmt.Sprintf("%s\n当前配置　%s\n保存后　　%s\n\n仅保存配置，不切换场景或发起连接。确认保存？", status, label(before), label(next)), true
+	return fmt.Sprintf("%s\n当前配置　%s\n保存后　　%s\n\n仅保存配置，不切换场景或发起连接。确认保存？", status, label(before), label(next))
 }

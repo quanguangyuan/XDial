@@ -101,7 +101,7 @@ func TestLineBrowserMigrateVPNReferencesWindows(t *testing.T) {
 			return false
 		}, func(_, body string, _ uintptr) bool {
 			confirms++
-			if !strings.Contains(body, "保存后来源　F6 第 2 条映射") || strings.Contains(body, "引用 #3") {
+			if !strings.Contains(body, "仅来源变化 1 个 · #1") || !strings.Contains(body, "保存后来源　F6 第 2 条映射") || strings.Contains(body, "引用 #3") {
 				t.Fatal(body)
 			}
 			if mode == "stale" {

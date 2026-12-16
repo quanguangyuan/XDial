@@ -32,7 +32,8 @@ func TestLineBrowserMigrateOutlets(t *testing.T) {
 		t.Fatal(opts)
 	}
 	ids := []string{"2", "4", "5"}
-	e, pages, ok := c.lineOutletDraft(from, to, ids)
+	e, review, ok := c.lineOutletDraft(from, to, ids)
+	pages := review.pages
 	if !ok || len(pages) != 2 || !strings.Contains(pages[1], "2 个条件") || !strings.Contains(pages[1], "引用 #5") || !strings.Contains(pages[0], "规则 F8 #") || strings.Contains(strings.Join(pages, ""), "SENSITIVE") {
 		t.Fatal(pages)
 	}
@@ -130,7 +131,8 @@ func TestLineBrowserMigrateVPNReferences(t *testing.T) {
 		for _, row := range rows {
 			ids = append(ids, row.id)
 		}
-		e, pages, ok := c.lineOutletDraft(from, to, ids)
+		e, review, ok := c.lineOutletDraft(from, to, ids)
+		pages := review.pages
 		if !ok || len(pages) != 1 || !strings.Contains(pages[0], "当前来源　F6 第 1 条映射") {
 			t.Fatal(tc, pages)
 		}
