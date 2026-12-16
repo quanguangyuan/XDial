@@ -12,7 +12,8 @@ import (
 const maxSystemDNS = 3
 
 type dnsCounts struct {
-	queries, replies, failures atomic.Uint64
+	queries, replies, failures                               atomic.Uint64
+	nameError, serverFailure, refused, otherError, truncated atomic.Uint64
 }
 
 // Counters are per tunnel and cover all applications. Inspect only IPv4,
@@ -56,9 +57,24 @@ func (m *dnsCounts) add(inbound bool, flags uint16) {
 		return
 	}
 	m.replies.Add(1)
-	if flags&15 != 0 {
-		m.failures.Add(1)
+	// TC is independent of the response code. Read only the low four
+	// RCODE bits in the fixed header, never the EDNS record or question.
+	if flags&0x0200 != 0 {
+		m.truncated.Add(1)
 	}
+	switch flags & 0x000f {
+	case 0:
+		return
+	case 2:
+		m.serverFailure.Add(1)
+	case 3:
+		m.nameError.Add(1)
+	case 5:
+		m.refused.Add(1)
+	default:
+		m.otherError.Add(1)
+	}
+	m.failures.Add(1)
 }
 
 func (m *systemDNSStats) summary() string {
@@ -86,8 +102,12 @@ func (m *systemDNSStats) details(p systemPlan) string {
 			continue
 		}
 		c := &m.byServer[i]
-		fmt.Fprintf(&b, "查询 %d · 回复 %d · 错误 %d\r\n\r\n", c.queries.Load(), c.replies.Load(), c.failures.Load())
+		fmt.Fprintf(&b, "查询 %d · 回复 %d · 错误 %d · 截断 %d\r\n", c.queries.Load(), c.replies.Load(), c.failures.Load(), c.truncated.Load())
+		if c.failures.Load() > 0 {
+			fmt.Fprintf(&b, "域名不存在 %d · 服务器失败 %d\r\n拒绝 %d · 其他错误 %d\r\n", c.nameError.Load(), c.serverFailure.Load(), c.refused.Load(), c.otherError.Load())
+		}
+		b.WriteString("\r\n")
 	}
-	b.WriteString("仅统计本次隧道内所有应用的普通 UDP DNS。\r\n缓存和加密 DNS 可能不产生这些查询。")
+	b.WriteString("仅统计本次隧道内所有应用的普通 UDP DNS。\r\n截断与错误分开统计，同一回复可能两项都有。\r\n缓存和加密 DNS 可能不产生这些查询。")
 	return b.String()
 }

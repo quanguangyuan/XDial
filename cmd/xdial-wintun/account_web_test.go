@@ -60,18 +60,26 @@ func browserPeer(t *testing.T, cert tls.Certificate, ip [4]byte) *channel.Endpoi
 				continue
 			}
 			name := q.Question[0].Name
+			a := new(dns.Msg).SetReply(&q)
 			switch strings.ToLower(name) {
+			case "missing.xdial.test.":
+				a.Rcode = dns.RcodeNameError
+			case "failure.xdial.test.":
+				a.Rcode = dns.RcodeServerFailure
+			case "refused.xdial.test.":
+				a.Rcode = dns.RcodeRefused
+			case "truncated.xdial.test.":
+				a.Truncated = true
 			case "app.example.com.", "target.example.com.", "resolver.xdial.test.", "browser.xdial.test.":
+				if q.Question[0].Qtype != dns.TypeA {
+					// Empty AAAA or HTTPS answer. The lab endpoint is IPv4 only.
+				} else if strings.EqualFold(name, "app.example.com.") {
+					a.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "target.example.com."}}
+				} else {
+					a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IP(ip[:])}}
+				}
 			default:
 				continue
-			}
-			a := new(dns.Msg).SetReply(&q)
-			if q.Question[0].Qtype != dns.TypeA {
-				// Empty AAAA or HTTPS answer. The lab endpoint is IPv4 only.
-			} else if strings.EqualFold(name, "app.example.com.") {
-				a.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "target.example.com."}}
-			} else {
-				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IP(ip[:])}}
 			}
 			data, _ := a.Pack()
 			u.WriteTo(data, from)

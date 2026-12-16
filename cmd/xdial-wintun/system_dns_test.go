@@ -89,6 +89,27 @@ func TestSystemDNSCounters(t *testing.T) {
 	if strings.Contains(got, "10.0.0.222") || m.queries.Load() != 2 || m.replies.Load() != 3 || m.failures.Load() != 1 {
 		t.Fatal("counted unconfigured resolver")
 	}
+	// Server two gets all 16 base RCODE values with and without TC.
+	// The 32 replies include 30 errors and 16 truncated responses.
+	for code := 0; code < 16; code++ {
+		for _, tc := range []byte{0, 2} {
+			b := packet(true)
+			copy(b[12:16], p.dns[1].AsSlice())
+			b[34] |= tc
+			b[35] = byte(code)
+			observe(b, true)
+		}
+	}
+	counts := &m.byServer[1]
+	if counts.replies.Load() != 33 || counts.failures.Load() != 30 || counts.truncated.Load() != 16 || counts.nameError.Load() != 2 || counts.serverFailure.Load() != 2 || counts.refused.Load() != 2 || counts.otherError.Load() != 24 {
+		t.Fatal(m.details(p))
+	}
+	if m.truncated.Load() != 16 || m.failures.Load() != 31 || m.byServer[0].truncated.Load() != 0 || m.byServer[0].nameError.Load() != 1 || m.byServer[2].failures.Load() != 0 {
+		t.Fatal("counter scope")
+	}
+	if !strings.Contains(m.details(p), "错误 30 · 截断 16\r\n域名不存在 2 · 服务器失败 2\r\n拒绝 2 · 其他错误 24") {
+		t.Fatal(m.details(p))
+	}
 	if strings.Contains(new(systemDNSStats).details(p), "查询 1") {
 		t.Fatal("counter carried to next session")
 	}

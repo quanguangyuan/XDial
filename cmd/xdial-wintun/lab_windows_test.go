@@ -838,6 +838,24 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 			t.Fatal("wrong address")
 		}
 	}
+	if mode == "system-once" {
+		// One UDP exchange per synthetic outcome. No resolver fallback or retry.
+		for _, tc := range []struct {
+			name      string
+			code      int
+			truncated bool
+		}{
+			{"missing.xdial.test.", dns.RcodeNameError, false},
+			{"failure.xdial.test.", dns.RcodeServerFailure, false},
+			{"refused.xdial.test.", dns.RcodeRefused, false},
+			{"truncated.xdial.test.", dns.RcodeSuccess, true},
+		} {
+			answer, _, err := client.Exchange(new(dns.Msg).SetQuestion(tc.name, dns.TypeA), net.JoinHostPort(w.route.servers[0].String(), "53"))
+			if err != nil || answer.Rcode != tc.code || answer.Truncated != tc.truncated {
+				t.Fatal("wrong synthetic DNS response", err)
+			}
+		}
+	}
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", net.JoinHostPort(target.Addr().String(), "443"), &tls.Config{ServerName: "app.example.com", RootCAs: roots})
 	if err != nil {
 		t.Fatal("OS TCP/TLS", err)
@@ -869,6 +887,11 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 		if !routeAvailable(other) || calls.Load() != 3 {
 			t.Fatal("unexpected residual route or extra authentication")
 		}
+		c := &w.systemDNS.byServer[0]
+		if c.nameError.Load() == 0 || c.serverFailure.Load() == 0 || c.refused.Load() == 0 || c.truncated.Load() == 0 {
+			t.Fatal("missing synthetic DNS classifications")
+		}
+		t.Log("F10 per-server DNS errors and truncation verified")
 		t.Log("F10 temporary scene mapping verified, saved scene route excluded")
 	}
 	t.Log("system VPN OS UDP DNS and TCP HTTPS verified, adapter and route removed")

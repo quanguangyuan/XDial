@@ -98,7 +98,16 @@ func (d *loginDialog) refreshDNS() {
 		ui.label(loginDNSDetails, "")
 		return
 	}
-	ui.label(loginDNSDetails, d.web.systemDNS.details(*plan))
+	text := d.web.systemDNS.details(*plan)
+	if old, ok := formText(ui.ctrl(loginDNSDetails)); ok && old == text {
+		return
+	}
+	// A refresh must not jump back to the first resolver while scrolling.
+	first := ui.send(loginDNSDetails, 0xce, 0, 0) // EM_GETFIRSTVISIBLELINE
+	ui.label(loginDNSDetails, text)
+	if first > 0 {
+		ui.send(loginDNSDetails, 0xb6, 0, uintptr(first))
+	} // EM_LINESCROLL
 }
 
 func (d *loginDialog) updateTarget() {

@@ -163,8 +163,12 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 			t.Fatal("DNS details layout")
 		}
 		d.web.systemDNS.byServer[0].queries.Add(1)
+		d.web.systemDNS.byServer[0].add(true, 0x8203)
+		if style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginDNSDetails), ^uintptr(15)); style&0x804 != 0x804 {
+			t.Fatal("DNS details need a read-only multiline control")
+		}
 		d.refreshDNS()
-		if v, ok := formText(ui.ctrl(loginDNSDetails)); !ok || v != d.web.systemDNS.details(plan) || !strings.Contains(v, "10.8.0.53 → 10.8.0.32/27") {
+		if v, ok := formText(ui.ctrl(loginDNSDetails)); !ok || v != d.web.systemDNS.details(plan) || !strings.Contains(v, "10.8.0.53 → 10.8.0.32/27") || !strings.Contains(v, "域名不存在") || !strings.Contains(v, "截断") {
 			t.Fatal("DNS route mismatch")
 		}
 		if i == 0 {

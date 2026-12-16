@@ -136,7 +136,7 @@ func (d *loginDialog) template() []uint16 {
 	if d.system != nil {
 		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
 		b.item(0x80, loginDNS, tab, 184, 182, 68, 20, "VPN DNS")
-		b.item(0x82, loginDNSDetails, 0x80, 14, 34, 238, 144, "")
+		b.item(0x81, loginDNSDetails, tab|0x00a00844, 14, 34, 238, 144, "")
 		b.item(0x82, loginCoverageSummary, 0x80, 14, 34, 238, 33, "")
 		b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 68, 238, 54, "") // read-only multiline, vertical scroll
 		b.item(0x82, loginTargetTitle, 0x80, 14, 131, 68, 14, "IPv4 或网段")
