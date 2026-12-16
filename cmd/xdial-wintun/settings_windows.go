@@ -27,6 +27,7 @@ const (
 	prefsConnect
 	prefsSceneCheck
 	prefsCurrentResult
+	prefsSceneLogin
 )
 
 func settingsTemplate() []uint16 {
@@ -44,6 +45,7 @@ func settingsTemplate() []uint16 {
 	} {
 		d.item(0x80, b.id, tab, 10, uint16(148+i*21), 84, 18, b.title)
 	}
+	d.item(0x80, prefsSceneLogin, tab, 10, 253, 84, 18, "按场景连接…")
 	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
 	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
 	d.item(0x82, prefsStatus, 0x82, 244, 13, 224, 12, "")
@@ -107,7 +109,11 @@ func showSettings() {
 	if s.headingFont != 0 {
 		gdi.NewProc("DeleteObject").Call(s.headingFont)
 	}
-	if wasVisible && !tray.quitting {
+	if tray.quitting {
+		exitTray()
+		return
+	}
+	if wasVisible {
 		showTray()
 	}
 	if result == ^uintptr(0) {
@@ -187,6 +193,8 @@ func (s *settingsDialog) buttons() {
 	}
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneCheck), checkVisible)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneLogin), checkVisible)
+	s.enable(prefsSceneLogin, ok && s.canOpenSceneLogin(sel))
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
 	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
@@ -322,6 +330,9 @@ func (s *settingsDialog) run(id uintptr) {
 		return
 	}
 	defer func() {
+		if tray.quitting {
+			return
+		}
 		if tray.options.dir != s.dir {
 			s.queries, s.selected = [len(settingsPages)]string{}, [len(settingsPages)]string{}
 			s.label(prefsSearch, "")
@@ -365,6 +376,10 @@ func (s *settingsDialog) run(id uintptr) {
 			manualMenu()
 		case settingsScenes:
 			catalogMenu(false)
+		}
+	case prefsSceneLogin:
+		if sel, ok := s.selection(); ok && s.canOpenSceneLogin(sel) {
+			s.openSceneLogin(sel.row)
 		}
 	case prefsSceneCheck:
 		if sel, ok := s.selection(); ok && sel.page == settingsScenes && !tray.menu && s.check == nil {

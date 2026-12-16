@@ -83,9 +83,11 @@ func (check *sceneCheckDialog) show(owner uintptr) bool {
 // credentials or request authorization, including on Enter or Escape.
 func (d *loginDialog) beginCheck(plan *sceneProgram) {
 	ui := settingsDialog{hwnd: d.hwnd}
-	ui.send(loginReveal, 0xf1, 0, 0)
-	ui.send(loginPassword, 0xcc, 0x25cf, 0)
-	user32.NewProc("InvalidateRect").Call(ui.ctrl(loginPassword), 0, 1)
+	if password := ui.ctrl(loginPassword); password != 0 {
+		ui.send(loginReveal, 0xf1, 0, 0)
+		ui.send(loginPassword, 0xcc, 0x25cf, 0)
+		user32.NewProc("InvalidateRect").Call(password, 0, 1)
+	}
 	line, _ := tray.catalog.cardLine(d.selection.line)
 	d.check = &sceneCheckDialog{sceneComparison: sceneComparison{selected: scenePreview{
 		scene: tray.catalog.sceneCard(d.selection.scene).scene, line: line, program: plan,

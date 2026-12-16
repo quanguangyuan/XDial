@@ -45,6 +45,7 @@ type loginDialog struct {
 	child           *traySession // standard user only
 	cleanupWarning  bool
 	scoped          bool
+	sceneEntry      *sceneLoginReview // settings review only, never a credential form
 	viewingCoverage bool
 	check           *sceneCheckDialog
 	server          string
@@ -67,6 +68,9 @@ var loginWindow *loginDialog
 var loginCallback = windows.NewCallback(loginProc)
 
 func (d *loginDialog) template() []uint16 {
+	if d.sceneEntry != nil {
+		return d.sceneEntry.template()
+	}
 	const tab = 0x10000
 	const edit = tab | 0x800080
 	title, hint, action := "选择 VPN 连接方式", "普通浏览器请先点“系统 VPN”。使用专用 Edge 请在此输入账号密码。", "连接 Edge"
@@ -171,15 +175,23 @@ func showLineAccount(sel systemSelection) {
 
 // F3 already holds the menu guard. F10 owns its nested dialogs.
 func showAccountDialog(sel systemSelection) {
+	d := loginDialog{server: sel.server, selection: sel, lines: tray.catalog.accountLines(previewOnly()), verify: connectAccount}
+	d.showFromTray()
+}
+
+func (d *loginDialog) showFromTray() {
 	previous := tray.menu
 	tray.menu = true
 	defer func() {
 		tray.menu = previous
 		if tray.quitting {
+			if settingsWindow != nil {
+				user32.NewProc("EndDialog").Call(settingsWindow.hwnd, formCancel)
+				return
+			}
 			exitTray()
 		}
 	}()
-	d := loginDialog{server: sel.server, selection: sel, lines: tray.catalog.accountLines(previewOnly()), verify: connectAccount}
 	if err := d.show(dialogOwner()); err != nil && !errors.Is(err, errCancelled) {
 		showError(err)
 	}
@@ -400,7 +412,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
 			return 1
 		}
-		if d.stopped == nil {
+		if d.stopped == nil && d.sceneEntry == nil {
 			d.showSession(false)
 			if ui.ctrl(loginSceneVPN) != 0 {
 				d.enableSceneButtons()
@@ -414,6 +426,10 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(22*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 		if d.font != 0 {
 			ui.send(loginHeading, 0x30, d.font, 1)
+		}
+		if d.sceneEntry != nil {
+			user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
+			return 0
 		}
 		ui.send(loginPassword, 0xc5, 1024, 0)
 		if d.server != "" {
@@ -503,6 +519,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		return 1
 	case 0x111:
 		if d.check != nil {
+			return 1
+		}
+		if d.sceneEntry != nil && w&0xffff != formCancel && w&0xffff != loginSceneVPN && w&0xffff != loginSceneCheck {
 			return 1
 		}
 		if w&0xffff == loginTarget && w>>16 == 0x300 { // EN_CHANGE

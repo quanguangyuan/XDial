@@ -184,3 +184,27 @@ func (c catalog) reviewSettingsQuick(page settingsPage, row memberChoice, curren
 		save(catalogEdit{op: a.op, id: row.id, enabled: a.enabled})
 	}
 }
+
+// The settings row is an identity check, never a request to activate a scene.
+func (c catalog) sceneLoginSelection(row memberChoice, sample bool) systemSelection {
+	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok || row.id != c.active {
+		return systemSelection{}
+	}
+	return c.systemSelection(sample)
+}
+
+type sceneLoginReview struct {
+	selection   systemSelection
+	scene, line string
+	count       int
+}
+
+func (c catalog) reviewSceneLogin(row memberChoice, lib string) (sceneLoginReview, error) {
+	sel := c.sceneLoginSelection(row, false)
+	scope, err := sel.sceneScope(c, lib)
+	if err != nil {
+		return sceneLoginReview{}, err
+	}
+	line, _ := c.cardLine(sel.line)
+	return sceneLoginReview{selection: sel, scene: c.sceneCard(sel.scene).scene, line: line, count: len(scope)}, nil
+}

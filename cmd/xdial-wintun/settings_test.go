@@ -157,3 +157,44 @@ func TestSettingsQuickScene(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsSceneLoginSelection(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	rows := c.settingsRows(settingsScenes)
+	filtered := filterNumberedRows(rows, "#1", nil, false)
+	if len(filtered) != 1 {
+		t.Fatal("missing active row")
+	}
+	active := filtered[0]
+	before := c.systemSelection(false)
+	want, err := before.sceneScope(c, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.reviewSceneLogin(active, lib)
+	if err != nil || r.selection != before || r.selection.temporary || r.count != len(want) || r.count == 0 || !strings.Contains(r.scene, "F2 #1") || !strings.Contains(r.line, "One") {
+		t.Fatal("scene login differs from F1", err)
+	}
+	if c.sceneLoginSelection(active, true).server != "" {
+		t.Fatal("sample can log in")
+	}
+	for _, row := range []memberChoice{rows[1], {id: active.id, ordinal: 2}, {id: rows[1].id, ordinal: 1}, {}} {
+		if got, err := c.reviewSceneLogin(row, lib); err != errChanged || got != (sceneLoginReview{}) {
+			t.Fatal("wrong scene accepted")
+		}
+	}
+	if _, err := c.reviewSceneLogin(active, lib+" "); err != errChanged {
+		t.Fatal("stale library accepted")
+	}
+	if !c.automatic || c.systemSelection(false) != before {
+		t.Fatal("mutated scene")
+	}
+	c.active = rows[1].id
+	if _, err := c.reviewSceneLogin(rows[1], lib); err != errChanged {
+		t.Fatal("active scenario mismatch")
+	}
+	c, lib = sceneComparisonFixture(t, true)
+	if got, err := c.reviewSceneLogin(c.settingsRows(settingsScenes)[0], lib); err != errSceneUnsupported || got != (sceneLoginReview{}) {
+		t.Fatal("unsupported scene widened")
+	}
+}

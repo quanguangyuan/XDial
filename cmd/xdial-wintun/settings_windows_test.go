@@ -94,6 +94,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 		t.Fatal("online login enabled")
 	}
 	checkHiddenSettingsScene(t, s, instance)
+	checkHiddenSceneLogin(t, s, instance)
 }
 
 func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.Handle) {
@@ -136,5 +137,79 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	s.refresh()
 	if s.check.hwnd != 0 || s.queries[settingsScenes] != "#2" || s.selected[settingsScenes] != sel.row.id || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
 		t.Fatal("preview changed settings or session")
+	}
+}
+
+func checkHiddenSceneLogin(t *testing.T, s *settingsDialog, instance windows.Handle) {
+	t.Helper()
+	oldBuild, oldLogin := trayBuild, loginWindow
+	defer func() { trayBuild, loginWindow = oldBuild, oldLogin }()
+	trayBuild = "1"
+	c, lib := sceneComparisonFixture(t, false)
+	tray.catalog, tray.phase = c, trayIdle
+	s.page = settingsScenes
+	s.refresh()
+	enabled := func() bool { v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsSceneLogin)); return v != 0 }
+	if enabled() {
+		t.Fatal("inactive scene can connect")
+	}
+	s.label(prefsSearch, "#1")
+	sel, ok := s.selection()
+	if !ok || !enabled() {
+		t.Fatal("filtered current scene unavailable")
+	}
+	tray.phase = trayOnline
+	s.refresh()
+	if enabled() {
+		t.Fatal("online scene login")
+	}
+	tray.phase = trayIdle
+	tray.previewLocked = true
+	s.refresh()
+	if enabled() {
+		t.Fatal("offline preview login")
+	}
+	tray.previewLocked = false
+	s.refresh()
+	r, err := c.reviewSceneLogin(sel.row, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		d := r.dialog()
+		loginWindow = &d
+		if s.canOpenSceneLogin(sel) {
+			t.Fatal("nested account allowed")
+		}
+		tpl := d.template()
+		h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), s.hwnd, loginCallback, 0)
+		if h == 0 {
+			t.Fatal(e)
+		}
+		ui := settingsDialog{hwnd: h}
+		owner, _, _ := user32.NewProc("GetWindow").Call(h, 4)
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
+		if v, ok := formText(ui.ctrl(loginServer)); !ok || v != r.selection.server || style&0x800 == 0 || owner != s.hwnd || ui.ctrl(loginSceneVPN) == 0 || ui.ctrl(loginSceneCheck) == 0 {
+			t.Fatal("wrong gateway, controls or owner")
+		}
+		for _, id := range []uintptr{loginUser, loginPassword, loginLine, loginSystem, formSave} {
+			if ui.ctrl(id) != 0 {
+				t.Fatal("unexpected login control", id)
+			}
+		}
+		loginProc(h, 0x111, formSave, 0)
+		loginProc(h, 0x111, loginSystem, 0)
+		if d.child != nil || d.pending != nil || d.verify != nil || d.finished || d.closing {
+			t.Fatal("unexpected login or worker")
+		}
+		user32.NewProc("DestroyWindow").Call(h)
+		if d.font != 0 {
+			gdi.NewProc("DeleteObject").Call(d.font)
+		}
+		loginWindow = nil
+		s.refresh()
+		if !enabled() || s.queries[settingsScenes] != "#1" || s.selected[settingsScenes] != sel.row.id || !tray.catalog.automatic {
+			t.Fatal("lost scene on return")
+		}
 	}
 }

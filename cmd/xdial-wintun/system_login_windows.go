@@ -54,6 +54,9 @@ func runSystemWorker(id string, selected bool) error {
 }
 
 func (d *loginDialog) launchSystem(scoped bool) {
+	if d.sceneEntry != nil && (!scoped || d.sceneEntry.selection != d.selection) {
+		return
+	}
 	if d.system != nil || d.stopped != nil || d.finished || d.child != nil || d.pending != nil || d.closing || tray.previewLocked || tray.quitting || trayBuild != "1" || !tray.canStart() {
 		return
 	}
