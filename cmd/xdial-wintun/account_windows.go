@@ -35,6 +35,7 @@ type loginDialog struct {
 	child          *traySession // standard user only
 	cleanupWarning bool
 	server         string
+	selection      systemSelection
 	stopped        func() bool
 	verify         func(context.Context, string, string, string) loginResult
 	pending        chan loginResult
@@ -64,6 +65,9 @@ func (d *loginDialog) template() []uint16 {
 	}
 	if d.system != nil {
 		title, hint, action = "连接系统 VPN", "常用浏览器和其他应用均可使用内网。只在本次连接使用账号密码。", "登录并连接"
+		if d.server != "" {
+			hint = "已沿用当前线路的网关。请核对服务器后输入账号密码。更换线路请先取消。"
+		}
 	}
 	b := newDialogTemplate("XDial 账号", 266, 215)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
@@ -107,7 +111,8 @@ func showAccount() {
 			exitTray()
 		}
 	}()
-	d := loginDialog{server: tray.catalog.accountServer(previewOnly()), verify: connectAccount}
+	sel := tray.catalog.systemSelection(previewOnly())
+	d := loginDialog{server: sel.server, selection: sel, verify: connectAccount}
 	if err := d.show(tray.hwnd); err != nil && !errors.Is(err, errCancelled) {
 		showError(err)
 	}

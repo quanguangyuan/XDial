@@ -12,22 +12,26 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// No configuration, endpoint or login data crosses the privilege boundary.
-func runSystemWorker(id string) error {
+// Only a validated gateway may be prefilled. Login stays in the worker.
+func runSystemWorker(id string, selected bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var s traySession
 	defer s.close()
-	if s.attach(id) != nil || s.openSignals("system-"+id) != nil {
+	if s.attach(id) != nil {
 		return errCancelled
 	}
-	d := loginDialog{system: &s, verify: func(ctx context.Context, server, user, password string) loginResult {
+	server, err := s.acceptGateway(id, selected)
+	if err != nil {
+		return err
+	}
+	d := loginDialog{system: &s, server: server, verify: func(ctx context.Context, server, user, password string) loginResult {
 		if s.stopped() {
 			return loginResult{status: loginUnavailable}
 		}
 		return connectTunnel(ctx, server, user, password, openSystem)
 	}}
-	err := d.show(0)
+	err = d.show(0)
 	if d.cleanupWarning {
 		return errCleanup
 	}
@@ -42,10 +46,26 @@ func (d *loginDialog) launchSystem() {
 		return
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
-	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n请在授权后的窗口重新输入可信服务器和账号。关闭窗口即断开。继续吗？"
+	review, err := d.selection.review(tray.catalog, previewOnly())
+	if err != nil || d.selection.server != d.server {
+		ui.label(loginStatus, errChanged.Error())
+		return
+	}
+	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n" + review + "\n\n关闭窗口即断开。继续吗？"
 	result, _, _ := user32.NewProc("MessageBoxW").Call(d.hwnd, uintptr(unsafe.Pointer(wide(prompt))), uintptr(unsafe.Pointer(wide("系统 VPN"))), 0x134)
 	if result != 6 || d.closing || tray.quitting {
 		return
+	}
+	if _, err = d.selection.review(tray.catalog, previewOnly()); err != nil || !tray.canStart() || tray.previewLocked {
+		ui.label(loginStatus, errChanged.Error())
+		return
+	}
+	if d.server != "" {
+		lib, e := currentLibrary()
+		if e != nil || tray.catalog.checkSnapshot(lib) != nil {
+			ui.label(loginStatus, errChanged.Error())
+			return
+		}
 	}
 	ui.label(loginPassword, "")
 	ui.label(loginUser, "")
@@ -55,8 +75,14 @@ func (d *loginDialog) launchSystem() {
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
 	child := new(traySession)
+	args, err := child.systemArgs(id, d.server)
+	if err != nil {
+		child.close()
+		ui.label(loginStatus, "无法传递已选网关，未启动系统 VPN。")
+		return
+	}
 	d.child = child
-	if err = child.launchWorker(d.hwnd, exe, "system-"+id, windows.ComposeCommandLine([]string{"-system-worker", id})); err != nil {
+	if err = child.launchWorker(d.hwnd, exe, systemSignalID(id, d.server), args); err != nil {
 		child.close()
 		d.child = nil
 		ui.label(loginStatus, "未启动系统 VPN。请核对 Windows 授权。")
@@ -83,6 +109,11 @@ func (d *loginDialog) pollSystem() {
 		return
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
+	if s.gateway != 0 {
+		if ack, _ := windows.WaitForSingleObject(s.verified, 0); ack == windows.WAIT_OBJECT_0 {
+			s.releaseGateway()
+		}
+	}
 	if result, _ := windows.WaitForSingleObject(s.proc, 0); result != windows.WAIT_OBJECT_0 {
 		if !d.closing {
 			if ended, _ := windows.WaitForSingleObject(s.restored, 0); ended == windows.WAIT_OBJECT_0 {
