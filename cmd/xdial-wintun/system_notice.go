@@ -59,3 +59,29 @@ func (n systemNotice) detail() (string, string, string) {
 		return "无法读取连接状态", "请在系统 VPN 窗口查看详情。", "停止"
 	}
 }
+
+const (
+	systemMenuReturn = 2
+	systemMenuStop   = 3
+)
+
+func (n systemNotice) menuItems(scoped bool) []menuItem {
+	var stop string
+	switch n {
+	case noticeWaiting, noticeConnecting:
+		stop = "取消连接"
+	case noticeOnline:
+		stop = "断开系统 VPN"
+	case noticeFailed, noticeEnded:
+		stop = "关闭本次会话"
+	case noticeUnknown:
+		stop = "停止本次会话"
+	default:
+		return nil
+	}
+	return []menuItem{
+		{title: n.title(scoped), disabled: true}, {},
+		systemMenuReturn: {title: "返回系统 VPN"},
+		systemMenuStop:   {title: stop},
+	}
+}

@@ -44,6 +44,7 @@ type loginDialog struct {
 	hwnd, font      uintptr
 	system          *traySession // elevated worker only
 	child           *traySession // standard user only
+	trackingMenu    bool
 	notice          systemNotice // last status rendered by the tray parent
 	cleanupWarning  bool
 	scoped          bool
@@ -394,9 +395,15 @@ func (d *loginDialog) requestClose() {
 		user32.NewProc("EndDialog").Call(d.check.hwnd, formCancel)
 	}
 	if d.child != nil {
-		windows.SetEvent(d.child.stop)
-		d.renderNotice(noticeStopping)
 		ui := settingsDialog{hwnd: d.hwnd}
+		if err := windows.SetEvent(d.child.stop); err != nil {
+			d.closing = false
+			tray.quitting = false
+			d.renderNotice(noticeUnknown)
+			ui.label(loginStatus, "未能发送停止请求。请返回系统 VPN 窗口手动断开。")
+			return
+		}
+		d.renderNotice(noticeStopping)
 		ui.enable(loginReturn, false)
 		ui.label(loginStatus, "正在等待系统 VPN 退出…")
 		ui.enable(formCancel, false)

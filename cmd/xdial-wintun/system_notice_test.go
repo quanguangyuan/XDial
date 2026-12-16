@@ -27,3 +27,22 @@ func TestSystemNoticeLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemTrayMenuCommands(t *testing.T) {
+	for n, label := range map[systemNotice]string{
+		noticeWaiting: "取消连接", noticeConnecting: "取消连接", noticeOnline: "断开系统 VPN",
+		noticeFailed: "关闭本次会话", noticeEnded: "关闭本次会话", noticeUnknown: "停止本次会话",
+	} {
+		for _, scoped := range []bool{false, true} {
+			items := n.menuItems(scoped)
+			if len(items) != 4 || !items[0].disabled || items[0].title != n.title(scoped) || items[1].title != "" || items[systemMenuReturn] != (menuItem{title: "返回系统 VPN"}) || items[systemMenuStop] != (menuItem{title: label}) {
+				t.Fatal("wrong system menu", n, items)
+			}
+		}
+	}
+	for _, n := range []systemNotice{noticeNone, noticeStopping, noticeCleanup, 255} {
+		if len(n.menuItems(false)) != 0 {
+			t.Fatal("unexpected commands", n)
+		}
+	}
+}

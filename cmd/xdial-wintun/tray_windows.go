@@ -444,8 +444,11 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		})
 	case trayMessage:
 		if loginWindow != nil {
-			if l == 0x202 {
+			switch l {
+			case 0x202:
 				loginWindow.recall()
+			case 0x205, 0x7b:
+				loginWindow.systemTrayMenu(pickForWindow)
 			}
 			return 0
 		}

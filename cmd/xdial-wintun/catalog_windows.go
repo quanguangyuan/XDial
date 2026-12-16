@@ -120,6 +120,10 @@ func createTrayMenu(items []menuItem) uintptr {
 }
 
 func pick(items []menuItem) int {
+	return pickForWindow(dialogOwner(), items)
+}
+
+func pickForWindow(owner uintptr, items []menuItem) int {
 	m := createTrayMenu(items)
 	if m == 0 {
 		return -1
@@ -127,7 +131,6 @@ func pick(items []menuItem) int {
 	defer user32.NewProc("DestroyMenu").Call(m)
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
-	owner := dialogOwner()
 	if owner == tray.hwnd && !visible() {
 		showTray()
 	}

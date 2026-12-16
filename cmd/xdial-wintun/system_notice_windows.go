@@ -35,6 +35,9 @@ func (d *loginDialog) renderNotice(n systemNotice) {
 	if d.notice == n {
 		return
 	}
+	if d.trackingMenu {
+		user32.NewProc("EndMenu").Call()
+	}
 	d.notice = n
 	ui := settingsDialog{hwnd: d.hwnd}
 	info, hint, action := n.detail()
