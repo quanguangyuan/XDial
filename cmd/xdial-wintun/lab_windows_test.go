@@ -792,6 +792,12 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	if mode == "system-once" && (!routeAvailable(other) || w.systemPlan.excludedBy(other.Addr()) != outsideScene || w.systemPlan.matchingRoutes("10.253.255.240/29") != target.String()) {
 		t.Fatal("saved scene route captured")
 	}
+	if mode == "system-once" {
+		if w.systemPlan.excludedRanges("10.253.255.240/29") != "场景范围外 · 7 个地址\r\n10.253.255.240/32\r\n10.253.255.242/31\r\n10.253.255.244/30" {
+			t.Fatal("wrong connected exclusions")
+		}
+		t.Log("F10 connected exclusions verified seven addresses outside the selected scene")
+	}
 	if mode == "system-peer-close" || mode == "system-conflict" {
 		want := errSystemOverlap
 		if mode == "system-peer-close" {

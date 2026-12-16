@@ -120,7 +120,7 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
 		return style&0x10000000 != 0
 	}
-	if visible(loginCoverage) || visible(loginTarget) || visible(loginDNS) || visible(loginDNSDetails) {
+	if visible(loginExcluded) || visible(loginCoverage) || visible(loginTarget) || visible(loginDNS) || visible(loginDNSDetails) {
 		t.Fatal("route controls before login")
 	}
 	plan := coverageFixture(t, true)
@@ -134,7 +134,7 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		loginProc(h, 0x111, loginCoverage, ui.ctrl(loginCoverage))
-		if !d.viewingCoverage || !visible(loginTarget) || visible(loginServer) || visible(loginUser) || visible(loginTraffic) || !visible(formCancel) {
+		if !d.viewingCoverage || d.viewingExcluded || !visible(loginExcluded) || !visible(loginTarget) || visible(loginServer) || visible(loginUser) || visible(loginTraffic) || !visible(formCancel) {
 			t.Fatal("wrong details layout")
 		}
 		if v, ok := formText(ui.ctrl(loginPrefixes)); !ok || v != plan.routeList() {
@@ -158,8 +158,18 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		if v, ok := formText(ui.ctrl(loginTargetResult)); !ok || !strings.Contains(v, "部分接入 · 78 / 256") || !strings.Contains(v, "网关范围外 128") {
 			t.Fatal(v)
 		}
+		loginProc(h, 0x111, loginExcluded, ui.ctrl(loginExcluded))
+		if !d.viewingExcluded {
+			t.Fatal("missing exclusions")
+		}
+		for _, input := range []string{"10.8.0.64/26", "10.8.0.53/24", "10.8.0.53", "", "10.8.0.0/24"} {
+			ui.label(loginTarget, input)
+			if got, ok := formText(ui.ctrl(loginPrefixes)); !ok || got != plan.excludedRanges(input) {
+				t.Fatal("wrong exclusions", input, got)
+			}
+		}
 		loginProc(h, 0x111, loginDNS, ui.ctrl(loginDNS))
-		if !d.viewingDNS || !visible(loginDNSDetails) || visible(loginTarget) || visible(loginPrefixes) || !visible(formCancel) {
+		if !d.viewingDNS || visible(loginExcluded) || !visible(loginDNSDetails) || visible(loginTarget) || visible(loginPrefixes) || !visible(formCancel) {
 			t.Fatal("DNS details layout")
 		}
 		d.web.systemDNS.byServer[0].queries.Add(1)
@@ -179,6 +189,13 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 			if v, _ := formText(ui.ctrl(loginDNSDetails)); v != "" {
 				t.Fatal("retained DNS")
 			}
+			if v, _ := formText(ui.ctrl(loginPrefixes)); !d.viewingExcluded || v != plan.excludedRanges("10.8.0.0/24") {
+				t.Fatal("lost exclusions")
+			}
+			loginProc(h, 0x111, loginExcluded, ui.ctrl(loginExcluded))
+			if v, _ := formText(ui.ctrl(loginPrefixes)); d.viewingExcluded || v != plan.routeList() {
+				t.Fatal("lost routes")
+			}
 			d.showDNS(true)
 			d.showCoverage(false)
 			if !visible(loginTraffic) || visible(loginTarget) || visible(loginPassword) {
@@ -197,7 +214,7 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 			d.disconnect()
 			d.disconnect()
 			d.showCoverage(true)
-			if visible(loginCoverage) || d.viewingCoverage || closed != 1 {
+			if visible(loginCoverage) || visible(loginExcluded) || d.viewingExcluded || d.viewingCoverage || closed != 1 {
 				t.Fatal("stale details after disconnect")
 			}
 		}

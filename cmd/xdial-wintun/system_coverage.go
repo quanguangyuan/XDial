@@ -49,13 +49,8 @@ func (p systemPlan) matchingRoutes(input string) string {
 	if input == "" {
 		return p.routeList()
 	}
-	var target netip.Prefix
-	if strings.Contains(input, "/") {
-		target, _ = queryPrefix(input)
-	} else if addr, err := netip.ParseAddr(input); err == nil && addr.Is4() && addr.IsPrivate() {
-		target = netip.PrefixFrom(addr, 32)
-	}
-	if !target.IsValid() {
+	target, ok := sceneQuery(input)
+	if !ok {
 		return ""
 	}
 	var matches []netip.Prefix
@@ -105,6 +100,76 @@ func countInPrefix(target netip.Prefix, prefixes []netip.Prefix) uint64 {
 	return n
 }
 
+// Each successive snapshot is a subset of the previous one. The summary
+// and detail view must attribute an address to the first stage that removed it.
+type coverageStage struct {
+	keep  *netipx.IPSet
+	label string
+}
+
+func (p systemPlan) stages() [5]coverageStage {
+	c := p.coverage
+	return [5]coverageStage{
+		{c.candidate, "场景范围外"},
+		{c.included, "网关范围外"},
+		{c.permitted, "网关明确排除"},
+		{c.unclaimed, "本机已有路由"},
+		{p.allowed, "隧道或网关端点"},
+	}
+}
+
+// Clip before taking differences. Never enumerate hosts or display routes
+// outside the query. Endpoints are the only final deductions and may form
+// an adjacent /31, so keep their individual reasons even in that case.
+func (p systemPlan) excludedRanges(input string) string {
+	target, ok := sceneQuery(input)
+	if !ok {
+		return ""
+	}
+	if !target.IsValid() {
+		return "输入私网 IPv4 或网段，查看未接入的子网及原因。"
+	}
+	var remaining netipx.IPSetBuilder
+	remaining.AddPrefix(target)
+	var groups []string
+	for _, stage := range p.stages() {
+		dropped := remaining.Clone()
+		dropped.RemoveSet(stage.keep)
+		set, err := dropped.IPSet()
+		if err != nil {
+			return "无法确认未接入范围。"
+		}
+		remaining.Intersect(stage.keep)
+		n := ipv4Count(set)
+		if n == 0 {
+			continue
+		}
+		if stage.keep != p.allowed {
+			groups = append(groups, fmt.Sprintf("%s · %d 个地址\r\n%s", stage.label, n, prefixList(set.Prefixes())))
+			continue
+		}
+		if n > 2 {
+			return "无法确认未接入范围。"
+		}
+		for _, r := range set.Ranges() {
+			for addr := r.From(); ; addr = addr.Next() {
+				label := "VPN 服务器地址"
+				if p.excludedBy(addr) == tunnelAddress {
+					label = "本机隧道地址"
+				}
+				groups = append(groups, label+" · "+addr.String()+"/32")
+				if addr == r.To() {
+					break
+				}
+			}
+		}
+	}
+	if len(groups) == 0 {
+		return "查询范围已全部接入。"
+	}
+	return strings.Join(groups, "\r\n\r\n")
+}
+
 func (p systemPlan) explainPrefix(target netip.Prefix) string {
 	total := prefixSize(target)
 	active := countInPrefix(target, p.routes)
@@ -119,18 +184,13 @@ func (p systemPlan) explainPrefix(target netip.Prefix) string {
 	}
 	remaining, largest := total, uint64(0)
 	reason := ""
-	deduct := func(next uint64, label string) {
+	for _, stage := range p.stages() {
+		next := countInPrefix(target, stage.keep.Prefixes())
 		if n := remaining - next; n > largest {
-			largest, reason = n, label
+			largest, reason = n, stage.label
 		}
 		remaining = next
 	}
-	c := p.coverage
-	deduct(countInPrefix(target, c.candidate.Prefixes()), "场景范围外")
-	deduct(countInPrefix(target, c.included.Prefixes()), "网关范围外")
-	deduct(countInPrefix(target, c.permitted.Prefixes()), "网关明确排除")
-	deduct(countInPrefix(target, c.unclaimed.Prefixes()), "本机已有路由")
-	deduct(active, "隧道或网关端点")
 	return fmt.Sprintf("%s · %d / %d 个地址\r\n主要原因 · %s %d 个地址", status, active, total, reason, largest)
 }
 

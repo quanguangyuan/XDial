@@ -39,6 +39,7 @@ const (
 	loginReturn
 	loginDNS
 	loginDNSDetails
+	loginExcluded
 )
 
 // Only the single-host worker returns input to its caller.
@@ -54,6 +55,7 @@ type loginDialog struct {
 	settingsEntry   *settingsLoginReview // settings review only, never a credential form
 	viewingCoverage bool
 	viewingDNS      bool
+	viewingExcluded bool
 	check           *sceneCheckDialog
 	server          string
 	selection       systemSelection
@@ -135,6 +137,7 @@ func (d *loginDialog) template() []uint16 {
 	}
 	if d.system != nil {
 		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
+		b.item(0x80, loginExcluded, tab, 115, 182, 64, 20, "未接入")
 		b.item(0x80, loginDNS, tab, 184, 182, 68, 20, "VPN DNS")
 		b.item(0x81, loginDNSDetails, tab|0x00a00844, 14, 34, 238, 144, "")
 		b.item(0x82, loginCoverageSummary, 0x80, 14, 34, 238, 33, "")
@@ -325,7 +328,7 @@ func (d *loginDialog) showSession(connected bool) {
 	show(connected, loginElapsed, loginTraffic, loginConnections, loginFailures)
 	if d.system != nil {
 		show(connected && d.web != nil && d.web.systemPlan != nil, loginCoverage)
-		show(false, loginDNS, loginDNSDetails, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult)
+		show(false, loginExcluded, loginDNS, loginDNSDetails, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult)
 	}
 }
 
@@ -590,6 +593,8 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			return 1
 		}
 		switch w & 0xffff {
+		case loginExcluded:
+			d.toggleExcluded()
 		case loginDNS:
 			d.showDNS(!d.viewingDNS)
 		case loginCoverage:

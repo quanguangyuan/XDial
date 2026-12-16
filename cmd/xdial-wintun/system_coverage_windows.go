@@ -40,6 +40,8 @@ func (d *loginDialog) showCoverage(open bool) {
 	}
 	d.viewingCoverage = open
 	d.viewingDNS = false
+	d.viewingExcluded = false
+	ui.label(loginExcluded, "未接入")
 	ui.label(loginDNS, "VPN DNS")
 	ui.label(loginDNSDetails, "")
 	user32.NewProc("ShowWindow").Call(ui.ctrl(loginDNSDetails), 0)
@@ -47,9 +49,9 @@ func (d *loginDialog) showCoverage(open bool) {
 	for _, id := range []uintptr{loginServerTitle, loginServer, loginElapsed, loginTraffic, loginConnections, loginFailures, loginStatus} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(id), stats)
 	}
-	for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult} {
+	for _, id := range []uintptr{loginExcluded, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(id), details)
-		if !open && id != loginTargetTitle {
+		if !open && id != loginTargetTitle && id != loginExcluded {
 			ui.label(id, "")
 		}
 	}
@@ -77,7 +79,11 @@ func (d *loginDialog) showDNS(open bool) {
 	if open {
 		dns, routes = 5, 0
 		ui.label(loginHeading, "本次 VPN DNS")
-		ui.label(loginDNS, "返回路由")
+		if d.viewingExcluded {
+			ui.label(loginDNS, "返回未接入")
+		} else {
+			ui.label(loginDNS, "返回路由")
+		}
 		d.refreshDNS()
 	} else {
 		ui.label(loginHeading, "接入范围 · "+plan.coverage.mode())
@@ -85,7 +91,7 @@ func (d *loginDialog) showDNS(open bool) {
 		ui.label(loginDNSDetails, "")
 		d.updateTarget()
 	}
-	for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult} {
+	for _, id := range []uintptr{loginExcluded, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(id), routes)
 	}
 	user32.NewProc("ShowWindow").Call(ui.ctrl(loginDNSDetails), dns)
@@ -110,6 +116,14 @@ func (d *loginDialog) refreshDNS() {
 	} // EM_LINESCROLL
 }
 
+func (d *loginDialog) toggleExcluded() {
+	if !d.viewingCoverage || d.viewingDNS || d.activePlan() == nil {
+		return
+	}
+	d.viewingExcluded = !d.viewingExcluded
+	d.updateTarget()
+}
+
 func (d *loginDialog) updateTarget() {
 	if !d.viewingCoverage {
 		return
@@ -122,7 +136,19 @@ func (d *loginDialog) updateTarget() {
 		ui.label(loginTargetResult, "")
 		return
 	}
-	ui.label(loginPrefixes, plan.matchingRoutes(input))
+	if d.viewingExcluded {
+		ui.label(loginExcluded, "接入路由")
+		ui.label(loginHeading, "未接入 · "+plan.coverage.mode())
+		ui.label(loginPrefixes, plan.excludedRanges(input))
+		if input == "" {
+			ui.label(loginTargetResult, "按本次路由的排除顺序归类，每个地址只计一次。仅本地检查。")
+			return
+		}
+	} else {
+		ui.label(loginExcluded, "未接入")
+		ui.label(loginHeading, "接入范围 · "+plan.coverage.mode())
+		ui.label(loginPrefixes, plan.matchingRoutes(input))
+	}
 	ui.label(loginTargetResult, plan.explainTarget(input))
 }
 

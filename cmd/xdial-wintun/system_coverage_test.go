@@ -136,3 +136,34 @@ func TestSystemCoverageMatchingRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemCoverageExcludedRanges(t *testing.T) {
+	p := coverageFixture(t, true)
+	before := p.routeList()
+	for input, want := range map[string]string{
+		" 10.8.0.0/23 ": "场景范围外 · 256 个地址\r\n10.8.1.0/24\r\n\r\n网关范围外 · 128 个地址\r\n10.8.0.128/25\r\n\r\n网关明确排除 · 32 个地址\r\n10.8.0.96/27\r\n\r\n本机已有路由 · 16 个地址\r\n10.8.0.64/28\r\n\r\nVPN 服务器地址 · 10.8.0.1/32\r\n\r\n本机隧道地址 · 10.8.0.2/32",
+		"10.8.0.104/29": "网关明确排除 · 8 个地址\r\n10.8.0.104/29",
+		"10.8.0.64":     "本机已有路由 · 1 个地址\r\n10.8.0.64/32",
+		"10.8.0.32/27":  "查询范围已全部接入。",
+		"10.8.0.2":      "本机隧道地址 · 10.8.0.2/32",
+		"10.8.0.53/24":  "", "example.invalid": "", "10.0.0.0/7": "", "203.0.113.5": "",
+	} {
+		if got := p.excludedRanges(input); got != want {
+			t.Errorf("%s got %q want %q", input, got, want)
+		}
+	}
+	if p.routeList() != before || !strings.Contains(p.excludedRanges(""), "输入私网") {
+		t.Fatal("stale or mutated route list")
+	}
+	ordinary := coverageFixture(t, false)
+	if got := ordinary.excludedRanges("10.8.1.0/24"); got != "网关范围外 · 256 个地址\r\n10.8.1.0/24" {
+		t.Fatal(got)
+	}
+	for i := 0; i < 256; i++ {
+		addr := netip.AddrFrom4([4]byte{10, 8, 0, byte(i)})
+		want := map[scopeReason]string{0: "查询范围已全部接入", outsideInclude: "网关范围外", gatewayExcluded: "网关明确排除", existingRoute: "本机已有路由", tunnelAddress: "本机隧道地址", gatewayAddress: "VPN 服务器地址"}[p.excludedBy(addr)]
+		if got := p.excludedRanges(addr.String()); want == "" || !strings.HasPrefix(got, want) {
+			t.Fatal(i, got, want)
+		}
+	}
+}
