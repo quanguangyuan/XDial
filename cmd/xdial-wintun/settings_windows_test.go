@@ -135,6 +135,12 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 			t.Fatal("wrong scene comparison", id, v)
 		}
 	}
+	ui.label(loginTarget, "10.1.2.0/23")
+	for id, want := range map[uintptr]string{loginTargetResult: "VPN 候选 256 / 512", prefsCurrentResult: "VPN 候选 0 / 512"} {
+		if v, ok := formText(ui.ctrl(id)); !ok || !strings.Contains(v, want) {
+			t.Fatal("wrong CIDR comparison", id, v)
+		}
+	}
 	user32.NewProc("DestroyWindow").Call(h)
 	s.refresh()
 	if s.check.hwnd != 0 || s.queries[settingsScenes] != "#2" || s.selected[settingsScenes] != sel.row.id || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {

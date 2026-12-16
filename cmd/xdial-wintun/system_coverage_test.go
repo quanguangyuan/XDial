@@ -44,7 +44,7 @@ func TestSystemCoverage(t *testing.T) {
 		}
 	}
 	for input, want := range map[string]string{
-		"10.8.0.53": "已接入", "10.8.0.2": "分配给本机", "10.8.0.1": "服务器", "10.8.1.53": "当前场景", "10.8.0.200": "范围不含", "10.8.0.104": "明确排除", "10.8.0.64": "已有的路由", "203.0.113.1": "私有 IPv4", "": "仅本地匹配", "10.8.0.5:80": "完整", "example.invalid": "完整", "::ffff:10.8.0.53": "完整", "10.8.0.0/24": "完整",
+		"10.8.0.53": "已接入", "10.8.0.2": "分配给本机", "10.8.0.1": "服务器", "10.8.1.53": "当前场景", "10.8.0.200": "范围不含", "10.8.0.104": "明确排除", "10.8.0.64": "已有的路由", "203.0.113.1": "私有 IPv4", "": "仅本地匹配", "10.8.0.5:80": "完整", "example.invalid": "完整", "::ffff:10.8.0.53": "完整", "10.8.0.0/24": "部分接入",
 	} {
 		if got := p.explainTarget(input); !strings.Contains(got, want) {
 			t.Fatal(input, got)
@@ -65,5 +65,60 @@ func TestSystemCoverage(t *testing.T) {
 	ordinary := coverageFixture(t, false)
 	if ordinary.coverage.mode() != "网关范围" || !strings.Contains(ordinary.explainTarget("10.8.1.53"), "范围不含") || ipv4Count(ordinary.coverage.candidate) != 17891328 {
 		t.Fatal("gateway scope")
+	}
+}
+
+func TestSystemCoverageCIDR(t *testing.T) {
+	p := coverageFixture(t, true)
+	for _, tc := range []struct{ input, result, reason string }{
+		{" 10.8.0.0/24 ", "部分接入 · 78 / 256", "网关范围外 128"},
+		{"10.8.0.0/25", "部分接入 · 78 / 128", "网关明确排除 32"},
+		{"10.8.0.64/27", "部分接入 · 16 / 32", "本机已有路由 16"},
+		{"10.8.0.64/28", "未接入 · 0 / 16", "本机已有路由 16"},
+		{"10.8.0.104/29", "未接入 · 0 / 8", "网关明确排除 8"},
+		{"10.8.0.0/30", "部分接入 · 2 / 4", "隧道或网关端点 2"},
+		{"10.8.0.32/27", "全部接入 · 32 / 32", "未测试连通性"},
+		{"10.8.0.53/32", "全部接入 · 1 / 1", "未测试连通性"},
+		{"10.0.0.0/8", "部分接入 · 78 / 16777216", "场景范围外 16776960"},
+		{"10.8.1.0/24", "未接入 · 0 / 256", "场景范围外 256"},
+	} {
+		got := p.explainTarget(tc.input)
+		if !strings.HasPrefix(got, tc.result) || !strings.Contains(got, tc.reason) || strings.Contains(got, "10.") {
+			t.Error(tc.input, got)
+		}
+	}
+	ordinary := coverageFixture(t, false)
+	if got := ordinary.explainTarget("10.8.1.0/24"); !strings.Contains(got, "网关范围外 256") {
+		t.Fatal(got)
+	}
+	// Every subnetwork of the fixture must agree with individual forwarding decisions.
+	for step, bits := 256, 24; step > 0; step, bits = step/2, bits+1 {
+		for start := 0; start < 256; start += step {
+			ip := netip.AddrFrom4([4]byte{10, 8, 0, byte(start)})
+			target := netip.PrefixFrom(ip, bits)
+			var want uint64
+			for i := 0; i < step; i++ {
+				if p.allowed.Contains(ip) {
+					want++
+				}
+				ip = ip.Next()
+			}
+			if got := countInPrefix(target, p.routes); got != want {
+				t.Fatal(target, got, want)
+			}
+		}
+	}
+}
+
+func TestSystemCIDRQueryValidation(t *testing.T) {
+	p := coverageFixture(t, false)
+	preview := sceneProgram{prefixes: privateRanges}
+	for input, want := range map[string]string{
+		"10.8.0.53/24": "起始地址", "10.0.0.0/7": "完全位于", "0.0.0.0/0": "完全位于", "172.0.0.0/11": "完全位于", "192.168.0.0/15": "完全位于", "203.0.113.0/24": "完全位于", "::ffff:10.8.0.0/120": "完整", "fd00::/8": "完整", "10.8.0.0/33": "完整", "10.8.0.0/255.255.255.0": "完整", "never.resolve.invalid/24": "完整",
+	} {
+		got := p.explainTarget(input)
+		if !strings.Contains(got, want) || got != preview.explain(input) {
+			t.Error(input, got)
+		}
 	}
 }

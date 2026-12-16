@@ -108,7 +108,7 @@ func (check *sceneCheckDialog) template() []uint16 {
 	b := newDialogTemplate("XDial · 检查场景网段", 300, 245+extra)
 	b.item(0x82, 0xffff, 0x4080, 14, 10, 272, 14, title)
 	b.item(0x82, 0xffff, 0x4080, 14, 27, 272, 14, check.selected.line)
-	b.item(0x82, 0xffff, 0x80, 14, 51, 69, 14, "目标 IPv4")
+	b.item(0x82, 0xffff, 0x80, 14, 51, 69, 14, "IPv4 或网段")
 	b.item(0x81, loginTarget, tab|0x800080, 83, 47, 203, 19, "")
 	b.item(0x82, loginTargetResult, 0x80, 14, 72, 272, 30, "")
 	if extra > 0 {

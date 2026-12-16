@@ -148,6 +148,10 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		if v, _ := formText(ui.ctrl(loginTargetResult)); !strings.Contains(v, "已接入") {
 			t.Fatal(v)
 		}
+		ui.label(loginTarget, "10.8.0.0/24")
+		if v, ok := formText(ui.ctrl(loginTargetResult)); !ok || !strings.Contains(v, "部分接入 · 78 / 256") || !strings.Contains(v, "网关范围外 128") {
+			t.Fatal(v)
+		}
 		if i == 0 {
 			d.showCoverage(false)
 			if !visible(loginTraffic) || visible(loginTarget) || visible(loginPassword) {

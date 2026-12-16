@@ -44,11 +44,20 @@ func (p *sceneProgram) lookup(addr netip.Addr) (sceneInterval, bool) {
 func (p *sceneProgram) explain(input string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return "输入内网目标或 VPN DNS 的私网 IPv4 地址，查看匹配的映射。"
+		return "输入私网 IPv4 查看规则，或输入网段（如 10.1.2.0/24）查看候选地址数。"
+	}
+	if strings.Contains(input, "/") {
+		target, hint := queryPrefix(input)
+		if hint != "" {
+			return hint
+		}
+		total := prefixSize(target)
+		vpn := countInPrefix(target, p.prefixes)
+		return fmt.Sprintf("VPN 候选 %d / %d 个地址 · 直连 %d\r\n输入单个地址可查看匹配的规则。", vpn, total, total-vpn)
 	}
 	addr, err := netip.ParseAddr(input)
 	if err != nil || !addr.Is4() {
-		return "请输入完整的 IPv4 地址，不含域名、端口或掩码。"
+		return "请输入完整的 IPv4 地址或私网 CIDR，不含域名或端口。"
 	}
 	if !addr.IsPrivate() {
 		return "系统 VPN 仅接入私有 IPv4 地址，此地址不在候选范围内。"

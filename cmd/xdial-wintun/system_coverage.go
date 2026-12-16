@@ -27,7 +27,7 @@ func (c systemCoverage) mode() string {
 func ipv4Count(set *netipx.IPSet) uint64 {
 	var n uint64
 	for _, p := range set.Prefixes() {
-		n += uint64(1) << (32 - p.Bits())
+		n += prefixSize(p)
 	}
 	return n
 }
@@ -42,14 +42,85 @@ func (p systemPlan) routeList() string {
 	return prefixList(p.routes)
 }
 
+// Use the same canonical RFC 1918 boundary as the route builder. Never
+// silently widen a host with a mask into the surrounding network.
+func queryPrefix(input string) (netip.Prefix, string) {
+	target, err := netip.ParsePrefix(input)
+	if err != nil || !target.Addr().Is4() {
+		return netip.Prefix{}, "请输入完整的 IPv4 网段，例如 10.1.2.0/24。"
+	}
+	if target != target.Masked() {
+		return netip.Prefix{}, "请填写网段起始地址，或去掉掩码查询单个地址。"
+	}
+	if checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
+		return netip.Prefix{}, "网段必须完全位于私有 IPv4 范围内。"
+	}
+	return target, ""
+}
+
+func prefixSize(prefix netip.Prefix) uint64 {
+	return uint64(1) << (32 - prefix.Bits())
+}
+
+// Both the scene compiler and the route builder produce disjoint prefixes.
+// Overlapping CIDRs are nested, so even a /8 needs no address enumeration.
+func countInPrefix(target netip.Prefix, prefixes []netip.Prefix) uint64 {
+	var n uint64
+	for _, block := range prefixes {
+		if block.Overlaps(target) {
+			if block.Bits() <= target.Bits() {
+				return prefixSize(target)
+			}
+			n += prefixSize(block)
+		}
+	}
+	return n
+}
+
+func (p systemPlan) explainPrefix(target netip.Prefix) string {
+	total := prefixSize(target)
+	active := countInPrefix(target, p.routes)
+	if active == total {
+		return fmt.Sprintf("全部接入 · %d / %d 个地址\r\n仅匹配本次路由，未测试连通性。", active, total)
+	}
+	// The result control has two lines. Show the largest deduction, breaking
+	// ties in policy order so overlapping exclusions are counted only once.
+	status := "部分接入"
+	if active == 0 {
+		status = "未接入"
+	}
+	remaining, largest := total, uint64(0)
+	reason := ""
+	deduct := func(next uint64, label string) {
+		if n := remaining - next; n > largest {
+			largest, reason = n, label
+		}
+		remaining = next
+	}
+	c := p.coverage
+	deduct(countInPrefix(target, c.candidate.Prefixes()), "场景范围外")
+	deduct(countInPrefix(target, c.included.Prefixes()), "网关范围外")
+	deduct(countInPrefix(target, c.permitted.Prefixes()), "网关明确排除")
+	deduct(countInPrefix(target, c.unclaimed.Prefixes()), "本机已有路由")
+	deduct(active, "隧道或网关端点")
+	return fmt.Sprintf("%s · %d / %d 个地址\r\n主要原因 · %s %d 个地址", status, active, total, reason, largest)
+}
+
 func (p systemPlan) explainTarget(input string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return "输入目标 IPv4 查看本次路由。仅本地匹配，不测试连通性。"
+		return "输入 IPv4 或网段（如 10.1.2.0/24）。仅本地匹配，不测试连通性。"
+	}
+	if strings.Contains(input, "/") {
+		target, hint := queryPrefix(input)
+		if hint != "" {
+			return hint
+		}
+		return p.explainPrefix(target)
 	}
 	addr, err := netip.ParseAddr(input)
 	if err != nil || !addr.Is4() {
-		return "请输入完整的 IPv4 地址，不含域名、端口或掩码。"
+		return "请输入完整的 IPv4 地址或私网 CIDR，不含域名或端口。"
 	}
 	switch p.excludedBy(addr) {
 	case outsidePrivate:

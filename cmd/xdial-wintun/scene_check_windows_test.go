@@ -38,7 +38,7 @@ func checkHiddenSceneQuery(t *testing.T, d *loginDialog, c catalog, instance win
 		if v, ok := formText(ui.ctrl(loginPrefixes)); !ok || v != prefixList(plan.prefixes) {
 			t.Fatal("wrong candidates")
 		}
-		for input, part := range map[string]string{"10.1.2.3": "直连", "172.16.0.1": "VPN 候选", "invalid": "完整"} {
+		for input, part := range map[string]string{"10.1.2.3": "直连", "172.16.0.1": "VPN 候选", "invalid": "完整", "10.1.2.0/24": "VPN 候选 0 / 256"} {
 			ui.label(loginTarget, input)
 			if v, ok := formText(ui.ctrl(loginTargetResult)); !ok || !strings.Contains(v, part) {
 				t.Fatal("wrong lookup", v)

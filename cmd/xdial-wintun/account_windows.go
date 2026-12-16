@@ -134,7 +134,7 @@ func (d *loginDialog) template() []uint16 {
 		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
 		b.item(0x82, loginCoverageSummary, 0x80, 14, 34, 238, 33, "")
 		b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 68, 238, 54, "") // read-only multiline, vertical scroll
-		b.item(0x82, loginTargetTitle, 0x80, 14, 131, 68, 14, "查询目标 IPv4")
+		b.item(0x82, loginTargetTitle, 0x80, 14, 131, 68, 14, "IPv4 或网段")
 		b.item(0x81, loginTarget, edit, 84, 127, 168, 19, "")
 		b.item(0x82, loginTargetResult, 0x80, 14, 151, 238, 26, "")
 	}
