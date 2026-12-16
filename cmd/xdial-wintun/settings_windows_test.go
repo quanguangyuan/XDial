@@ -129,8 +129,27 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
 		t.Fatal("wrong child or login controls")
 	}
-	ui.label(loginTarget, "10.1.2.3")
-	for id, want := range map[uintptr]string{loginTargetResult: pair.selected.program.explain("10.1.2.3"), prefsCurrentResult: pair.current.program.explain("10.1.2.3"), loginPrefixes: prefixList(pair.selected.program.prefixes), formCancel: "返回设置"} {
+	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges} {
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
+		if style&0x800 == 0 {
+			t.Fatal("editable comparison", id)
+		}
+	}
+	for _, tc := range []struct{ input, title, list string }{
+		{"", "新增 · 256 个地址", "10.1.2.0/24"},
+		{"10.1.2.128/25", "新增 · 128 个地址", "10.1.2.128/25"},
+		{"10.1.2.3/24", "", ""},
+		{"", "新增 · 256 个地址", "10.1.2.0/24"},
+		{"10.1.2.3", "新增 · 1 个地址", "10.1.2.3/32"},
+	} {
+		ui.label(loginTarget, tc.input)
+		for id, want := range map[uintptr]string{prefsAddedTitle: tc.title, prefsAddedRanges: tc.list} {
+			if v, ok := formText(ui.ctrl(id)); !ok || v != want {
+				t.Fatal("wrong change view", tc.input, id, v)
+			}
+		}
+	}
+	for id, want := range map[uintptr]string{prefsRemovedRanges: "无", loginTargetResult: pair.selected.program.explain("10.1.2.3"), prefsCurrentResult: pair.current.program.explain("10.1.2.3"), loginPrefixes: prefixList(pair.selected.program.prefixes), formCancel: "返回设置"} {
 		if v, ok := formText(ui.ctrl(id)); !ok || v != want {
 			t.Fatal("wrong scene comparison", id, v)
 		}

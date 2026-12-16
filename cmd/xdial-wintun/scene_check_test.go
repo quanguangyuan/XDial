@@ -150,8 +150,11 @@ func TestSettingsSceneCheckFiltered(t *testing.T) {
 			t.Fatal("wrong scene, line or decision", tc.scene)
 		}
 	}
+	if pair.changes == nil || pair.changes.view("").added != "10.1.2.0/24" || pair.changes.view("").removed != "无" {
+		t.Fatal("expected an additional /24 in the inactive scene")
+	}
 	active, err := c.settingsSceneCheck(lib, rows[0])
-	if err != nil || active.current.scene != "" || !slices.Equal(active.selected.program.prefixes, pair.current.program.prefixes) {
+	if err != nil || active.changes != nil || active.current.scene != "" || !slices.Equal(active.selected.program.prefixes, pair.current.program.prefixes) {
 		t.Fatal("active scene compared to itself")
 	}
 	if c.systemSelection(false) != before || !c.automatic || c.checkSnapshot(lib) != nil || c.active != rows[0].id {
@@ -167,7 +170,7 @@ func TestSettingsSceneCheckRefusesStale(t *testing.T) {
 	c, lib := sceneComparisonFixture(t, true)
 	rows := c.settingsRows(settingsScenes)
 	pair, err := c.settingsSceneCheck(lib, rows[1])
-	if err != nil || pair.selected.program == nil || pair.current.program != nil || pair.comparisonIssue == "" {
+	if err != nil || pair.selected.program == nil || pair.current.program != nil || pair.changes != nil || pair.comparisonIssue == "" {
 		t.Fatal("unsupported current scene blocked preview", err)
 	}
 	if _, err := c.settingsSceneCheck(lib, rows[0]); err != errSceneUnsupported {

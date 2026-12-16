@@ -105,7 +105,11 @@ func (check *sceneCheckDialog) template() []uint16 {
 		extra = 68
 		title = "所选场景（未切换） · " + check.selected.scene
 	}
-	b := newDialogTemplate("XDial · 检查场景网段", 300, 245+extra)
+	width := uint16(300)
+	if check.changes != nil {
+		width = 470
+	}
+	b := newDialogTemplate("XDial · 检查场景网段", width, 245+extra)
 	b.item(0x82, 0xffff, 0x4080, 14, 10, 272, 14, title)
 	b.item(0x82, 0xffff, 0x4080, 14, 27, 272, 14, check.selected.line)
 	b.item(0x82, 0xffff, 0x80, 14, 51, 69, 14, "IPv4 或网段")
@@ -123,7 +127,16 @@ func (check *sceneCheckDialog) template() []uint16 {
 	b.item(0x82, 0xffff, 0x80, 14, 105+extra, 272, 14, fmt.Sprintf("所选场景候选网段（%d）", len(check.selected.program.prefixes)))
 	b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 120+extra, 272, 58, "")
 	b.item(0x82, 0xffff, 0x80, 14, 184+extra, 272, 29, "仅检查打开时的配置，不发起连接或探测。实际范围还受网关和本机路由限制。")
-	b.item(0x80, formCancel, tab, 210, 215+extra, 76, 20, back)
+	if check.changes != nil {
+		b.item(0x82, 0xffff, 0x11, 297, 10, 1, 257, "")
+		b.item(0x82, 0xffff, 0x80, 309, 10, 147, 14, "VPN 候选变化 · 相对当前场景")
+		b.item(0x82, prefsChangeScope, 0x80, 309, 27, 147, 26, "")
+		b.item(0x82, prefsAddedTitle, 0x80, 309, 56, 147, 14, "")
+		b.item(0x81, prefsAddedRanges, tab|0x00a00844, 309, 72, 147, 85, "")
+		b.item(0x82, prefsRemovedTitle, 0x80, 309, 165, 147, 14, "")
+		b.item(0x81, prefsRemovedRanges, tab|0x00a00844, 309, 181, 147, 85, "")
+	}
+	b.item(0x80, formCancel, tab, width-90, 215+extra, 76, 20, back)
 	return b.template()
 }
 
@@ -131,6 +144,14 @@ func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
 	ui.label(loginTargetResult, check.selected.program.explain(input))
 	if check.current.program != nil {
 		ui.label(prefsCurrentResult, check.current.program.explain(input))
+	}
+	if check.changes != nil {
+		view := check.changes.view(input)
+		ui.label(prefsChangeScope, view.scope)
+		ui.label(prefsAddedTitle, view.addedTitle)
+		ui.label(prefsAddedRanges, view.added)
+		ui.label(prefsRemovedTitle, view.removedTitle)
+		ui.label(prefsRemovedRanges, view.removed)
 	}
 }
 

@@ -29,6 +29,11 @@ const (
 	prefsCurrentResult
 	prefsSceneLogin
 	prefsLineLogin
+	prefsChangeScope
+	prefsAddedTitle
+	prefsAddedRanges
+	prefsRemovedTitle
+	prefsRemovedRanges
 )
 
 func settingsTemplate() []uint16 {

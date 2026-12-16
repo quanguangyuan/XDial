@@ -100,6 +100,7 @@ type scenePreview struct {
 type sceneComparison struct {
 	selected, current scenePreview
 	comparisonIssue   string
+	changes           *sceneChanges
 }
 
 func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparison, error) {
@@ -146,6 +147,11 @@ func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparis
 			result.comparisonIssue = err.Error()
 		} else if err != nil {
 			return sceneComparison{}, err
+		} else {
+			result.changes, err = compareScenePrefixes(selected.program.prefixes, result.current.program.prefixes)
+			if err != nil {
+				return sceneComparison{}, err
+			}
 		}
 	}
 	return result, nil
