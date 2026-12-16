@@ -43,6 +43,7 @@ func (r *sceneLoginReview) template() []uint16 {
 	b.item(0x81, loginServer, tab|0x800880, 14, 92, 264, 19, r.selection.server)
 	b.item(0x82, loginStatus, 0x80, 14, 121, 264, 39, "仅接入场景和网关共同允许的私网。请先核对网段，确认 Windows 授权后再输入账号和密码。")
 	b.item(0x80, loginSceneCheck, tab, 14, 168, 78, 20, "检查网段…")
+	b.item(0x80, loginReturn, tab, 14, 168, 86, 20, "返回系统 VPN")
 	b.item(0x80, formCancel, tab|1, 106, 168, 62, 20, "返回设置")
 	b.item(0x80, loginSceneVPN, tab, 174, 168, 104, 20, "确认并继续…")
 	return b.template()

@@ -36,6 +36,7 @@ const (
 	loginTargetTitle
 	loginTarget
 	loginTargetResult
+	loginReturn
 )
 
 // Only the single-host worker returns input to its caller.
@@ -120,6 +121,7 @@ func (d *loginDialog) template() []uint16 {
 	b.item(0x82, loginStatus, 0x80, 14, offset+151, 238, 26, hint)
 	if d.system == nil && d.stopped == nil {
 		b.item(0x80, loginSystem, tab, 14, offset+182, 96, 20, "系统 VPN…")
+		b.item(0x80, loginReturn, tab, 14, offset+182, 96, 20, "返回系统 VPN")
 	}
 	if extra != 0 {
 		b.item(0x80, loginSceneCheck, tab, 14, offset+208, 96, 20, "检查场景网段…")
@@ -384,6 +386,7 @@ func (d *loginDialog) requestClose() {
 	if d.child != nil {
 		windows.SetEvent(d.child.stop)
 		ui := settingsDialog{hwnd: d.hwnd}
+		ui.enable(loginReturn, false)
 		ui.label(loginStatus, "正在等待系统 VPN 退出…")
 		ui.enable(formCancel, false)
 		return
@@ -408,6 +411,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	switch msg {
 	case 0x110:
 		d.hwnd = hwnd
+		if button := ui.ctrl(loginReturn); button != 0 {
+			user32.NewProc("ShowWindow").Call(button, 0)
+		}
 		if !d.initLines() {
 			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
 			return 1
@@ -445,6 +451,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if d.system != nil && d.system.stopped() && !d.closing {
 			d.requestClose()
 			return 1
+		}
+		if d.system != nil && !d.closing && d.system.takeFocus() {
+			foregroundDialog(hwnd)
 		}
 		if d.stopped != nil && d.stopped() {
 			user32.NewProc("EndDialog").Call(hwnd, formCancel)
@@ -519,6 +528,12 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		return 1
 	case 0x111:
 		if d.check != nil {
+			return 1
+		}
+		if w == loginReturn {
+			if d.child != nil && d.finished && !d.closing && !tray.quitting && !d.child.requestFocus() {
+				ui.label(loginStatus, "无法找回窗口，请在任务栏查看系统 VPN。")
+			}
 			return 1
 		}
 		if d.sceneEntry != nil && w&0xffff != formCancel && w&0xffff != loginSceneVPN && w&0xffff != loginSceneCheck {

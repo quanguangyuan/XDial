@@ -29,6 +29,9 @@ func TestSystemGatewayWindows(t *testing.T) {
 		if got, e := receiver.acceptGateway(flag.Arg(0), true); e != nil || got != server {
 			t.Fatal("gateway copy failed", e)
 		}
+		if !receiver.takeFocus() || receiver.takeFocus() || receiver.stopped() {
+			t.Fatal("missing or repeated focus request across processes")
+		}
 		return
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
@@ -48,6 +51,9 @@ func TestSystemGatewayWindows(t *testing.T) {
 	}
 	if args, e = manual.systemArgs(id, ""); e != nil || manual.gateway != 0 || args != "-system-worker "+id {
 		t.Fatal("manual mode changed")
+	}
+	if windows.SetEvent(sender.focus) != nil || windows.SetEvent(sender.focus) != nil {
+		t.Fatal("cannot signal the synthetic worker")
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSystemGatewayWindows$", "-test.timeout=15s", "--", id)
 	if out, e := cmd.CombinedOutput(); e != nil {

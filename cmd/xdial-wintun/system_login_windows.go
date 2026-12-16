@@ -124,6 +124,13 @@ func (d *loginDialog) launchSystem(scoped bool) {
 		return
 	}
 	d.finished = true
+	if !d.closing {
+		d.showSystemParent()
+	}
+}
+
+func (d *loginDialog) showSystemParent() {
+	ui := settingsDialog{hwnd: d.hwnd}
 	d.showSession(true)
 	for _, i := range []uintptr{loginSystem, loginSceneVPN, loginSceneCheck, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
@@ -133,6 +140,8 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	ui.label(loginTraffic, "请在授权后的窗口输入账号密码")
 	ui.label(loginStatus, "请在系统 VPN 窗口完成登录。关闭任一窗口均会断开。")
 	ui.label(formCancel, "停止")
+	user32.NewProc("ShowWindow").Call(ui.ctrl(loginReturn), 4)         // SW_SHOWNOACTIVATE
+	user32.NewProc("SendMessageW").Call(d.hwnd, 0x401, loginReturn, 0) // DM_SETDEFID
 }
 
 func (d *loginDialog) pollSystem() {

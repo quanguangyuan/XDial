@@ -66,11 +66,11 @@ func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 // No stream crosses the UAC boundary. Each event carries one bit.
 // The worker watches the tray process independently of the Stop event.
-type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway windows.Handle }
+type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway, focus windows.Handle }
 
 func (s *traySession) close() {
 	s.releaseGateway()
-	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored} {
+	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored, s.focus} {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
@@ -100,6 +100,16 @@ func (s *traySession) signals(id string, create bool) error {
 		if err != nil {
 			return err
 		}
+	}
+	// Only the system VPN has a separate, persistent account window.
+	if strings.HasPrefix(id, "system-") {
+		var err error
+		if create {
+			s.focus, err = windows.CreateEvent(nil, 0, 0, eventKey(id, "focus"))
+		} else {
+			s.focus, err = windows.OpenEvent(windows.SYNCHRONIZE, false, eventKey(id, "focus"))
+		}
+		return err
 	}
 	return nil
 }

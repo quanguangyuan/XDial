@@ -436,20 +436,16 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	case trayMessage:
 		if loginWindow != nil {
 			if l == 0x202 {
-				owner := loginWindow.hwnd
-				if check := loginWindow.check; check != nil && check.hwnd != 0 {
-					owner = check.hwnd
-				}
-				user32.NewProc("SetForegroundWindow").Call(owner)
+				loginWindow.recall()
 			}
 			return 0
 		}
 		if settingsWindow != nil {
 			if l == 0x202 {
 				if check := settingsWindow.check; check != nil && check.hwnd != 0 {
-					user32.NewProc("SetForegroundWindow").Call(check.hwnd)
+					foregroundDialog(check.hwnd)
 				} else if !settingsWindow.busy {
-					user32.NewProc("SetForegroundWindow").Call(settingsWindow.hwnd)
+					foregroundDialog(settingsWindow.hwnd)
 				}
 			}
 			return 0
