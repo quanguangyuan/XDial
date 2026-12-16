@@ -40,6 +40,10 @@ func main() {
 }
 
 func run() error {
+	if trayBuild != "1" && len(os.Args) == 2 && os.Args[1] == "-version" {
+		fmt.Println("XDial Wintun CLI", runningRevision())
+		return nil
+	}
 	// Only the exact standalone GUI invocation can enter this mode. All
 	// combinations with other flags are rejected by the normal flag parser.
 	if len(os.Args) == 2 && os.Args[1] == "-tray-self-check" {

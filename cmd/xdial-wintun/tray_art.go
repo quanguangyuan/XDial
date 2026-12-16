@@ -144,7 +144,7 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	}
 	s.circle(37, float64(badgeY+11), 4, color)
 	labels := []panelText{
-		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, "Wintun 实验版"},
+		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 198, 29, 13, 500, 0x536872, panelVersion()},
 		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
 		{153, 213, 191, 30, 12, 400, 0x536872, target},

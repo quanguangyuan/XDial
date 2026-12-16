@@ -68,7 +68,7 @@ func notifyTray(op uintptr) bool {
 		n.Icon = windows.Handle(tray.onlineIcon)
 	}
 	status, _ := trayLabels()
-	tip, _ := windows.UTF16FromString("XDial · " + status)
+	tip, _ := windows.UTF16FromString("XDial " + panelVersion() + " · " + status)
 	copy(n.Tip[:], tip)
 	ok, _, _ := shell32.NewProc("Shell_NotifyIconW").Call(op, uintptr(unsafe.Pointer(&n)))
 	return ok != 0
@@ -535,7 +535,7 @@ func runTray(o trayOptions, selfCheck bool) error {
 	if atom, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		return err
 	}
-	h, _, err := user32.NewProc("CreateWindowExW").Call(0x80, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(wide("XDial · Wintun"))), 0x80000000, 0, 0, panelWidth, panelHeight, 0, 0, 0, 0)
+	h, _, err := user32.NewProc("CreateWindowExW").Call(0x80, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(wide("XDial "+panelVersion()))), 0x80000000, 0, 0, panelWidth, panelHeight, 0, 0, 0, 0)
 	if h == 0 {
 		return err
 	}

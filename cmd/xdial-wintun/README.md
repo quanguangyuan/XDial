@@ -4,13 +4,16 @@ This separate Windows executable tests packet ingress with sing-tun's Wintun ada
 
 ## Build
 
+Build versioned packages from a clean checkout. Both executables embed the same full Git commit while retaining distinct hashes. The CLI accepts -version alone to print that commit offline. Omit the buildRevision assignment for uncommitted experiments. An unstamped build reports unknown.
+
 From Git Bash at the repository root with the pinned Go toolchain, run
 
     bash scripts/prepare-patched-go-mod.sh
     bash scripts/prepare-patched-go-mod.sh --check
     export GOWORK="$(cygpath -w "$PWD/build/patched-go/xdial.work")"
     go test -count=1 -tags with_gvisor,with_utls ./cmd/xdial-wintun
-    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags=-buildid= -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+    commit=$(git rev-parse HEAD)
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-buildid= -X main.buildRevision=$commit" -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
 
     git rev-parse HEAD > build/COMMIT.txt
     sha256sum build/xdial-wintun.exe
@@ -56,7 +59,8 @@ The GUI is an optional entry point for the foreground experiment. The installed 
 
 Build the separate windowed executable using the prepared workspace above.
 
-    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-buildid= -H windowsgui -X main.trayBuild=1' -tags with_gvisor,with_utls -o build/xdial-wintun-tray.exe ./cmd/xdial-wintun
+    commit=$(git rev-parse HEAD)
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-buildid= -H windowsgui -X main.trayBuild=1 -X main.buildRevision=$commit" -tags with_gvisor,with_utls -o build/xdial-wintun-tray.exe ./cmd/xdial-wintun
 
 Double-click the GUI executable as a standard user to open a temporary sample library. The dial simulates its two states here. Changes to samples are discarded on exit. The explicit -tray-preview option also disables opening real libraries. Neither preview loads a user profile or connects automatically.
 
@@ -203,6 +207,8 @@ For a live test use a trusted local executable, trusted profile directory and th
 
 Left-click the tray icon to show or hide the panel. Select the dial or press Enter or Space to connect or stop. Escape hides the panel and keeps an active session running. The three-dot button and tray context menu offer the same actions and Exit. An explicit Connect starts one copy of the current executable through normal Windows UAC. Use the same account for elevation. After the source and TLS checks, enter both fields manually in Windows Credential UI. Saved profile fields are ignored. The prompt disables persistence. The panel receives no account data. If cancelling during the system prompt, dismiss that prompt as well. No automatic login or retry occurs.
 
+The panel header and notification icon tooltip show the first seven characters of the running build's commit. F11 shows the full commit even before a connection. The same identifier appears in exported diagnostics. Renaming the executable or moving the folder leaves it unchanged. This label helps identify a build. Verify the SHA256 separately for file integrity.
+
 F11 shows the last connection attempt in this tray process. The panel records fixed milestones and relative observation times in memory. Several milestones can arrive together. The ready interval includes any time waiting for shutdown and is not a measurement of traffic. The worker signals successful cleanup only after Stop succeeds and both the temporary adapter and the target route are gone. Missing confirmation after tunnel startup blocks another connection in this tray instance. The report does not attest to server logout, application access or a particular cause of authentication failure.
 
 After reviewing the snapshot, choose whether to export it to a new text file in an existing directory on a local fixed drive. No file is written automatically. The snapshot omits credentials, profile data, network identifiers, file paths, process IDs and raw errors. Opening diagnostics performs no network probes. The Windows lab exercises normal tray stop, parent exit and peer closure with independent readiness and cleanup signals.
@@ -317,7 +323,7 @@ Opening the same installed application again from Start or its desktop shortcut 
 
 To package the GUI built above, use NSIS 3 with the verified GUI as PAYLOAD. From Git Bash on Windows, run the following with makensis on PATH.
 
-    rev=$(git rev-parse --short=7 HEAD)
+    rev=$(git rev-parse HEAD | cut -c1-7)
     MSYS2_ARG_CONV_EXCL='*' makensis /V2 "/DREV=$rev" "/DPAYLOAD=$(cygpath -w "$PWD/build/xdial-wintun-tray.exe")" "/DSETUP=$(cygpath -w "$PWD/build/XDial-Wintun-$rev-Setup.exe")" cmd/xdial-wintun/installer/setup.nsi
 
-The hosted Windows job checks a silent installation to a fresh path containing spaces, the GUI checksum, both shortcut targets, duplicate-install protection and uninstallation with an unrelated file present. Interactive wizard pages require a separate manual check.
+The hosted Windows job checks a silent installation to a fresh path containing spaces, the GUI checksum, embedded commit, registered version, both shortcut targets, duplicate-install protection and uninstallation with an unrelated file present. Interactive wizard pages require a separate manual check.

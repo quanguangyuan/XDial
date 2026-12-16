@@ -35,8 +35,11 @@ jobs:
           export CGO_ENABLED=0
           go test -trimpath -count=1 -timeout 120s -tags with_gvisor,with_utls ./cmd/xdial-wintun ./core/windowsdesktop ./core/windowsservice/... sslcon/auth
           go version
-          git rev-parse HEAD
-          go build -buildvcs=false -trimpath -ldflags=-buildid= -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          commit=$(git rev-parse HEAD)
+          go build -buildvcs=false -trimpath -ldflags="-buildid= -X main.buildRevision=$commit" -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          version=$(build/xdial-wintun.exe -version)
+          test "$version" = "XDial Wintun CLI $commit"
+          echo "$version"
           go version -m build/xdial-wintun.exe | grep -E '^[[:space:]]+(mod|build)[[:space:]]'
           sha256sum build/xdial-wintun.exe
       - name: Offline CLI with a temporary DPAPI profile

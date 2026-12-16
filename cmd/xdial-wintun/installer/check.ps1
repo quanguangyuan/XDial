@@ -2,12 +2,13 @@
 param([Parameter(Mandatory)][string]$Compiler)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'Hosted Windows test only' }
-$rev = (git rev-parse --short=7 HEAD).Trim()
-if ($rev -notmatch '^[a-f0-9]{7,}$') { throw 'Missing revision' }
+$commit = (git rev-parse HEAD).Trim()
+if ($commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Missing revision' }
+$rev = $commit.Substring(0, 7)
 $payload = Join-Path $PWD 'build/xdial-wintun-tray.exe'
 $setup = Join-Path $PWD 'build/Setup.exe'
 $env:CGO_ENABLED = '0'
-& go build -buildvcs=false -trimpath '-ldflags=-buildid= -H windowsgui -X main.trayBuild=1' -tags 'with_gvisor,with_utls' -o $payload ./cmd/xdial-wintun
+& go build -buildvcs=false -trimpath "-ldflags=-buildid= -H windowsgui -X main.trayBuild=1 -X main.buildRevision=$commit" -tags 'with_gvisor,with_utls' -o $payload ./cmd/xdial-wintun
 if ($LASTEXITCODE) { throw 'GUI build failed' }
 & $Compiler /V2 "/DREV=$rev" "/DSETUP=$setup" "/DPAYLOAD=$payload" (Join-Path $PSScriptRoot 'setup.nsi')
 if ($LASTEXITCODE) { throw 'Installer build failed' }
@@ -22,6 +23,10 @@ foreach ($item in @($dir,$key) + $links) { if (Test-Path -LiteralPath $item) { t
 $p = Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -PassThru -Wait
 if ($p.ExitCode -ne 0 -or (Get-FileHash $exe).Hash -ne $hash) { throw 'Install or hash check failed' }
 $entry = Get-ItemProperty -LiteralPath $key
+if ($entry.DisplayVersion -cne $rev -or !([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains($commit))) {
+    throw 'Installed GUI and registered version must match the build revision'
+}
+Write-Output "Installed GUI revision $commit"
 if ($entry.InstallLocation -ne $dir -or $entry.UninstallString -ne ('"' + $uninstall + '"')) { throw 'Invalid uninstall registration' }
 $ws = New-Object -ComObject WScript.Shell
 foreach ($link in $links) {

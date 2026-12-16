@@ -107,10 +107,10 @@ func (d *diagnostics) result() string {
 }
 func (d diagnostics) report(now time.Time) string {
 	if d.n == 0 {
-		return "暂无真实连接记录。示例模式不生成连接记录。"
+		return diagnosticVersion() + "\r\n暂无真实连接记录。示例模式不生成连接记录。"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "XDial · 单目标连接诊断\r\n结果　%s\r\n", d.result())
+	fmt.Fprintf(&b, "%s\r\n单目标连接诊断\r\n结果　%s\r\n", diagnosticVersion(), d.result())
 	if d.seen(routeReady) {
 		end := now
 		if d.seen(workerEnded) {
