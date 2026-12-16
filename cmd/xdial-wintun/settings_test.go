@@ -66,3 +66,94 @@ func TestSettingsFilteredEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsQuickVPN(t *testing.T) {
+	lib, c, want := duplicateVPNFixture(t)
+	rows := filterNumberedRows(c.settingsRows(settingsLines), "Free VPN", nil, false)
+	if len(rows) != 2 || rows[1].id != want.id {
+		t.Fatal("missing duplicates")
+	}
+	valid := true
+	current := func() bool { return valid }
+	reject := func(catalogEdit) { t.Fatal("unexpected write") }
+	c.reviewSettingsQuick(settingsLines, rows[1], current, func(string) bool { return false }, reject)
+	c.reviewSettingsQuick(settingsLines, rows[1], current, func(string) bool { valid = false; return true }, reject)
+	valid = true
+	for _, enable := range []bool{false, true} {
+		calls := 0
+		c.reviewSettingsQuick(settingsLines, rows[1], current, func(body string) bool {
+			if !strings.Contains(body, "来源 #3") || !strings.Contains(body, "F3 #") || strings.Contains(body, ".invalid") {
+				t.Fatal("bad confirmation")
+			}
+			return true
+		}, func(e catalogEdit) {
+			calls++
+			if e.op != "vpnState" || e.id != want.id || e.enabled != enable {
+				t.Fatal("wrong target")
+			}
+			lib = editTestApply(t, lib, e)
+			editTestReject(t, lib, e)
+		})
+		var err error
+		c, err = projectLibrary(lib)
+		if err != nil || calls != 1 || c.line(want.id).enabled != enable || !c.line("free").enabled {
+			t.Fatal("sibling changed")
+		}
+	}
+}
+
+func TestSettingsQuickProtect(t *testing.T) {
+	lib := strings.Replace(editFixture, "\"name\":\"Free\"", "\"name\":\"Free\\u200b\"", 1)
+	change := catalogEdit{op: "vpnState", id: "free", name: "unrelated", server: "other.invalid"}
+	out := editTestApply(t, lib, change)
+	editTestPreserved(t, out)
+	l := editTestProfile(t, out).FindLine("free")
+	if l.Enabled || l.Name != "Free\u200b" || l.VPNServer != "one.invalid" {
+		t.Fatal("rewrote stored line data")
+	}
+	lib = strings.Replace(editFixture, "\"profiles\":[", "\"profiles\":["+editRemote+",", 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range c.settingsRows(settingsLines) {
+		if c.settingsQuick(settingsLines, r, false).op != "" {
+			t.Fatal("locked")
+		}
+		if r.id == "off" {
+			continue
+		}
+		if c.settingsQuick(settingsLines, r, true).op != "" {
+			t.Fatal("unsafe operation offered")
+		}
+		editTestReject(t, lib, catalogEdit{op: "vpnState", id: r.id})
+	}
+}
+
+func TestSettingsQuickScene(t *testing.T) {
+	c, err := projectLibrary(editFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range c.settingsRows(settingsScenes) {
+		calls := 0
+		if c.settingsQuick(settingsScenes, r, false).op != "" {
+			t.Fatal("online switch")
+		}
+		c.reviewSettingsQuick(settingsScenes, r, func() bool { return true }, func(body string) bool {
+			if !strings.Contains(body, "关闭自动") || !strings.Contains(body, "单目标 VPN") || !strings.Contains(body, "F2 #") {
+				t.Fatal("missing impact")
+			}
+			return true
+		}, func(e catalogEdit) {
+			calls++
+			after, err := projectLibrary(editTestApply(t, editFixture, e))
+			if err != nil || after.automatic || after.active != r.id || after.settingsQuick(settingsScenes, r, true).op != "" {
+				t.Fatal("wrong selection", i)
+			}
+		})
+		if calls != 1 {
+			t.Fatal("missing selection")
+		}
+	}
+}

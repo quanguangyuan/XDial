@@ -273,7 +273,16 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		if err := editScene(draft, &p, edit); err != nil {
 			return "", err
 		}
-	case "vpn", "removeVPN":
+	case "vpn", "removeVPN", "vpnState":
+		if edit.op == "vpnState" {
+			// A status change only owns the enabled bit. Never round-trip a
+			// sanitized display name or accept a replacement server here.
+			l := p.FindLine(edit.id)
+			if edit.id == "" || l == nil || l.Enabled == edit.enabled || (edit.enabled && (l.AllowInsecure || !validVPNServer(l.VPNServer))) {
+				return "", errChanged
+			}
+			edit.server = l.VPNServer
+		}
 		ownerIndex, err := editVPNOwner(&p, sources, edit)
 		if err != nil {
 			return "", err
@@ -486,8 +495,10 @@ func editVPN(root, draft editObject, owner int, edit catalogEdit) error {
 		if edit.op == "removeVPN" {
 			lines = slices.Delete(lines, i, i+1)
 		} else {
-			line["name"] = editJSON(edit.name)
-			line["vpn_server"] = editJSON(edit.server)
+			if edit.op != "vpnState" {
+				line["name"] = editJSON(edit.name)
+				line["vpn_server"] = editJSON(edit.server)
+			}
 			line["enabled"] = editJSON(edit.enabled)
 			lines[i] = editJSON(line)
 		}

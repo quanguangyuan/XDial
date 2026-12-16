@@ -23,6 +23,7 @@ const (
 	prefsPlan
 	prefsMappings
 	prefsStatus
+	prefsQuick
 )
 
 func settingsTemplate() []uint16 {
@@ -46,8 +47,9 @@ func settingsTemplate() []uint16 {
 	d.item(0x82, 0xffff, 0x80, 116, 36, 26, 12, "搜索")
 	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 276, 18, "")
 	d.item(0x80, prefsClear, tab, 425, 32, 43, 18, "清除")
-	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 163, "")
-	d.item(0x82, prefsCount, 0x4080, 116, 226, 352, 12, "")
+	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
+	d.item(0x82, prefsCount, 0x4080, 116, 224, 273, 12, "")
+	d.item(0x80, prefsQuick, tab, 393, 218, 75, 20, "")
 	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")
 	d.item(0x80, prefsRelated, tab, 198, 250, 66, 20, "")
 	d.item(0x80, prefsAdd, tab, 270, 250, 75, 20, "")
@@ -171,6 +173,17 @@ func (s *settingsDialog) buttons() {
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
 	s.enable(prefsRelated, ok)
+	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
+	visible := uintptr(0)
+	if s.page == settingsLines || s.page == settingsScenes {
+		visible = 5
+	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsQuick), visible)
+	if quick.label == "" {
+		quick.label = "无可用操作"
+	}
+	s.label(prefsQuick, quick.label)
+	s.enable(prefsQuick, ok && quick.op != "")
 }
 func (s *settingsDialog) refresh() {
 	s.revision, s.dir, s.phase = tray.catalog.revision, tray.options.dir, tray.phase
@@ -336,6 +349,11 @@ func (s *settingsDialog) run(id uintptr) {
 			manualMenu()
 		case settingsScenes:
 			catalogMenu(false)
+		}
+	case prefsQuick:
+		if sel, ok := s.selection(); ok {
+			current := func() bool { return s.current() && tray.canStart() }
+			tray.catalog.reviewSettingsQuick(sel.page, sel.row, current, func(body string) bool { return message("确认配置变更", body, 0x134) }, changeOnce)
 		}
 	case prefsAdd:
 		if !tray.canStart() {

@@ -53,6 +53,9 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	if sel, ok := s.selection(); !ok || !sel.edit || sel.row.id != "free" || len(s.rows) != 1 {
 		t.Fatal("filter or editor binding")
 	}
+	if text, ok := formText(s.ctrl(prefsQuick)); !ok || text != "停用线路" {
+		t.Fatal("missing line status action")
+	}
 	tray.phase = trayOnline
 	if _, ok := s.selection(); ok {
 		t.Fatal("accepted stale phase")
@@ -63,6 +66,9 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	}
 	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsAdd)); v != 0 {
 		t.Fatal("online create enabled")
+	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsQuick)); v != 0 {
+		t.Fatal("online toggle enabled")
 	}
 	tray.options.dir = "changed"
 	if _, ok := s.selection(); ok {

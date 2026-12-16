@@ -118,3 +118,69 @@ func (c catalog) settingsSelection(page settingsPage, row memberChoice, editable
 	}
 	return s, true
 }
+
+// Settings actions use the same library transaction as the full editors.
+// An empty op is a display-only reason, never a request to save.
+type settingsQuickAction struct {
+	label, op string
+	enabled   bool
+}
+
+func (c catalog) settingsQuick(page settingsPage, row memberChoice, editable bool) settingsQuickAction {
+	sel, ok := c.settingsSelection(page, row, editable)
+	if !ok {
+		return settingsQuickAction{}
+	}
+	if !editable {
+		return settingsQuickAction{label: "连接期间只读"}
+	}
+	if page == settingsScenes {
+		if row.id == c.active {
+			if c.automatic {
+				return settingsQuickAction{label: "固定当前场景", op: "select"}
+			}
+			return settingsQuickAction{label: "当前场景"}
+		}
+		return settingsQuickAction{label: "选用场景", op: "select"}
+	}
+	if page != settingsLines {
+		return settingsQuickAction{}
+	}
+	if !sel.edit {
+		return settingsQuickAction{label: "仅本地 VPN"}
+	}
+	l := c.lines[row.ordinal-1]
+	if l.enabled {
+		if l.refs != 0 {
+			return settingsQuickAction{label: "引用中不可停用"}
+		}
+		return settingsQuickAction{label: "停用线路", op: "vpnState"}
+	}
+	if l.insecure || !validVPNServer(l.server) {
+		return settingsQuickAction{label: "请检查线路"}
+	}
+	return settingsQuickAction{label: "启用线路", op: "vpnState", enabled: true}
+}
+
+func (c catalog) reviewSettingsQuick(page settingsPage, row memberChoice, current func() bool, confirm func(string) bool, save func(catalogEdit)) {
+	if !current() {
+		return
+	}
+	a := c.settingsQuick(page, row, true)
+	var body string
+	switch a.op {
+	case "vpnState":
+		body = a.label + "？\n\n" + c.lines[row.ordinal-1].actionLabel(row.ordinal) + "\n\n只修改启用状态，不发起连接。"
+	case "select":
+		body = a.label + "？\n\n" + c.sceneCard(row.id).details()
+		if c.automatic {
+			body += "\n\n手动选用会关闭自动场景选择。"
+		}
+		body += "\n只保存场景选择，不发起连接。"
+	default:
+		return
+	}
+	if confirm(body) && current() {
+		save(catalogEdit{op: a.op, id: row.id, enabled: a.enabled})
+	}
+}
