@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"unsafe"
@@ -17,14 +18,18 @@ const (
 	loginStatus
 )
 
-// The tray checks an account only. A tunnel worker uses the same dialog
-// after uplink preflight, with a fixed destination and a separate action.
+// Only the single-host worker returns input to its caller.
+
 type loginDialog struct {
 	hwnd, font     uintptr
 	server         string
 	stopped        func() bool
-	verify         func(string, string, string) string
-	pending        chan string
+	verify         func(context.Context, string, string, string) loginResult
+	pending        chan loginResult
+	cancel         context.CancelFunc
+	closing        bool
+	web            *webSession
+	stopEdge       func()
 	finished       bool
 	user, password string // worker only, never sent to the tray
 }
@@ -35,7 +40,7 @@ var loginCallback = windows.NewCallback(loginProc)
 func (d *loginDialog) template() []uint16 {
 	const tab = 0x10000
 	const edit = tab | 0x800080
-	title, hint, action := "登录 VPN", "仅在点击登录后联网验证一次。不保存密码，不建立隧道。", "登录"
+	title, hint, action := "连接浏览器 VPN", "仅专用 Edge 窗口通过隧道访问 HTTPS。不保存密码，不改系统网络。", "登录并连接"
 	serverStyle := uint32(edit)
 	if d.server != "" {
 		serverStyle |= 0x800
@@ -71,8 +76,13 @@ func showAccount() {
 		return
 	}
 	tray.menu = true
-	defer func() { tray.menu = false }()
-	d := loginDialog{server: tray.catalog.accountServer(previewOnly()), verify: verifyAccount}
+	defer func() {
+		tray.menu = false
+		if tray.quitting {
+			exitTray()
+		}
+	}()
+	d := loginDialog{server: tray.catalog.accountServer(previewOnly()), verify: connectAccount}
 	if err := d.show(tray.hwnd); err != nil && !errors.Is(err, errCancelled) {
 		showError(err)
 	}
@@ -100,6 +110,14 @@ func (d *loginDialog) show(owner uintptr) error {
 	}
 	loginWindow = d
 	defer func() {
+		d.disconnect()
+		if pending := d.pending; pending != nil {
+			go func() {
+				if late := <-pending; late.session != nil {
+					late.session.close()
+				}
+			}()
+		}
 		loginWindow = nil
 		if d.font != 0 {
 			gdi.NewProc("DeleteObject").Call(d.font)
@@ -149,13 +167,43 @@ func (d *loginDialog) submit() {
 		user32.NewProc("EndDialog").Call(d.hwnd, formSave)
 		return
 	}
-	ch := make(chan string, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
+	ch := make(chan loginResult, 1)
 	d.pending = ch
-	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, formCancel} {
+	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave} {
 		ui.enable(id, false)
 	}
-	ui.label(loginStatus, "正在验证服务器证书和账号，请稍候…")
-	go func() { ch <- d.verify(server, user, password) }()
+	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
+	verify := d.verify
+	go func() { ch <- verify(ctx, server, user, password) }()
+}
+
+func (d *loginDialog) disconnect() {
+	if d.cancel != nil {
+		d.cancel()
+		d.cancel = nil
+	}
+	if d.stopEdge != nil {
+		d.stopEdge()
+		d.stopEdge = nil
+	}
+	if d.web != nil {
+		d.web.close()
+		d.web = nil
+	}
+}
+func (d *loginDialog) requestClose() {
+	d.closing = true
+	if d.pending != nil {
+		d.cancel()
+		ui := settingsDialog{hwnd: d.hwnd}
+		ui.label(loginStatus, "正在取消并清理连接…")
+		ui.enable(formCancel, false)
+		return
+	}
+	d.disconnect()
+	user32.NewProc("EndDialog").Call(d.hwnd, formCancel)
 }
 
 func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
@@ -187,31 +235,72 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			user32.NewProc("EndDialog").Call(hwnd, formCancel)
 			return 1
 		}
+		if d.web != nil {
+			select {
+			case <-d.web.done:
+				d.disconnect()
+				ui.label(loginHeading, "浏览器 VPN 已断开")
+				ui.label(loginStatus, "VPN 隧道已断开。未自动重连。")
+				ui.enable(formSave, false)
+				ui.label(formCancel, "关闭")
+			default:
+			}
+		}
 		select {
 		case result := <-d.pending:
 			d.pending = nil
 			d.finished = true
-			ui.label(loginStatus, result)
-			ui.label(formCancel, "关闭")
-			ui.enable(formCancel, true)
-			user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
+			d.web = result.session
+			if d.closing || tray.quitting {
+				d.requestClose()
+				return 1
+			}
+			ui.label(loginStatus, result.status)
+			if d.web != nil {
+				ui.label(loginHeading, "浏览器 VPN 已连接")
+				ui.label(formCancel, "断开")
+				ui.label(formSave, "打开 Edge")
+				ui.enable(formSave, true)
+				user32.NewProc("SetFocus").Call(ui.ctrl(formSave))
+			} else {
+				ui.label(formCancel, "关闭")
+				user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
+			}
 		default:
 		}
 		return 1
 	case 0x10:
-		if d.pending == nil {
-			user32.NewProc("EndDialog").Call(hwnd, formCancel)
-		}
+		d.requestClose()
 		return 1
 	case 0x111:
-		if w>>16 != 0 || d.pending != nil {
+		if w>>16 != 0 {
 			return 0
 		}
+		if w&0xffff == formCancel {
+			d.requestClose()
+			return 1
+		}
+		if d.pending != nil || d.closing {
+			return 1
+		}
 		switch w & 0xffff {
-		case formCancel:
-			user32.NewProc("EndDialog").Call(hwnd, formCancel)
 		case formSave:
-			d.submit()
+			if d.web == nil {
+				d.submit()
+				return 1
+			}
+			if d.stopEdge != nil {
+				return 1
+			}
+			stop, err := openTunnelEdge(d.web.route)
+			if err != nil {
+				ui.label(loginStatus, "隧道已连接，但无法启动独立 Edge。请检查 Edge 安装或系统策略。")
+			} else {
+				d.stopEdge = stop
+				ui.label(loginStatus, "请在新 Edge 窗口输入 HTTPS 网址。保持本窗口打开，点断开结束隧道。")
+				ui.enable(formSave, false)
+				user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
+			}
 		case loginReveal:
 			mask := uintptr(0x25cf)
 			if ui.send(loginReveal, 0xf0, 0, 0) == 1 {

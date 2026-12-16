@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
+	"flag"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,12 +26,12 @@ func TestAccountHiddenWindows(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var calls atomic.Int32
-	d := loginDialog{verify: func(server, user, pass string) string {
+	d := loginDialog{verify: func(_ context.Context, server, user, pass string) loginResult {
 		calls.Add(1)
 		if server != "lab.invalid:8443" || user != "lab-user" || pass != "  synthetic  " {
-			return loginRejected
+			return loginResult{status: loginRejected}
 		}
-		return loginVerified
+		return loginResult{status: loginConnected}
 	}}
 	loginWindow = &d
 	defer func() { loginWindow = nil }()
@@ -62,7 +65,7 @@ func TestAccountHiddenWindows(t *testing.T) {
 	d.submit()
 	select {
 	case result := <-d.pending:
-		if result != loginVerified {
+		if result.status != loginConnected {
 			t.Fatal("wrong fields")
 		}
 	case <-time.After(3 * time.Second):
@@ -96,11 +99,13 @@ func TestAccountTLSWindows(t *testing.T) {
 		n := calls.Add(1)
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 16384))
 		if r.Method != "POST" {
-			t.Error("unexpected tunnel request")
+			if n != 3 || r.Method != "CONNECT" {
+				t.Error("unexpected tunnel request")
+			}
 			w.WriteHeader(403)
 			return
 		}
-		if n == 1 || n == 3 {
+		if n == 1 || n == 4 {
 			if strings.Contains(string(body), "lab-password") {
 				t.Error("early submission")
 			}
@@ -121,13 +126,77 @@ func TestAccountTLSWindows(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
 	x509.SetFallbackRoots(roots)
-	for i, want := range []string{loginVerified, loginRejected} {
-		got := verifyAccount(srv.Listener.Addr().String(), "lab-user", "lab-password")
-		if got != want || calls.Load() != int32(2*i+2) {
+	for i, want := range []string{loginTunnelFailed, loginRejected} {
+		got := connectAccount(context.Background(), srv.Listener.Addr().String(), "lab-user", "lab-password")
+		if got.status != want || got.session != nil || calls.Load() != int32(2*i+3) {
 			t.Fatal("wrong result or retry", got, calls.Load())
 		}
 		if auth.Conn != nil || auth.BufR != nil || auth.WebVpnCookie != "" || session.Sess.SessionToken != "" || auth.Prof.Username != "" || auth.Prof.Password != "" {
 			t.Fatal("left session data")
 		}
+	}
+}
+
+// Exercise the same Windows job admission path without starting Edge or
+// touching an existing browser. A different local process must be refused.
+func TestAccountBrowserJobWindows(t *testing.T) {
+	if flag.NArg() == 1 && strings.HasPrefix(flag.Arg(0), "127.0.0.1:") {
+		conn, err := net.DialTimeout("tcp4", flag.Arg(0), time.Second*3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		var b [1]byte
+		if _, err := io.ReadFull(conn, b[:]); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	addr := ln.Addr().String()
+	ln.SetDeadline(time.Now().Add(10 * time.Second))
+	outside, err := net.DialTimeout("tcp4", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outside.Close()
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if ownsBrowserSocket(job, peer) {
+		t.Fatal("unrelated process admitted")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := launchJob(job, []string{exe, "-test.run=^TestAccountBrowserJobWindows$", "--", addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	child, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Close()
+	if !ownsBrowserSocket(job, child) {
+		t.Fatal("job member denied")
+	}
+	child.Write([]byte{1})
+	if rc, err := windows.WaitForSingleObject(h, 8000); err != nil || rc != windows.WAIT_OBJECT_0 {
+		t.Fatal("child did not exit", err)
 	}
 }

@@ -99,6 +99,11 @@ func stopTray() {
 	}
 }
 func exitTray() {
+	if loginWindow != nil {
+		tray.quitting = true
+		loginWindow.requestClose()
+		return
+	}
 	tray.latencyDemo = latencyJobs{}
 	if tray.session.proc != 0 || tray.phase == trayStarting {
 		tray.quitting = true
