@@ -59,3 +59,14 @@ jobs:
           if ((Get-DefaultRoutes) -ne $before) { throw 'Default routes changed' }
           Write-Output 'Default IPv4 routes unchanged'
           exit $result
+      - name: Verify per-user setup and removal
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS unavailable' }
+          }
+          ./cmd/xdial-wintun/installer/check.ps1 -Compiler $compiler

@@ -306,3 +306,14 @@ When changing a scene default in F2 or F3, compare the old and new F3 numbers wi
 F6 previews show where the single-host VPN comes from before and after a mapping change. Each side uses its own F6 position and the original F8 rule number. A move can change the position without changing the VPN. Removing a mapping can return selection to the scene default. These are offline configuration projections, independent of live traffic.
 
 F6 marks the mapping that selects the single-host VPN in the saved scene. The header shows the source even when a filter hides that row. Use 单目标=来源 to locate it, or 单目标=重复 to find later references to the same line. 单目标=可拨 and 单目标=不可拨 check local prerequisites for the source row only. A default-only selection or a scene without a VPN has no source mapping. Filtering never dials or changes priority.
+
+## Per-user Windows setup
+
+Use the versioned Setup.exe for the Wintun experiment. The Simplified Chinese wizard lets you choose a directory, an optional desktop shortcut and whether to open the panel on completion. Exit a previous tray from its own menu first. Installation does not start a connection, install a driver or enable autostart. The application remains unsigned. Use Windows Settings → Apps → Installed apps to remove the specific version. Local libraries and unrelated files are retained. Portable copies from earlier builds have no uninstall registration.
+
+To package the GUI built above, use NSIS 3 with the verified GUI as PAYLOAD. From Git Bash on Windows, run the following with makensis on PATH.
+
+    rev=$(git rev-parse --short=7 HEAD)
+    MSYS2_ARG_CONV_EXCL='*' makensis /V2 "/DREV=$rev" "/DPAYLOAD=$(cygpath -w "$PWD/build/xdial-wintun-tray.exe")" "/DSETUP=$(cygpath -w "$PWD/build/XDial-Wintun-$rev-Setup.exe")" cmd/xdial-wintun/installer/setup.nsi
+
+The hosted Windows job checks a silent installation to a fresh path containing spaces, the GUI checksum, both shortcut targets, duplicate-install protection and uninstallation with an unrelated file present. Interactive wizard pages require a separate manual check.
