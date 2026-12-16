@@ -4,6 +4,8 @@
 [ARCHITECTURE.md](ARCHITECTURE.md)。macOS 以菜单栏为入口；iOS / tvOS 可以采用平台布局，
 但共享领域词汇、状态含义与直接操作逻辑。
 
+跨平台取舍见 [XDial 的产品哲学](docs/product-principles.md)。
+
 ## 1. 产品定位与词汇
 
 XDial 是常驻菜单栏、按场景切换网络裁决的工具。Popover 优先呈现当前场景、连接状态、

@@ -39,8 +39,8 @@ HOLD_LABELS = frozenset({"on-hold", "hold", "do-not-merge"})
 
 MANAGED_LABELS: tuple[tuple[str, str, str], ...] = (
     ("review:bug", "0e8a16", "Auto-review classified as bug fix / maintenance"),
-    ("review:low-risk", "0e8a16", "Reviewed low-risk documentation, tests or local UI polish"),
-    ("review:product", "fbca04", "Product or architecture boundary change; requires maintainer approval"),
+    ("review:aligned", "0e8a16", "Organization member change aligned with XDial product principles"),
+    ("review:product", "fbca04", "Decision required on product direction or protected boundaries"),
     ("review:changes-requested", "d93f0b", "Waiting on PR author to fix review, CI, or conflicts"),
     ("review:needs-maintainer", "5319e7", "Waiting on maintainer confirmation or decision"),
     ("review:approved", "1d76db", "Review and authorization complete; ready once checks pass"),
@@ -51,7 +51,7 @@ MANAGED_LABELS: tuple[tuple[str, str, str], ...] = (
 MANAGED_REVIEW_LABEL_NAMES = frozenset(
     {
         "review:bug",
-        "review:low-risk",
+        "review:aligned",
         "review:product",
         "review:changes-requested",
         "review:needs-maintainer",
@@ -118,7 +118,7 @@ MARKER_RE = re.compile(
     r"^<!--\s*xdial-review\s+"
     r"head=(?P<head>[0-9a-f]{40})\s+"
     r"base=(?P<base>\S+)\s+"
-    r"kind=(?P<kind>bug|low-risk|product)\s+"
+    r"kind=(?P<kind>bug|aligned|product)\s+"
     r"verdict=(?P<verdict>pass|changes_requested|needs_maintainer|needs_dash)\s*"
     r"-->$"
 )
@@ -431,6 +431,15 @@ def run_gh(args: list[str], timeout: int = 90, *, stdin_text: str | None = None)
             raise RateLimitError(err)
         raise CommandError(f"gh {' '.join(args[:4])} failed (exit {proc.returncode}): {err}")
     return proc.stdout
+
+
+def verified_colleague(pr: dict[str, Any]) -> bool:
+    """Repository collaboration, aliases and fork CI trust do not establish organization membership."""
+    actor = pr.get("author") or {}
+    return bool(
+        actor.get("__typename") == "User" and actor.get("id") and actor.get("login")
+        and pr.get("authorAssociation") in ("MEMBER", "OWNER")
+    )
 
 
 def format_author_display(
@@ -1268,8 +1277,8 @@ def compute_merge_eligibility(
         blockers.append("missing valid xdial-review marker on current head")
     elif marker.verdict != "pass":
         blockers.append(f"review verdict is {marker.verdict}")
-    elif marker.kind == "low-risk" and marker.review_state != "APPROVED":
-        blockers.append("low-risk pass requires an active APPROVED review")
+    elif marker.kind == "aligned" and marker.review_state != "APPROVED":
+        blockers.append("aligned pass requires an active APPROVED review")
     elif requires_decision and not decision.approved:
         blockers.append("escalated PR lacks maintainer APPROVED review on current head")
 
@@ -1469,7 +1478,11 @@ def evaluate_pr(
     escalation = parse_review_marker(
         reviews, head_sha=head_sha, base_ref=base_ref, reviewer=reviewer, escalation_only=True,
     )
-    requires_decision = bool(escalation or (marker and marker.kind == "product"))
+    colleague = verified_colleague(pr)
+    requires_decision = bool(
+        escalation or (marker and marker.kind == "product")
+        or (marker and marker.kind == "aligned" and not colleague)
+    )
     decision = maintainer_decision(
         pr, maintainers=maintainers, reviewer=reviewer, require_manual=requires_decision,
     )
@@ -1685,7 +1698,7 @@ def evaluate_pr(
             action = "needs_maintainer"
             needs_agent = not needs_maintainer_label_present
             reason = "fork-CodeQL exception requires repository admin approval on current head"
-        elif merge_check["needs_approval_only"] and marker.kind in ("bug", "low-risk"):
+        elif merge_check["needs_approval_only"] and marker.kind in ("bug", "aligned"):
             action = "ready_to_merge"
             needs_agent = True
             reason = f"{marker.kind} PR passed review and CI; needs APPROVE on head then fork-CodeQL merge"
@@ -1757,6 +1770,7 @@ def evaluate_pr(
         "author_display": author_display,
         "author_association": author_association,
         "is_org_member": is_org_member,
+        "verified_colleague": colleague,
         "base_ref": base_ref,
         "head_sha": head_sha,
         "additions": additions,
@@ -2205,7 +2219,7 @@ def cmd_ensure_labels(args: argparse.Namespace) -> int:
 
 
 def canonical_review_labels(kind: str, verdict: str) -> set[str]:
-    if kind not in ("bug", "low-risk", "product"):
+    if kind not in ("bug", "aligned", "product"):
         raise ValueError(f"unsupported kind: {kind}")
     if verdict not in ("pass", "changes_requested", "needs_maintainer"):
         raise ValueError(f"unsupported verdict: {verdict}")
@@ -2313,7 +2327,7 @@ def requires_manual_review(path: str) -> bool:
         or (path.startswith(("core/engine/", "core/libbox/", "core/recovery/", "core/linuxcapture/",
                              "core/linuxingress/", "core/linuxresolver/", "core/controlpipe/"))
             and not name.endswith("_test.go"))
-        or name in {"agents.md", "claude.md", "architecture.md", "design.md", "security.md",
+        or name in {"agents.md", "claude.md", "architecture.md", "product-principles.md", "security.md",
                     "androidmanifest.xml", "package.swift", "package.json", "go.mod", "go.sum"}
         or name.endswith((".entitlements", ".plist", ".manifest", ".ps1", ".bat", ".cmd",
                           ".xcconfig", ".pbxproj", ".mobileprovision", ".lock", ".patch"))
@@ -2329,6 +2343,17 @@ def check_auto_review_scope(repo: str, pr: dict[str, Any]) -> None:
     )
     if truncated or not paths or any(requires_manual_review(path) for path in paths):
         raise CommandError("sensitive or incomplete changes require maintainer review")
+
+
+def live_branch_checks(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
+    """Give approval retries and merge the same branch protection evidence."""
+    base_ref = pr.get("baseRefName")
+    rules, classic = fetch_branch_rules_state(repo, base_ref) if base_ref else (None, None)
+    base_tip = ((pr.get("baseRef") or {}).get("target") or {}).get("oid")
+    behind = None
+    if rules_require_strict_status_checks(rules) and base_tip and pr.get("headRefOid"):
+        behind = fetch_base_behind_by(repo, base_sha=base_tip, head_sha=pr["headRefOid"])
+    return {"branch_rules": rules, "classic_branch_protection": classic, "base_behind_by": behind}
 
 
 def cmd_post_review(args: argparse.Namespace) -> int:
@@ -2385,13 +2410,18 @@ def cmd_post_review(args: argparse.Namespace) -> int:
         )
         if decision.incomplete or decision.changes_requested_at:
             raise CommandError("incomplete maintainer data or active CHANGES_REQUESTED on current head")
+        if kind == "aligned" and not verified_colleague(pr):
+            raise CommandError("aligned approval requires a verified organization member")
         if (kind == "product" or escalation) and not decision.approved:
             raise CommandError("missing explicit repository admin approval on current head")
 
-        if kind in ("bug", "low-risk") and not escalation:
+        if kind in ("bug", "aligned") and not escalation:
             # Re-evaluate after the read-only review. A clean dispatch snapshot may be stale.
+            branch_checks = {}
+            if pr.get("isCrossRepository") and pr.get("mergeStateStatus") == "BLOCKED":
+                branch_checks = live_branch_checks(args.repo, pr)
             live = evaluate_pr(
-                pr, reviewer=reviewer, maintainers=maintainers,
+                pr, reviewer=reviewer, maintainers=maintainers, **branch_checks,
                 trusted_fork_authors=set(config.get("trusted_fork_authors", [])),
                 external_pr_policy=config.get("external_pr_policy", DEFAULT_EXTERNAL_PR_POLICY),
             )
@@ -2738,22 +2768,9 @@ def cmd_merge(args: argparse.Namespace) -> int:
         )
 
     base_ref = str(pr.get("baseRefName") or "")
-    branch_rules, classic_protection = (
-        fetch_branch_rules_state(args.repo, base_ref) if base_ref else (None, None)
-    )
-
-    base_tip = str(((pr.get("baseRef") or {}).get("target") or {}).get("oid") or "").strip()
-    base_behind_by: int | None = None
-    if rules_require_strict_status_checks(branch_rules) and base_tip and live_sha:
-        base_behind_by = fetch_base_behind_by(args.repo, base_sha=base_tip, head_sha=live_sha)
-
     evaluated = evaluate_pr(
-        pr,
-        maintainers=fetch_maintainers(args.repo),
-        branch_rules=branch_rules,
-        classic_branch_protection=classic_protection,
-        base_behind_by=base_behind_by,
-        reviewer=reviewer,
+        pr, maintainers=fetch_maintainers(args.repo), reviewer=reviewer,
+        **live_branch_checks(args.repo, pr),
     )
     elig = evaluated["merge_eligibility"]
     if not elig["eligible"]:
@@ -2761,7 +2778,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
             f"PR #{args.pr_number} is NOT eligible to merge: {'; '.join(elig['blockers'])}"
         )
 
-    if (evaluated["marker"] or {}).get("kind") in ("bug", "low-risk") and not evaluated["author_decision_at"]:
+    if (evaluated["marker"] or {}).get("kind") in ("bug", "aligned") and not evaluated["author_decision_at"]:
         # An earlier hand-off always requires a separate approval, already checked above.
         if not parse_review_marker(
             (pr.get("reviews") or {}).get("nodes") or [], head_sha=live_sha,
@@ -2835,7 +2852,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("pr_number", type=int)
     p_review.add_argument("head_sha")
     p_review.add_argument("--event", required=True, choices=["APPROVE", "REQUEST_CHANGES", "COMMENT"])
-    p_review.add_argument("--kind", required=True, choices=["bug", "low-risk", "product"])
+    p_review.add_argument("--kind", required=True, choices=["bug", "aligned", "product"])
     p_review.add_argument("--verdict", required=True, choices=["pass", "changes_requested", "needs_maintainer"])
     body_group = p_review.add_mutually_exclusive_group(required=True)
     body_group.add_argument("--body", default=None, help="Review body text (real newlines)")

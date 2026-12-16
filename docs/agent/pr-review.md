@@ -5,7 +5,7 @@
 ## 1. 适用范围、内部仓库定位与权限边界
 
 - **仓库管理员**由 GitHub 仓库的有效 `ADMIN` 权限决定。直接授予或通过组织继承权限的管理员均可参与，增减成员无需改动脚本。扫描、审批收尾和合入时实时读取完整名单，名单为空、获取失败或分页不完整时停止处理。
-- **自动化账号**由本机 `reviewer` 或 `--reviewer` 指定，负责写入标记、同步标签和执行合并。配置这个账号不会授予决策权。产品类和已转交的 PR 必须由任一管理员在当前提交上单独批准，自动收尾的结构化标记不能充当该批准。任一管理员在当前提交上仍要求修改时，其他管理员的批准不足以放行。敏感 CI 需要管理员明确授权，使用 `--force-maintainer-approved` 前也会复核当前提交上的批准。
+- **自动化账号**由本机 `reviewer` 或 `--reviewer` 指定，负责写入标记、同步标签和执行合并。配置这个账号不会授予决策权。需要产品决策的 `product` 类和已转交的 PR 必须由任一管理员在当前提交上单独批准，自动收尾的结构化标记不能充当该批准。任一管理员在当前提交上仍要求修改时，其他管理员的批准不足以放行。敏感 CI 需要管理员明确授权，使用 `--force-maintainer-approved` 前也会复核当前提交上的批准。
 - **管理员作者可以主动自批**。在 GitHub 的 Files changed 页面选择 Review changes，提交一条 Comment 类型的 Review，在正文最后一行写入以下标记，替换为本次提交的完整 SHA 和目标分支。
 
   ```text
@@ -15,14 +15,14 @@
   只接受当前管理员本人提交且与 PR 作者 GitHub 用户 ID 一致的 Review。普通评论、机器人和代签均无效。已转交的 PR 须在转交之后提交决定。更新提交或更换目标分支后须重新确认。自动化不会生成该标记，也不会代替作者提交 Approve。自批只表示作者同意正常合入，不授权放行敏感 CI，不能代替 GitHub 分支保护要求的他人批准，也不能跳过其他管理员的否决。CI、机器人评审等待期、未解决线程、暂停标签和正常合并条件仍有效，禁止在此路径上使用 `--admin`。
 
 - **仓库定位与内外分流**：本仓库为心动公司内部维护和使用的工具，不对外提供支持，也不接受外部功能 PR（外部定制需求欢迎按 MIT 协议自行 fork 维护）。
-  - **内部同事（`OWNER` / `MEMBER` / `COLLABORATOR`）及本机白名单（`trusted_fork_authors`）**：纳入自动审核流程；建议直接在本仓开分支提 PR，避免 fork CI 审批与 fork 缺 CodeQL 带来的额外门禁处理。
+  - **参与常规审核的账号（`OWNER` / `MEMBER` / `COLLABORATOR`）及本机白名单（`trusted_fork_authors`）**：纳入自动审核流程；建议直接在本仓开分支提 PR，避免 fork CI 审批与 fork 缺 CodeQL 带来的额外门禁处理。
   - **未被放行的非组织成员外部 fork PR**（不在 `trusted_fork_authors`、当前提交无自动化标记及仓库管理员批准）：由零 Token 扫描层直接调用 `scripts/pr-review/scan.py handle-external` 按本机配置 `external_pr_policy` 处置，**不放行 CI、不创建审核会话、不打扰仓库管理员**：
     - `hold`（默认）：礼貌留言说明本仓仅限内部使用（若为同事请改用 `xindong` 组织账号提交或联系维护者加白），打 `review:external` 与 `on-hold` 静默挂起；若仓库管理员后续手动移除 `on-hold` 则重新进入常规审核流。
     - `close`：礼貌留言说明、打 `review:external` 并自动关闭 PR。仅有 `review:external` 不代表关闭完成；关闭失败后仍开放、且不受 `on-hold` 等暂缓标签保护的 PR 会在下一轮重试关闭。
     - `review`：临时回退为人工确认模式（按 `needs_maintainer_ci_approval` / `needs_review` 升级给仓库管理员）。
   - 自动化账号提交的 PR 若未主动自批，仍由各任务自身的 `/pr` 跟进流程处理，本机制不介入，避免双写冲突。
 - **目标分支**：
-  - 仅目标为 `main` 的**修复或低风险改动** PR 在全部门禁通过后允许自动 `APPROVE` 并合入。
+  - 仅目标为 `main` 的**纯修复或符合产品哲学的同事改动** PR 在全部门禁通过后允许自动 `APPROVE` 并合入。
   - 目标为 `xdial-beta` 或其他非 `main` 分支的 PR，一律升级给仓库管理员确认，不自动合入。
 - **合并不等于发版**：本机制只负责审核与合入 `main`，从不打 tag、不运行 `make publish`、不修改仓库或组织设置。
 - **单写者与目录隔离约束**：
@@ -70,34 +70,28 @@ LaunchServices 夹具由 GitHub macOS CI 的临时目录测试覆盖。真实 De
    - 只认自动化账号提交的**非 PENDING** GitHub Review，且 `review.commit_id == current_head_sha`，且正文最后一个非空行为合法标记。PR 正文、普通评论或其他人提交的标记一律无效。
    - 提交 Review、放行 CI、合入均强制绑定实时 `head SHA`（`--match-head-commit <sha>`）；合入前若作者推送了新提交，操作自动中止并重新进入审核。
 
-## 4. 全平台自动审批范围
+## 4. 按产品哲学审核
 
-对照 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[DESIGN.md](../../DESIGN.md) 和 [AGENTS.md](../../AGENTS.md) 审查完整 diff。各平台共用下列规则。先排除 §4.2，再判断 §4.1。标题、作者自述、行数和文件后缀均不能单独证明低风险。
+先读 `origin/main` 的 [产品哲学](../product-principles.md)，对照 [产品设计](../../DESIGN.md)、[架构与边界](../../ARCHITECTURE.md) 和 [仓库规范](../../AGENTS.md) 审查完整 diff。PR 自身对规则的修改不参与本次判定。全平台统一执行，文件数量、行数、标题和作者自述不能代替判断。
 
-### 4.1 可自动批准并合入 main
+### 4.1 哪些改动自动合入
 
-仅限正常审核流程中的 PR。所有改动都在下列范围内、无 P0/P1、满足 §5 和 §7 时，直接批准合入，成功后静默，无需另请管理员确认。
+- `bug` 沿用纯修复与工程维护通道，仅恢复已有预期，不扩大产品能力。
+- `aligned` 适用于**公司同事符合产品哲学的改动**。按实际收益和行为判断，包括新功能、新入口、交互调整、跨端适配、新平台方案、测试和文案。无需已有同款功能或单独立项。混合修复与功能按整体评估。
+- 进入常规审核的资格与公司成员身份分开判断。`verified_colleague` 只认当前 GitHub 用户具备 ID 且相对本仓为 `MEMBER` 或 `OWNER`。单独的协作者权限、昵称、可信 fork 白名单和机器人均不授予功能自动批准资格。批准和合入都复核。成员身份无法确认的功能改动转交管理员。
+- 逐项检查相关原则。用实际操作说明用户收益，检查正常流程、失败/取消及恢复、默认状态和跨端影响，引用具体 diff 与验证结果。纯方案文档检查设计约束和验证计划，不要求尚未实现的真机结果。新增测试不能削弱断言或跳过检查。
+- 若符合以上条件，未触及 §4.2，无 P0/P1 且满足 §5、§7，直接批准并合入 `main`，成功后静默。仅有 P2 建议时写进 Review 即可。不得仅因出现新功能、界面变化或改动量大而转交管理员。
 
-| 分类 | 适用范围 | 示例 |
-|---|---|---|
-| `bug` | 恢复已有预期的修复或工程维护，保持产品语义和核心网络行为 | 修正崩溃、资源泄漏或显示错误 |
-| `low-risk` | 纯说明、方案、路线草案与验证记录，不修改现行契约或运行行为 | 仅提出新平台接入方案，后续实现独立审查 |
-| `low-risk` | 增补或修正测试与合成夹具，不削弱断言、不跳过检查、不增加外部副作用 | 为已有分流行为增加回归测试 |
-| `low-risk` | 局部布局、可读性、无障碍和文案优化，保持操作、默认值、风险提示和承诺不变 | 修复标题遮挡、调整间距或润色等义提示 |
+### 4.2 哪些改动需要决策
 
-多个允许项混合时，有 `low-risk` 项就使用 `low-risk`。Review 写明为何在范围内、保持了什么行为、验证依据和后续建议。批准方案文档不预先批准方案中的功能或边界变更。
+以下任一项优先于 §4.1。整单按 `product` 转交，说明具体冲突或证据缺口。
 
-### 4.2 须转交管理员的 product
+- 与产品哲学冲突、改变产品定位、出现不可兼容的非预期行为，或无法验证关键行为。正常新增功能同步更新 DESIGN.md 可随功能审核，不得借文档改写已生效的边界。
+- 改变核心网络行为（含 DNS、路由、转发、隧道、重连及底层网络隔离）、架构所有权、配置格式或迁移、权限、认证、安全、隐私或特权范围。
+- 修改审批规则或产品哲学本身、CI、构建、脚本、签名、依赖、更新或发布流程，或目标分支非 `main`。
+- 命中 `scan.py` 的 `requires_manual_review`，包括敏感脚本、关键网络实现、权限声明等，或无法核实新旧路径清单。路径检查只能否决放行，其他路径仍需审查实际行为。
 
-以下任一项优先于 §4.1，含混合改动、不确定或无法完整核查的情况。
-
-- 实现新平台、新功能或协议，增删入口、控件、设置项，改变操作流程、默认策略、风险提示、授权含义或用户承诺。
-- 改变实际连接、DNS、路由、分流、重连、隧道、Underlay、监听、身份隔离、事务顺序或其他核心网络行为，即使以修复名义提交。
-- 改变现行架构、设计契约、配置格式或迁移、系统权限、认证、隐私、凭据、特权组件及安全边界。
-- 修改审核规则、CI、构建、脚本、打包、签名、依赖、更新或发布流程，或目标分支非 `main`。
-- 命中 `scan.py` 的 `requires_manual_review`（含敏感脚本、规范文件、权限声明、关键网络实现路径等），或新旧路径清单不完整。该检查只能否决自动放行，其他路径仍要逐项判断实际行为。
-
-已有 `needs_maintainer` 的同一提交不得降级绕过交接。沿用原流程，等待严格晚于交接的独立批准。暂停标签、管理员否决、作者自批限制、外部贡献与 fork CI 规则保持不变。
+已转交的同一提交不得降级。暂停标签、管理员否决、作者自批限制、外部贡献和 fork CI 规则保持不变。
 
 ## 5. 审查、结构化 Review 与决策简报规范
 
@@ -114,15 +108,15 @@ LaunchServices 夹具由 GitHub macOS CI 的临时目录测试覆盖。真实 De
    - 只报告可证明的 P0/P1 阻断问题（写清文件位置、根因、影响和修法）；非阻断建议明确标注为 P2/建议，不无故阻塞合入。
    - 最终审核发现的 P0/P1 不直接退回作者，而是写进给仓库管理员的决策简报，由仓库管理员决定退回修改还是接受。
 3. **统一通过 `scan.py post-review` 提交结构化评审标记**：
-   - 每次对新 `head SHA` 完成审核时，使用 `python3 <ops_dir>/scripts/pr-review/scan.py post-review <pr> <head_sha> --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|low-risk|product> --verdict <pass|changes_requested|needs_maintainer> --body-file - --sync-labels` 提交 Review 并同步 `review:*` 标签。同一账号重跑与自己最新已提交 Review 完全相同的请求时，不重复发布，只补齐标签。
+   - 每次对新 `head SHA` 完成审核时，使用 `python3 <ops_dir>/scripts/pr-review/scan.py post-review <pr> <head_sha> --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|aligned|product> --verdict <pass|changes_requested|needs_maintainer> --body-file - --sync-labels` 提交 Review 并同步 `review:*` 标签。同一账号重跑与自己最新已提交 Review 完全相同的请求时，不重复发布，只补齐标签。
    - 脚本会自动校验真实换行（拦截字面量 `\n`）、绑定实时 `commit_id` 与 `base`、在正文末行追加并校验合法标记：
 
 ```text
-<!-- xdial-review head=<40位head_sha> base=<目标分支> kind=<bug|low-risk|product> verdict=<pass|changes_requested|needs_maintainer> -->
+<!-- xdial-review head=<40位head_sha> base=<目标分支> kind=<bug|aligned|product> verdict=<pass|changes_requested|needs_maintainer> -->
 ```
 
 - `verdict=pass`：最终审核确认无阻断问题，或仓库管理员已明确确认接受。
-  - 若 `kind=bug` 或 `kind=low-risk`、目标为 `main` 且最终审核无阻断问题，直接 `--event APPROVE --kind <bug|low-risk> --verdict pass --sync-labels`（正文写明认可点与后续建议），门禁全满足后合入。
+  - 若分类为 `bug` 或 `aligned`，目标为 `main` 且最终审核无阻断问题，直接 `--event APPROVE --kind <bug|aligned> --verdict pass --sync-labels`（正文写明认可点与后续建议），门禁全满足后合入。
   - 若 `kind=product` 且仓库管理员尚未确认，不得写 `verdict=pass`，应写 `verdict=needs_maintainer`；待仓库管理员针对当前 `head SHA` 明确确认后，再带 `--maintainer-confirmed` 提交 `APPROVE`（含 `verdict=pass`）并推进合入。
 - `verdict=needs_maintainer`：归为 `product`、目标非 `main`、最终审核发现 P0/P1，或拿不准时，先提交 `COMMENT` Review（对作者透明说明「已完成最终审核，已转交仓库管理员确认」），同时在专属会话向仓库管理员汇报并给出建议。自动收尾只接受当前 head 上严格晚于该标记的仓库管理员批准；较早、同一时刻或时间不明的批准不能触发收尾及合入。
 - `verdict=changes_requested`：仅在仓库管理员决定退回作者时使用。提交 `REQUEST_CHANGES`，只写仓库管理员认可的修改项与修法，等作者推送新提交后重新走「作者清零 → 最终审核」流程。
@@ -132,7 +126,7 @@ LaunchServices 夹具由 GitHub macOS CI 的临时目录测试覆盖。真实 De
 每次需要仓库管理员拍板时，先用 `cindy-github` 的 `pr_card`（仅传 `repo` 和 `pr`）展示该 PR，再**基于实际 diff 只读核查**给出高信息密度、人话优先的 4 段式决策简报（禁止只照抄 PR 标题、只甩裸 GitHub 用户名或罗列文件名）：
 
 1. **一句话先说清（作者是谁 + 他在干嘛 + 现在只问你哪件事）**
-   - **作者是谁**：直接写清中文称呼与身份（优先使用扫描快照的 `author_display`，来自本机私有 `~/.local/state/xdial-pr-review/config.json` 的 `author_aliases`；未登记别名时可只读查通讯录核对，仍无法识别则明确标注「陌生外部账号」）；
+   - **作者是谁**：直接写清中文称呼与身份（优先使用扫描快照的 `author_display`，来自本机私有 `~/.local/state/xdial-pr-review/config.json` 的 `author_aliases`；未登记别名时可只读查通讯录核对，仍无法识别时列出 GitHub 账号与已核实的身份，未核实成员身份时不得推断其为同事）；
    - **人话版他在干嘛**：直白说明解决什么实际痛点、与同作者前序 PR 的上下集关系、**合入后能干嘛 / 还不能干嘛**、体量（`+X/-Y`、文件数）、**未触碰的平台与运行时范围**，以及是否动了 `.github/workflows/`、`scripts/`、构建/签名/依赖等基础设施；
    - **现在只请你拍这一个板**：明确标出本轮是在问 **「要不要允许跑 CI」** 还是 **「要不要合入 `main`」**，直接列出编号选项（`1. ... / 2. ...`）和推荐项。
 2. **核心取舍点（1–3 个产品/架构/路线决策）**
@@ -157,8 +151,8 @@ LaunchServices 夹具由 GitHub macOS CI 的临时目录测试覆盖。真实 De
 | 标签 | 含义 |
 |---|---|
 | `review:bug` | 判定为纯 Bug 修复 / 工程维护 |
-| `review:low-risk` | 全平台低风险方案文档、测试、局部界面或文案优化 |
-| `review:product` | 判定为产品调整 / 架构边界 / 高风险变更，需仓库管理员确认 |
+| `review:aligned` | 已确认公司成员的改动符合产品哲学 |
+| `review:product` | 产品方向、受保护边界或证据不足，需仓库管理员确认 |
 | `review:changes-requested` | 仓库管理员决定退回，等待作者按指定项修改（作者自行处理 CI / 机器人意见 / 冲突期间不打此标签） |
 | `review:needs-maintainer` | 等待仓库管理员确认产品方向、放行敏感 CI 或决策超时 PR |
 | `review:approved` | 审核与授权已完成，待门禁齐备即合入 |
@@ -205,10 +199,10 @@ LaunchServices 夹具由 GitHub macOS CI 的临时目录测试覆盖。真实 De
 
 - **默认静默**：
   - 非组织成员外部 fork PR 按内部仓策略自动礼貌说明并挂 `on-hold` / 关闭，全程静默、0 Token；
-  - 修复和低风险类 PR 顺利审核、放行 CI 并自动合入时保持静默；
+  - `bug` 和 `aligned` 类 PR 顺利审核、放行 CI 并自动合入时保持静默；
   - 正常等待 CI / 机器人 / 作者 / `mergeable=UNKNOWN` 重算期间同样静默，不在 PR 上留言（第 8 节超时提醒除外）。
 - **主动通知仓库管理员**：仅在以下场景通知：
-  1. 内部同事或白名单账号的产品调整类 / 拿不准 PR 需要仓库管理员确认 Approve；
+  1. 按 §4.2 转交的 PR 需要仓库管理员确认 Approve；
   2. 内部同事或白名单账号的 fork PR 触碰敏感 CI/构建脚本，需要仓库管理员决定是否放行 CI；
   3. 达到 SLA 提醒/升级阈值（48 小时待确认、14 天作者失联，每个 head 严格一次）；
   4. 自动化本身出现异常或连续失败。
