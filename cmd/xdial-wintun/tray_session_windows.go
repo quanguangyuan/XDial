@@ -200,34 +200,6 @@ func (s *traySession) launch(hwnd uintptr, o trayOptions) error {
 	return nil
 }
 
-// A fresh target plus ALWAYS_SHOW_UI and DO_NOT_PERSIST keeps this prompt
-// independent of both the active profile's fields and Credential Manager.
-func promptLocal(host string) (string, string, error) {
-	type uiInfo struct {
-		size             uint32
-		parent           uintptr
-		message, caption *uint16
-		banner           uintptr
-	}
-	ui := uiInfo{message: wide("仅用于本次 VPN 连接，不保存凭据。\n" + host), caption: wide("XDial · VPN 登录")}
-	ui.size = uint32(unsafe.Sizeof(ui))
-	var user [514]uint16
-	var pass [257]uint16
-	var save int32
-	defer clear(user[:])
-	defer clear(pass[:])
-	const genericAlwaysNoSave = 0x40000 | 0x80 | 0x2 | 0x8
-	code, _, _ := windows.NewLazySystemDLL("credui.dll").NewProc("CredUIPromptForCredentialsW").Call(uintptr(unsafe.Pointer(&ui)), uintptr(unsafe.Pointer(wide("XDial-"+rand.Text()))), 0, 0, uintptr(unsafe.Pointer(&user[0])), uintptr(len(user)), uintptr(unsafe.Pointer(&pass[0])), uintptr(len(pass)), uintptr(unsafe.Pointer(&save)), genericAlwaysNoSave)
-	runtime.KeepAlive(ui)
-	if code == uintptr(windows.ERROR_CANCELLED) || code == 0 && (user[0] == 0 || pass[0] == 0) {
-		return "", "", errCancelled
-	}
-	if code != 0 {
-		return "", "", errors.New("credential prompt unavailable")
-	}
-	return windows.UTF16ToString(user[:]), windows.UTF16ToString(pass[:]), nil
-}
-
 type trayClient interface {
 	ForegroundSessionClosed() <-chan struct{}
 	Stop() error

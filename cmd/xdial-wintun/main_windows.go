@@ -271,7 +271,7 @@ func run() error {
 		if windows.SetEvent(session.verified) != nil {
 			return errCancelled
 		}
-		line.VPNUsername, line.VPNPassword, err = promptLocal(host)
+		line.VPNUsername, line.VPNPassword, err = promptLocal(line.VPNServer, session.stopped)
 		if err != nil {
 			return err
 		}

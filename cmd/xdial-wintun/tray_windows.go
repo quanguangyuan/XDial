@@ -371,6 +371,8 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			hideTray()
 		case 13, 32:
 			toggleConnection()
+		case 0x70:
+			showAccount()
 		case 0x71:
 			catalogMenu(false)
 		case 0x72:
@@ -399,7 +401,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			catalogMenu(false)
 		} else if x >= 16 && x < 344 && y >= 312 && y < 368 {
 			catalogMenu(true)
-		} else if x >= 16 && x < 344 && y >= 374 && y < 414 {
+		} else if accountHit(x, y) {
+			showAccount()
+		} else if x >= 16 && x < 344 && y >= 439 && y < 479 {
 			if tray.phase == trayOnline && !previewOnly() {
 				showTraffic()
 			} else {
@@ -425,6 +429,12 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return visible()
 		})
 	case trayMessage:
+		if loginWindow != nil {
+			if l == 0x202 {
+				user32.NewProc("SetForegroundWindow").Call(loginWindow.hwnd)
+			}
+			return 0
+		}
 		if settingsWindow != nil {
 			if l == 0x202 && !settingsWindow.busy {
 				user32.NewProc("SetForegroundWindow").Call(settingsWindow.hwnd)

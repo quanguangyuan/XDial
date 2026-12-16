@@ -86,7 +86,7 @@ func (s *surface) dial(on bool) {
 }
 
 const panelWidth = 360
-const panelHeight = 425
+const panelHeight = 490
 
 type panelText struct {
 	x, y, w, h, size, weight int
@@ -119,7 +119,7 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	for _, x := range []float64{322, 327, 332} {
 		s.circle(x, 25, 1.5, 0x506e79)
 	}
-	for _, y := range []float64{247, 312} {
+	for _, y := range []float64{247, 312, accountTop} {
 		s.round(16, y, 328, 56, 15, solid(0xdde5e7))
 		s.round(17, y+1, 326, 54, 14, solid(0xfdfefe))
 		s.circle(44, y+28, 16, 0xe7f0f0)
@@ -129,6 +129,10 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 					s.round(dx, y+dy, 5, 5, 1.2, solid(0x396369))
 				}
 			}
+		} else if y == accountTop {
+			s.circle(44, y+28, 11, 0x396369)
+			s.circle(44, y+25, 3.5, 0xffffff)
+			s.round(38, y+30, 12, 5, 2.5, solid(0xffffff))
 		} else {
 			s.line(38, y+32, 44, y+24, 1.6, 0x396369)
 			s.line(44, y+24, 50, y+30, 1.6, 0x396369)
@@ -157,7 +161,9 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
 		{153, 213, 191, 30, 12, 400, 0x536872, target},
-		{18, 375, 324, 38, 13, 450, 0x3b646b, link},
+		{71, accountTop + 6, 231, 22, 15, 650, 0x192a30, "账号 · 登录 VPN"},
+		{71, accountTop + 28, 232, 22, 12, 400, 0x536872, "单次登录验证 · 不保存密码"},
+		{18, 440, 324, 38, 13, 450, 0x3b646b, link},
 	}
 	if !online {
 		return append(labels, panelText{32, 101, 167, 38, 24, 650, 0xffffff, title}, panelText{33, 139, 166, 26, 13, 400, 0xe2ecec, hint})
