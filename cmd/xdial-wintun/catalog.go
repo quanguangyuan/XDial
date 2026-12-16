@@ -160,13 +160,6 @@ func projectLibrary(lib string) (catalog, error) {
 	}
 	return c, nil
 }
-func (c catalog) summary(sc sceneRow) string {
-	def := c.line(sc.defaultID).name
-	if def == "" {
-		def = "未指定"
-	}
-	return fmt.Sprintf("默认 %s · %d 条绑定", def, sc.bindings)
-}
 func (c catalog) checkSnapshot(lib string) error {
 	if c.revision != sha256.Sum256([]byte(lib)) {
 		return errChanged

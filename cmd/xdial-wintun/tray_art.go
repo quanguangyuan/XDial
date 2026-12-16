@@ -162,20 +162,3 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 		panelText{33, 165, 34, 22, 12, 500, 0xbed3d8, "上传"},
 		panelText{69, 165, 130, 22, 15, 600, 0xffffff, up})
 }
-func (c catalog) cards() []panelText {
-	sc := c.scene(c.active)
-	vpn := c.selected()
-	if sc.id == "" {
-		sc.name = "选择场景"
-	}
-	if c.automatic {
-		sc.name = "自动 · " + sc.name
-	}
-	label, detail := vpn.name, "VPN · 手动登录，不保存密码"
-	if !vpn.usable() {
-		label = "管理线路"
-		detail = "当前场景无可用 VPN"
-	}
-	return []panelText{{71, 253, 231, 22, 15, 650, 0x192a30, sc.name}, {71, 275, 232, 22, 12, 400, 0x536872, c.summary(sc)},
-		{71, 318, 231, 22, 15, 650, 0x192a30, label}, {71, 340, 232, 22, 12, 400, 0x536872, detail}}
-}

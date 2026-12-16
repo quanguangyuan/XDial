@@ -90,16 +90,13 @@ func onlineSceneMenu() {
 		return
 	}
 	proposal, err := c.proposeSwitch(view, sc.id)
-	targetLine := c.line(sc.vpnID).name
-	if targetLine == "" {
-		targetLine = "无"
-	}
-	detail := fmt.Sprintf("当前　%s · %s\n目标　%d. %s · %s\n%s\n", previewLabel(c.scene(c.active).name), previewLabel(c.selected().name), i+1, previewLabel(sc.name), previewLabel(targetLine), c.summary(sc))
+	current := c.sceneCard(c.active)
+	detail := "当前　" + current.details() + "\n\n目标　" + c.sceneCard(sc.id).details() + "\n\n"
 	if err != nil {
-		message("场景比较", detail+"\n"+err.Error(), 0x40)
+		message("场景比较", detail+err.Error(), 0x40)
 		return
 	}
-	detail += "保留线路　" + previewLabel(c.selected().name) + "\n\n"
+	detail += "保留线路　" + current.vpn + "\n\n"
 	if preview {
 		detail += "仅更改内存示例，没有真实连接。"
 	} else {

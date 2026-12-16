@@ -235,10 +235,11 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	} else {
 		link = fmt.Sprintf("连接设置   ·   接口 %d   ·   单目标模式", tray.options.uplink)
 	}
-	cards := tray.catalog.cards()
+	status := ""
 	if tray.catalog.automatic && view.phase == trayIdle {
-		cards[1].label = automaticStatus()
+		status = automaticStatus()
 	}
+	cards := tray.catalog.cards(status)
 	var meter *trafficMeter
 	if !previewOnly() {
 		meter = &tray.traffic

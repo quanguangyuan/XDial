@@ -32,15 +32,6 @@ func message(title, body string, flags uintptr) bool {
 	return r == 6
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
-func (c catalog) description() string {
-	sc := c.scene(c.active)
-	vpn := c.selected()
-	name := vpn.name
-	if !vpn.usable() {
-		name = "无可用 VPN"
-	}
-	return fmt.Sprintf("当前场景　%s\n%s\n本次单目标线路　%s\n\n仅接管指定的单个 IPv4 地址。完整规则集与 DNS 策略尚未启用。", sc.name, c.summary(sc), name)
-}
 func reloadCatalog() {
 	if previewOnly() || !tray.canStart() {
 		return
