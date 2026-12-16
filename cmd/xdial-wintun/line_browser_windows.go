@@ -15,7 +15,7 @@ func lineBrowserSearch(query string) string {
 }
 
 // Resolve a filtered result by its original row in the same catalog snapshot.
-func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) {
+func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(string) string, create func(sceneRow)) (login systemSelection) {
 	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
 		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && dir == tray.options.dir
@@ -49,6 +49,12 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		l := c.lines[row.ordinal-1]
 		actions := lineActions(l, locked)
 		actions[0].title = l.actionLabel(row.ordinal) + " · " + actions[0].title
+		loginIndex := -1
+		sel := c.accountSelection(row, sample || locked || tray.previewLocked)
+		if sel.server != "" {
+			loginIndex = len(actions)
+			actions = append(actions, menuItem{title: "用此线路连接 VPN（仅本次）…"})
+		}
 		batchIndex := len(actions)
 		if !locked && l.canStartScene() {
 			actions = append(actions, menuItem{title: "批量设置场景默认出口…"})
@@ -83,6 +89,12 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			continue
 		}
 		if a >= len(actions) || actions[a].disabled || !current() {
+			return
+		}
+		if a == loginIndex {
+			if tray.canStart() && !tray.previewLocked && !previewOnly() {
+				return sel
+			}
 			return
 		}
 		if a == groupIndex+1 {
@@ -163,6 +175,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 			}
 		}
 	}
+	return
 }
 
 func lineActions(l lineRow, locked bool) []menuItem {

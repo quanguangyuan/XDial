@@ -7,13 +7,17 @@ func (d *loginDialog) initLines() bool {
 		return true
 	}
 	ui := settingsDialog{hwnd: d.hwnd}
+	selected := -1
 	for i, row := range d.lines {
+		if row.selection == d.selection {
+			selected = i
+		}
 		idx, _, _ := user32.NewProc("SendDlgItemMessageW").Call(d.hwnd, loginLine, 0x143, 0, uintptr(unsafe.Pointer(wide(row.label))))
 		if int(int32(idx)) != i {
 			return false
 		}
 	}
-	return ui.send(loginLine, 0x14e, 0, 0) == 0
+	return selected >= 0 && ui.send(loginLine, 0x14e, uintptr(selected), 0) == selected
 }
 
 func (d *loginDialog) chooseLine() {

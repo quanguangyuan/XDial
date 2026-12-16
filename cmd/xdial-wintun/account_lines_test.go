@@ -54,3 +54,39 @@ func TestAccountLineChoices(t *testing.T) {
 		t.Fatal("manual fallback or eligible VPN lost")
 	}
 }
+
+func TestAccountSelectionFromLine(t *testing.T) {
+	c := loginTestCatalog()
+	c.lines[29].remote = true
+	original := c.systemSelection(false)
+	rows := c.settingsRows(settingsLines)
+	choices := c.accountLines(false)
+	for i, n := range []int{28, 4, 30} {
+		got := c.accountSelection(rows[n-1], false)
+		if got != choices[i].selection || got.server == "" {
+			t.Fatal("wrong row", n)
+		}
+		if _, err := got.review(c, false); err != nil {
+			t.Fatal(err)
+		}
+		if c.accountSelection(rows[n-1], true) != (systemSelection{}) {
+			t.Fatal("sample allowed")
+		}
+	}
+	for _, r := range []memberChoice{{}, {id: "4", ordinal: 30}, {id: "30", ordinal: 31}, rows[4], rows[6], rows[16], rows[25]} {
+		if c.accountSelection(r, false) != (systemSelection{}) {
+			t.Fatal("ineligible row", r.ordinal)
+		}
+	}
+	if c.systemSelection(false) != original || !c.automatic {
+		t.Fatal("scene changed")
+	}
+	only := pagedLineCatalog()
+	if sel := only.accountSelection(rows[27], false); sel != original || sel.temporary || len(only.accountLines(false)) != 0 {
+		t.Fatal("single scene line lost")
+	}
+	c.scenes[0].vpnID = ""
+	if sel := c.accountSelection(rows[27], false); !sel.temporary || sel != c.accountLines(false)[2].selection {
+		t.Fatal("manual entry replaced line")
+	}
+}

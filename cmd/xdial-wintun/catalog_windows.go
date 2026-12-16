@@ -145,7 +145,10 @@ func catalogMenu(lines bool) {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	if lines {
-		browseLines(tray.catalog, !tray.canStart(), pick, lineBrowserSearch, showSceneForm)
+		sel := browseLines(tray.catalog, !tray.canStart(), pick, lineBrowserSearch, showSceneForm)
+		if sel.server != "" {
+			showLineAccount(sel)
+		}
 		return
 	}
 	if tray.phase == trayOnline && tray.options.rules {

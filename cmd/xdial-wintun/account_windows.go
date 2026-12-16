@@ -115,16 +115,41 @@ func showAccount() {
 		message("账号", "请先断开连接或退出连接态预览。", 0x40)
 		return
 	}
+	showAccountDialog(tray.catalog.systemSelection(previewOnly()))
+}
+
+func showLineAccount(sel systemSelection) {
+	if sel.server == "" || tray.previewLocked || previewOnly() || !tray.canStart() || tray.quitting || formDraft != nil || loginWindow != nil {
+		return
+	}
+	if _, err := sel.review(tray.catalog, false); err != nil {
+		showError(err)
+		return
+	}
+	lib, err := currentLibrary()
+	if err != nil {
+		showError(err)
+		return
+	}
+	if err = tray.catalog.checkSnapshot(lib); err != nil {
+		showError(err)
+		return
+	}
+	showAccountDialog(sel)
+}
+
+// F3 already holds the menu guard. F10 owns its nested dialogs.
+func showAccountDialog(sel systemSelection) {
+	previous := tray.menu
 	tray.menu = true
 	defer func() {
-		tray.menu = false
+		tray.menu = previous
 		if tray.quitting {
 			exitTray()
 		}
 	}()
-	sel := tray.catalog.systemSelection(previewOnly())
 	d := loginDialog{server: sel.server, selection: sel, lines: tray.catalog.accountLines(previewOnly()), verify: connectAccount}
-	if err := d.show(tray.hwnd); err != nil && !errors.Is(err, errCancelled) {
+	if err := d.show(dialogOwner()); err != nil && !errors.Is(err, errCancelled) {
 		showError(err)
 	}
 }

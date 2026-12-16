@@ -70,6 +70,8 @@ While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to
 
 ### Choose a VPN line for this login
 
+With a local library open and the tray disconnected, select a VPN line in F3 and choose 用此线路连接 VPN（仅本次）. In F10 → 线路, select a row and click 本次连接. Both open the same login window with that gateway preselected, including after a search. Double-click in F10 still opens the editor or details. Opening the login window does not request elevation or start a connection. For ordinary browsers, choose 系统 VPN before entering credentials. Cancel to return without changing the scene.
+
 When the loaded library offers another eligible VPN line, F1 shows 本次 VPN 线路. The first entry follows the saved scene or allows manual entry when no gateway is selected. Other entries use the original F3 line numbers. Choose one before entering credentials. Changing the selection clears the username and password, resets password masking and updates the gateway. Disabled lines, sample gateways, invalid addresses and lines that skip certificate verification are excluded.
 
 This choice applies to 系统 VPN and 连接 Edge in this window only. Closing F1 restores the saved selection. No scene, automatic selection, line or password is written back. Both paths check the selected library revision before using its gateway. Reopen F1 after refreshing a changed library.

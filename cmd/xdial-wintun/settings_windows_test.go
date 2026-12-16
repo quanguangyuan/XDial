@@ -56,6 +56,9 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	if text, ok := formText(s.ctrl(prefsQuick)); !ok || text != "停用线路" {
 		t.Fatal("missing line status action")
 	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsConnect)); v != 0 {
+		t.Fatal("sample login enabled")
+	}
 	tray.phase = trayOnline
 	if _, ok := s.selection(); ok {
 		t.Fatal("accepted stale phase")
@@ -73,5 +76,21 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	tray.options.dir = "changed"
 	if _, ok := s.selection(); ok {
 		t.Fatal("accepted stale library")
+	}
+	tray.catalog = loginTestCatalog()
+	tray.phase = trayIdle
+	tray.previewLocked = false
+	s.queries[settingsLines] = "#30"
+	s.refresh()
+	if sel, ok := s.selection(); !ok || sel.row.id != "30" {
+		t.Fatal("filtered line lost")
+	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsConnect)); v == 0 {
+		t.Fatal("login disabled")
+	}
+	tray.phase = trayOnline
+	s.refresh()
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsConnect)); v != 0 {
+		t.Fatal("online login enabled")
 	}
 }

@@ -9,11 +9,19 @@ import (
 
 // Only synthetic controls in a hidden dialog. No authentication, worker or profile access.
 func TestAccountLinesHiddenWindows(t *testing.T) {
+	for _, start := range []int{0, 3} {
+		checkAccountLinesDialog(t, start)
+	}
+}
+
+func checkAccountLinesDialog(t *testing.T, start int) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	c := loginTestCatalog()
 	c.scenes[0].vpnID = ""
-	d := loginDialog{lines: c.accountLines(false)}
+	rows := c.accountLines(false)
+	sel := rows[start].selection
+	d := loginDialog{lines: rows, selection: sel, server: sel.server}
 	loginWindow = &d
 	defer func() { loginWindow = nil }()
 	tpl := d.template()
@@ -32,8 +40,11 @@ func TestAccountLinesHiddenWindows(t *testing.T) {
 		}
 	}()
 	ui := settingsDialog{hwnd: h}
-	if ui.send(loginLine, 0x146, 0, 0) != len(d.lines) || ui.send(loginLine, 0x147, 0, 0) != 0 {
+	if ui.send(loginLine, 0x146, 0, 0) != len(d.lines) || ui.send(loginLine, 0x147, 0, 0) != start {
 		t.Fatal("dropdown initialization")
+	}
+	if server, ok := formText(ui.ctrl(loginServer)); !ok || server != sel.server || d.pending != nil || d.child != nil {
+		t.Fatal("incorrect preselection or automatic login")
 	}
 	for _, i := range []int{1, 3, 2, 0} {
 		ui.label(loginUser, "lab")

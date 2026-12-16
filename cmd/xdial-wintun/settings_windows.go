@@ -24,6 +24,7 @@ const (
 	prefsMappings
 	prefsStatus
 	prefsQuick
+	prefsConnect
 )
 
 func settingsTemplate() []uint16 {
@@ -48,7 +49,8 @@ func settingsTemplate() []uint16 {
 	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 276, 18, "")
 	d.item(0x80, prefsClear, tab, 425, 32, 43, 18, "清除")
 	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
-	d.item(0x82, prefsCount, 0x4080, 116, 224, 273, 12, "")
+	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
+	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "本次连接…")
 	d.item(0x80, prefsQuick, tab, 393, 218, 75, 20, "")
 	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")
 	d.item(0x80, prefsRelated, tab, 198, 250, 66, 20, "")
@@ -173,6 +175,12 @@ func (s *settingsDialog) buttons() {
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
 	s.enable(prefsRelated, ok)
+	var connectVisible uintptr
+	if s.page == settingsLines {
+		connectVisible = 5
+	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)
+	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
 	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
 	visible := uintptr(0)
 	if s.page == settingsLines || s.page == settingsScenes {
@@ -226,7 +234,7 @@ func (s *settingsDialog) refresh() {
 	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
-	count := fmt.Sprintf("显示 %d / %d 项　·　双击打开，输入 #编号 精确查找", len(rows), len(all))
+	count := fmt.Sprintf("显示 %d / %d 项　·　双击打开，#编号查找", len(rows), len(all))
 	if len(rows) == 0 {
 		count = "没有匹配的" + p.title + "，请调整搜索条件。"
 		if len(all) == 0 {
@@ -349,6 +357,10 @@ func (s *settingsDialog) run(id uintptr) {
 			manualMenu()
 		case settingsScenes:
 			catalogMenu(false)
+		}
+	case prefsConnect:
+		if sel, ok := s.selection(); ok && sel.page == settingsLines && !tray.menu {
+			showLineAccount(tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked))
 		}
 	case prefsQuick:
 		if sel, ok := s.selection(); ok {

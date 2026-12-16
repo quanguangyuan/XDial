@@ -7,6 +7,18 @@ type accountLine struct {
 	selection systemSelection
 }
 
+// Match the original row, never the filtered index, name or gateway.
+func (c catalog) accountSelection(row memberChoice, sample bool) systemSelection {
+	if sample || row.id == "" || row.ordinal < 1 || row.ordinal > len(c.lines) {
+		return systemSelection{}
+	}
+	l := c.lines[row.ordinal-1]
+	if l.id != row.id || !l.usable() || !validVPNServer(l.server) {
+		return systemSelection{}
+	}
+	return systemSelection{revision: c.revision, scene: c.active, line: l.id, server: l.server, temporary: l.id != c.selected().id}
+}
+
 // Row zero always restores the original F1 behavior, even if the scene
 // has no eligible gateway. Keep F3 ordinals and identities across filtering.
 func (c catalog) accountLines(sample bool) []accountLine {

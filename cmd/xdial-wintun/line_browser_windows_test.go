@@ -1333,3 +1333,60 @@ func TestTrayVPNReferencedForm(t *testing.T) {
 		t.Fatal("failed rename")
 	}
 }
+
+func TestLineBrowserLoginWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	for _, mode := range []string{"open", "cancel", "stale", "online", "sample", "locked", "directory", "preview"} {
+		c := loginTestCatalog()
+		tray.catalog, tray.phase, tray.options.dir, tray.previewLocked, tray.quitting = c, trayIdle, "synthetic", false, false
+		if mode == "sample" {
+			tray.options.dir = ""
+		}
+		step := 0
+		got := browseLines(c, mode == "locked", func(items []menuItem) int {
+			step++
+			switch step {
+			case 1:
+				return 1
+			case 2:
+				if len(items) != 9 || !strings.HasPrefix(items[8].title, "30.") {
+					t.Fatal(items)
+				}
+				return 8
+			case 3:
+				for i, a := range items {
+					if !strings.Contains(a.title, "用此线路连接 VPN") {
+						continue
+					}
+					switch mode {
+					case "locked", "sample":
+						t.Fatal("login visible", mode)
+					case "cancel":
+						return -1
+					case "stale":
+						tray.catalog.revision[0]++
+					case "online":
+						tray.phase = trayOnline
+					case "directory":
+						tray.options.dir = "another"
+					case "preview":
+						tray.previewLocked = true
+					}
+					return i
+				}
+				if mode != "locked" && mode != "sample" {
+					t.Fatal("login missing")
+				}
+			}
+			return -1
+		}, func(string) string { return "#30" }, nil)
+		var want systemSelection
+		if mode == "open" {
+			want = c.accountLines(false)[2].selection
+		}
+		if got != want || step < 3 || !tray.catalog.automatic || tray.catalog.selected().id != "28" || loginWindow != nil {
+			t.Fatal(mode, step, got.line)
+		}
+	}
+}
