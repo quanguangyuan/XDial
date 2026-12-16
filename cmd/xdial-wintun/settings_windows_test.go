@@ -103,9 +103,16 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	t.Helper()
 	c, lib := sceneComparisonFixture(t, false)
 	tray.catalog, tray.phase = c, trayOnline
+	dir, sample := tray.options.dir, tray.sample
+	tray.options.dir, tray.sample = "", lib
+	defer func() { tray.options.dir, tray.sample = dir, sample }()
 	s.page = settingsScenes
 	s.refresh()
-	s.label(prefsSearch, "#2")
+	s.label(prefsSearch, "ip=10.1.2.3/24")
+	if _, ok := s.selection(); ok || s.sceneTarget != "" {
+		t.Fatal("invalid target retained row")
+	}
+	s.label(prefsSearch, "ip=10.1.2.3")
 	sel, ok := s.selection()
 	if !ok || sel.edit || sel.row.ordinal != 2 || len(s.rows) != 1 {
 		t.Fatal("scene selection lost")
@@ -117,7 +124,7 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true}
+	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true, initialTarget: s.sceneTarget}
 	s.busy = true
 	defer func() { s.check = nil; s.busy = false }()
 	tpl := s.check.template()
@@ -126,6 +133,13 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 		t.Fatal(e)
 	}
 	ui := settingsDialog{hwnd: h}
+	if input, ok := formText(ui.ctrl(loginTarget)); !ok || input != "10.1.2.3" {
+		t.Fatal("missing target")
+	}
+	if v, ok := formText(ui.ctrl(prefsAddedRanges)); !ok || v != "10.1.2.3/32" {
+		t.Fatal("missing comparison")
+	}
+
 	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
 		t.Fatal("wrong child or login controls")
 	}
@@ -162,8 +176,13 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	}
 	user32.NewProc("DestroyWindow").Call(h)
 	s.refresh()
-	if s.check.hwnd != 0 || s.queries[settingsScenes] != "#2" || s.selected[settingsScenes] != sel.row.id || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
+	if s.check.hwnd != 0 || s.queries[settingsScenes] != "ip=10.1.2.3" || s.selected[settingsScenes] != sel.row.id || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
 		t.Fatal("preview changed settings or session")
+	}
+	s.busy = false
+	s.label(prefsSearch, "#2")
+	if s.sceneTarget != "" {
+		t.Fatal("retained target")
 	}
 }
 

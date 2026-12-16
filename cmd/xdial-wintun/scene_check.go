@@ -103,45 +103,62 @@ type sceneComparison struct {
 	changes           *sceneChanges
 }
 
-func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparison, error) {
-	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok || c.checkSnapshot(lib) != nil {
-		return sceneComparison{}, errChanged
+func (c catalog) sceneProfile(lib string) (*config.Profile, error) {
+	if c.checkSnapshot(lib) != nil {
+		return nil, errChanged
 	}
 	raw, err := config.ProfileLibraryRuntime(lib)
 	if err != nil {
-		return sceneComparison{}, errLibrary
+		return nil, errLibrary
 	}
 	p, err := config.ParseProfile([]byte(raw))
 	if err != nil {
-		return sceneComparison{}, errLibrary
+		return nil, errLibrary
 	}
-	if p.ActiveScenarioID != c.active || row.ordinal > len(p.Scenarios) || p.Scenarios[row.ordinal-1].ID != row.id {
+	if p.ActiveScenarioID != c.active || len(p.Scenarios) != len(c.scenes) {
+		return nil, errChanged
+	}
+	for i, sc := range p.Scenarios {
+		if sc.ID != c.scenes[i].id {
+			return nil, errChanged
+		}
+	}
+	return p, nil
+}
+
+func (c catalog) previewScene(p *config.Profile, id string) (scenePreview, error) {
+	view := *p
+	view.ActiveScenarioID = id
+	line, l := c.cardLine(c.scene(id).vpnID)
+	vpn := view.ActiveVPNLine()
+	if vpn == nil || !l.usable() || !validVPNServer(l.server) {
+		return scenePreview{}, errSceneUnsupported
+	}
+	if vpn.ID != l.id || vpn.VPNServer != l.server {
+		return scenePreview{}, errChanged
+	}
+	program, err := compileSceneProgram(&view)
+	if err != nil {
+		return scenePreview{}, err
+	}
+	return scenePreview{scene: c.sceneCard(id).scene, line: line, program: program}, nil
+}
+
+func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparison, error) {
+	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok {
 		return sceneComparison{}, errChanged
 	}
-	preview := func(id string) (scenePreview, error) {
-		view := *p
-		view.ActiveScenarioID = id
-		line, l := c.cardLine(c.scene(id).vpnID)
-		vpn := view.ActiveVPNLine()
-		if vpn == nil || !l.usable() || !validVPNServer(l.server) {
-			return scenePreview{}, errSceneUnsupported
-		}
-		if vpn.ID != l.id || vpn.VPNServer != l.server {
-			return scenePreview{}, errChanged
-		}
-		program, err := compileSceneProgram(&view)
-		if err != nil {
-			return scenePreview{}, err
-		}
-		return scenePreview{scene: c.sceneCard(id).scene, line: line, program: program}, nil
+	p, err := c.sceneProfile(lib)
+	if err != nil {
+		return sceneComparison{}, err
 	}
-	selected, err := preview(row.id)
+	selected, err := c.previewScene(p, row.id)
 	if err != nil {
 		return sceneComparison{}, err
 	}
 	result := sceneComparison{selected: selected}
 	if row.id != c.active {
-		result.current, err = preview(c.active)
+		result.current, err = c.previewScene(p, c.active)
 		if err == errSceneUnsupported || err == errSceneLimit {
 			result.current.scene = c.sceneCard(c.active).scene
 			result.comparisonIssue = err.Error()

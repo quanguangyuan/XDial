@@ -35,8 +35,9 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	}
 	c.automatic = true
 	before := c.systemSelection(false)
-	rows := filterNumberedRows(c.settingsRows(settingsScenes), "#2", nil, false)
-	if len(rows) != 1 {
+	var search sceneSearch
+	rows, input, _ := search.filter(c, c.settingsRows(settingsScenes), "ip="+target.Addr().String(), func() (string, error) { return lib, nil })
+	if len(rows) != 1 || rows[0].ordinal != 2 || input != target.Addr().String() {
 		t.Fatal("missing alternate row")
 	}
 	r, err := c.reviewSceneLogin(rows[0], lib)
@@ -50,6 +51,7 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if !c.automatic || before != c.systemSelection(false) || before.line != "one" || c.checkSnapshot(lib) != nil {
 		t.Fatal("changed saved scenario")
 	}
+	t.Log("F10 target address matched only the alternate scene")
 	return r.payload
 }
 

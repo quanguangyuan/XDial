@@ -87,6 +87,8 @@ type settingsDialog struct {
 	phase             trayPhase
 	busy              bool
 	check             *sceneCheckDialog
+	search            sceneSearch
+	sceneTarget       string
 }
 
 func dialogOwner() uintptr {
@@ -225,6 +227,9 @@ func (s *settingsDialog) buttons() {
 	s.enable(prefsQuick, ok && quick.op != "")
 }
 func (s *settingsDialog) refresh() {
+	if s.dir != tray.options.dir || s.revision != tray.catalog.revision {
+		s.search = sceneSearch{}
+	}
 	s.revision, s.dir, s.phase = tray.catalog.revision, tray.options.dir, tray.phase
 	p := settingsPages[s.page]
 	s.label(prefsHeading, p.title)
@@ -244,7 +249,14 @@ func (s *settingsDialog) refresh() {
 	s.enable(prefsAdd, tray.canStart())
 	s.enable(prefsClear, s.queries[s.page] != "")
 	all := tray.catalog.settingsRows(s.page)
-	rows := filterNumberedRows(all, s.queries[s.page], nil, false)
+	var rows []memberChoice
+	var hint string
+	s.sceneTarget = ""
+	if s.page == settingsScenes {
+		rows, s.sceneTarget, hint = s.search.filter(tray.catalog, all, s.queries[s.page], currentLibrary)
+	} else {
+		rows = filterNumberedRows(all, s.queries[s.page], nil, false)
+	}
 	s.send(prefsRows, 0xb, 0, 0)   // WM_SETREDRAW
 	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	index := 0
@@ -266,7 +278,12 @@ func (s *settingsDialog) refresh() {
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
 	count := fmt.Sprintf("显示 %d / %d 项　·　双击打开，#编号查找", len(rows), len(all))
-	if len(rows) == 0 {
+	if s.page == settingsScenes {
+		count = fmt.Sprintf("显示 %d/%d · #编号 或 ip=10.1.2.3", len(rows), len(all))
+	}
+	if hint != "" {
+		count = hint
+	} else if len(rows) == 0 {
 		count = "没有匹配的" + p.title + "，请调整搜索条件。"
 		if len(all) == 0 {
 			count = "暂无" + p.title

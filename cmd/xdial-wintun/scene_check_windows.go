@@ -12,7 +12,8 @@ var sceneCheckCallback = windows.NewCallback(sceneCheckProc)
 type sceneCheckDialog struct {
 	hwnd uintptr
 	sceneComparison
-	settings bool
+	settings      bool
+	initialTarget string
 }
 
 func (d *loginDialog) enableSceneButtons() {
@@ -71,7 +72,7 @@ func (s *settingsDialog) openSceneCheck(row memberChoice) {
 	if !s.current() {
 		return
 	}
-	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true}
+	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true, initialTarget: s.sceneTarget}
 	defer func() { s.check = nil }()
 	if !s.check.show(s.hwnd) && !tray.quitting {
 		message("XDial 设置", "无法打开场景网段检查窗口。", 0x30)
@@ -184,7 +185,10 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		ui.label(loginPrefixes, list)
 		ui.send(loginTarget, 0xc5, 64, 0)
-		check.explain(&ui, "")
+		if check.initialTarget != "" {
+			ui.label(loginTarget, check.initialTarget)
+		}
+		check.explain(&ui, check.initialTarget)
 		return 1
 	}
 	if check.hwnd != hwnd {
