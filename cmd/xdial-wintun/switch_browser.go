@@ -37,8 +37,6 @@ func (c catalog) switchBrowser(view trayView) switchBrowser {
 	return b
 }
 
-const switchPageSize = 12
-
 func (b switchBrowser) page(c catalog, query string, reuse bool, offset int) ([]memberChoice, int) {
 	rows := c.filterScenes(b.all, query)
 	if reuse {
@@ -53,7 +51,7 @@ func (b switchBrowser) page(c catalog, query string, reuse bool, offset int) ([]
 	if offset < 0 || offset >= len(rows) {
 		return nil, len(rows)
 	}
-	return rows[offset:min(offset+switchPageSize, len(rows))], len(rows)
+	return rows[offset:min(offset+scenePageSize, len(rows))], len(rows)
 }
 
 func (b *switchBrowser) choose(c catalog, live func() bool, menu func([]menuItem) int, search func(string) string) (sceneRow, error) {
@@ -66,8 +64,8 @@ func (b *switchBrowser) choose(c catalog, live func() bool, menu func([]menuItem
 			{title: "清除搜索", disabled: query == ""},
 			{title: "仅看可沿用当前 VPN", checked: reuse},
 		}
-		if total > switchPageSize {
-			items = append(items, menuItem{title: "上一页", disabled: offset == 0}, menuItem{title: fmt.Sprintf("下一页（当前 %d/%d）", offset/switchPageSize+1, (total+switchPageSize-1)/switchPageSize), disabled: offset+len(rows) >= total})
+		if total > scenePageSize {
+			items = append(items, menuItem{title: "上一页", disabled: offset == 0}, menuItem{title: fmt.Sprintf("下一页（当前 %d/%d）", offset/scenePageSize+1, (total+scenePageSize-1)/scenePageSize), disabled: offset+len(rows) >= total})
 		}
 		items = append(items, menuItem{})
 		start := len(items)
@@ -101,9 +99,9 @@ func (b *switchBrowser) choose(c catalog, live func() bool, menu func([]menuItem
 		case 3:
 			b.reuse, b.offset = !reuse, 0
 		case 4:
-			b.offset -= switchPageSize
+			b.offset -= scenePageSize
 		case 5:
-			b.offset += switchPageSize
+			b.offset += scenePageSize
 		}
 	}
 	return sceneRow{}, errSwitchExpired
