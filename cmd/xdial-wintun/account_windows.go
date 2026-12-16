@@ -44,6 +44,7 @@ type loginDialog struct {
 	hwnd, font      uintptr
 	system          *traySession // elevated worker only
 	child           *traySession // standard user only
+	notice          systemNotice // last status rendered by the tray parent
 	cleanupWarning  bool
 	scoped          bool
 	sceneEntry      *sceneLoginReview // settings review only, never a credential form
@@ -230,6 +231,9 @@ func (d *loginDialog) show(owner uintptr) error {
 			}()
 		}
 		loginWindow = nil
+		if d.notice != noticeNone {
+			refreshTray()
+		}
 		if d.font != 0 {
 			gdi.NewProc("DeleteObject").Call(d.font)
 		}
@@ -290,6 +294,9 @@ func (d *loginDialog) submit() {
 		ui.enable(id, false)
 	}
 	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
+	if d.system != nil {
+		windows.SetEvent(d.system.starting)
+	}
 	verify := d.verify
 	go func() { ch <- verify(ctx, server, user, password) }()
 }
@@ -380,11 +387,15 @@ func (d *loginDialog) disconnect() {
 }
 func (d *loginDialog) requestClose() {
 	d.closing = true
+	if d.system != nil {
+		windows.SetEvent(d.system.stopping)
+	}
 	if d.check != nil && d.check.hwnd != 0 {
 		user32.NewProc("EndDialog").Call(d.check.hwnd, formCancel)
 	}
 	if d.child != nil {
 		windows.SetEvent(d.child.stop)
+		d.renderNotice(noticeStopping)
 		ui := settingsDialog{hwnd: d.hwnd}
 		ui.enable(loginReturn, false)
 		ui.label(loginStatus, "正在等待系统 VPN 退出…")
@@ -465,10 +476,12 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				status := d.web.endedStatus()
 				d.refreshed = time.Time{}
 				d.refreshSession(time.Now())
+				if d.system != nil {
+					windows.SetEvent(d.system.restored)
+					windows.ResetEvent(d.system.ready)
+				}
 				d.disconnect()
 				if d.system != nil {
-					windows.ResetEvent(d.system.ready)
-					windows.SetEvent(d.system.restored)
 					ui.label(loginConnections, "内网转发已停止")
 				}
 				ui.label(loginHeading, "VPN 已断开")
@@ -514,6 +527,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				ui.enable(formSave, true)
 				user32.NewProc("SetFocus").Call(ui.ctrl(formSave))
 			} else {
+				if d.system != nil {
+					windows.SetEvent(d.system.failed)
+				}
 				if d.system != nil && result.issue != nil {
 					d.showPlanIssue(result.issue)
 				}

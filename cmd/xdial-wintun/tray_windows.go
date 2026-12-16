@@ -61,15 +61,24 @@ func trayLabels() (string, string) {
 	}
 	return title, hint
 }
-func notifyTray(op uintptr) bool {
+func trayNotification() notifyIcon {
 	n := notifyIcon{Wnd: windows.Handle(tray.hwnd), ID: 1, Flags: 7, Callback: trayMessage, Icon: windows.Handle(tray.idleIcon)}
 	n.Size = uint32(unsafe.Sizeof(n))
-	if tray.phase == trayOnline {
+	status, _ := trayLabels()
+	online := tray.phase == trayOnline
+	if d := loginWindow; d != nil && d.notice != noticeNone {
+		status = d.notice.title(d.scoped)
+		online = d.notice == noticeOnline
+	}
+	if online {
 		n.Icon = windows.Handle(tray.onlineIcon)
 	}
-	status, _ := trayLabels()
 	tip, _ := windows.UTF16FromString("XDial " + panelVersion() + " · " + status)
 	copy(n.Tip[:], tip)
+	return n
+}
+func notifyTray(op uintptr) bool {
+	n := trayNotification()
 	ok, _, _ := shell32.NewProc("Shell_NotifyIconW").Call(op, uintptr(unsafe.Pointer(&n)))
 	return ok != 0
 }

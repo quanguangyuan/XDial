@@ -124,6 +124,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 		return
 	}
 	d.finished = true
+	d.scoped = scoped
 	if !d.closing {
 		d.showSystemParent()
 	}
@@ -135,45 +136,35 @@ func (d *loginDialog) showSystemParent() {
 	for _, i := range []uintptr{loginSystem, loginSceneVPN, loginSceneCheck, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
 	}
-	ui.label(loginHeading, "系统 VPN")
-	ui.label(loginElapsed, "此窗口用于停止本次连接")
-	ui.label(loginTraffic, "请在授权后的窗口输入账号密码")
-	ui.label(loginStatus, "请在系统 VPN 窗口完成登录。关闭任一窗口均会断开。")
-	ui.label(formCancel, "停止")
+	d.renderNotice(noticeWaiting)
 	user32.NewProc("ShowWindow").Call(ui.ctrl(loginReturn), 4)         // SW_SHOWNOACTIVATE
 	user32.NewProc("SendMessageW").Call(d.hwnd, 0x401, loginReturn, 0) // DM_SETDEFID
 }
 
 func (d *loginDialog) pollSystem() {
 	s := d.child
-	if s.proc == 0 {
+	if s == nil || s.proc == 0 {
 		return
 	}
-	ui := settingsDialog{hwnd: d.hwnd}
 	if s.gateway != 0 {
 		if ack, _ := windows.WaitForSingleObject(s.verified, 0); ack == windows.WAIT_OBJECT_0 {
 			s.releaseGateway()
 		}
 	}
-	if result, _ := windows.WaitForSingleObject(s.proc, 0); result != windows.WAIT_OBJECT_0 {
-		if !d.closing {
-			if ended, _ := windows.WaitForSingleObject(s.restored, 0); ended == windows.WAIT_OBJECT_0 {
-				ui.label(loginHeading, "系统 VPN 已断开")
-				ui.label(loginElapsed, "内网转发已停止")
-				ui.label(loginTraffic, "请查看系统 VPN 窗口中的断开原因。")
-				ui.label(loginStatus, "没有自动重连。关闭窗口后可重新手动连接。")
-				ui.label(formCancel, "关闭")
-			} else if ready, _ := windows.WaitForSingleObject(s.ready, 0); ready == windows.WAIT_OBJECT_0 {
-				ui.label(loginTraffic, "连接详情和实时状态请查看系统 VPN 窗口。")
-				ui.label(loginStatus, "用完请点“停止”，等待临时网卡和路由撤销。")
-			}
-		}
+	if result, err := windows.WaitForSingleObject(s.proc, 0); err != nil {
+		d.renderNotice(noticeUnknown)
+		return
+	} else if result != windows.WAIT_OBJECT_0 {
+		d.renderNotice(s.systemNotice(d.closing))
 		return
 	}
-	cleaned, _ := windows.WaitForSingleObject(s.cleaned, 0)
+	cleaned, err := windows.WaitForSingleObject(s.cleaned, 0)
 	s.close()
 	d.child = nil
-	if cleaned != windows.WAIT_OBJECT_0 {
+	if err == nil && cleaned == windows.WAIT_OBJECT_0 {
+		d.renderNotice(noticeStopping)
+	} else {
+		d.renderNotice(noticeCleanup)
 		user32.NewProc("MessageBoxW").Call(d.hwnd, uintptr(unsafe.Pointer(wide(systemCleanupWarning))), uintptr(unsafe.Pointer(wide("系统 VPN"))), 0x30)
 	}
 	d.requestClose()

@@ -92,6 +92,18 @@ func TestSystemFocusHiddenWindows(t *testing.T) {
 		d.child = &child
 		d.finished = true
 		d.showSystemParent()
+		if d.notice != noticeWaiting || windows.SetEvent(child.starting) != nil {
+			t.Fatal("missing initial notice")
+		}
+		d.pollSystem()
+		if d.notice != noticeConnecting || windows.SetEvent(child.ready) != nil {
+			t.Fatal("missing connection progress")
+		}
+		d.pollSystem()
+		if title, ok := formText(ui.ctrl(loginHeading)); !ok || title != noticeOnline.title(d.scoped) {
+			t.Fatal("wrong online status")
+		}
+
 		if !visible(loginReturn) || !visible(formCancel) || visible(loginSystem) || visible(loginSceneVPN) {
 			t.Fatal("incorrect stop window")
 		}
@@ -101,6 +113,10 @@ func TestSystemFocusHiddenWindows(t *testing.T) {
 		}
 		if err := windows.SetEvent(child.restored); err != nil {
 			t.Fatal(err)
+		}
+		d.pollSystem()
+		if d.notice != noticeEnded {
+			t.Fatal("disconnect left stale ready")
 		}
 		d.recall()
 		if !child.takeFocus() || child.stopped() {
@@ -115,7 +131,7 @@ func TestSystemFocusHiddenWindows(t *testing.T) {
 		d.requestClose()
 		loginProc(h, 0x111, loginReturn, 0)
 		d.recall()
-		if !child.stopped() || child.requestFocus() || child.takeFocus() || d.pending != nil {
+		if d.notice != noticeStopping || !child.stopped() || child.requestFocus() || child.takeFocus() || d.pending != nil {
 			t.Fatal("stop should win")
 		}
 		child.close()

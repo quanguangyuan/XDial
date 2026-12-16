@@ -66,11 +66,11 @@ func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 // No stream crosses the UAC boundary. Each event carries one bit.
 // The worker watches the tray process independently of the Stop event.
-type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway, focus windows.Handle }
+type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway, focus, failed, stopping windows.Handle }
 
 func (s *traySession) close() {
 	s.releaseGateway()
-	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored, s.focus} {
+	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored, s.focus, s.failed, s.stopping} {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
@@ -79,20 +79,28 @@ func (s *traySession) close() {
 }
 func eventKey(id, suffix string) *uint16 { return wide("Local\\XDial-Wintun-" + id + "-" + suffix) }
 func (s *traySession) signals(id string, create bool) error {
-	for _, item := range []struct {
+	type signal struct {
 		name   string
 		handle *windows.Handle
-	}{{"ready", &s.ready}, {"stop", &s.stop}, {"verified", &s.verified}, {"starting", &s.starting}, {"cleaned", &s.cleaned}, {"resume", &s.resume}, {"checking", &s.checking}, {"restored", &s.restored}} {
+	}
+	items := []signal{
+		{"ready", &s.ready}, {"stop", &s.stop}, {"verified", &s.verified}, {"starting", &s.starting},
+		{"cleaned", &s.cleaned}, {"resume", &s.resume}, {"checking", &s.checking}, {"restored", &s.restored},
+	}
+	if strings.HasPrefix(id, "system-") {
+		items = append(items, signal{"focus", &s.focus}, signal{"failed", &s.failed}, signal{"stopping", &s.stopping})
+	}
+	for _, item := range items {
 		var err error
 		if create {
 			manual := uint32(1)
-			if item.name == "resume" {
+			if item.name == "resume" || item.name == "focus" {
 				manual = 0
 			}
 			*item.handle, err = windows.CreateEvent(nil, manual, 0, eventKey(id, item.name))
 		} else {
 			access := uint32(windows.EVENT_MODIFY_STATE)
-			if item.name == "stop" || item.name == "resume" {
+			if item.name == "stop" || item.name == "resume" || item.name == "focus" {
 				access = windows.SYNCHRONIZE
 			}
 			*item.handle, err = windows.OpenEvent(access, false, eventKey(id, item.name))
@@ -100,16 +108,6 @@ func (s *traySession) signals(id string, create bool) error {
 		if err != nil {
 			return err
 		}
-	}
-	// Only the system VPN has a separate, persistent account window.
-	if strings.HasPrefix(id, "system-") {
-		var err error
-		if create {
-			s.focus, err = windows.CreateEvent(nil, 0, 0, eventKey(id, "focus"))
-		} else {
-			s.focus, err = windows.OpenEvent(windows.SYNCHRONIZE, false, eventKey(id, "focus"))
-		}
-		return err
 	}
 	return nil
 }

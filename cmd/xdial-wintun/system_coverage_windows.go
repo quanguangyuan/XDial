@@ -1,10 +1,7 @@
 package main
 
 func (d *loginDialog) systemHeading() string {
-	if d.scoped {
-		return "系统 VPN 已连接 · 场景网段"
-	}
-	return "系统 VPN 已连接 · 网关范围"
+	return noticeOnline.title(d.scoped)
 }
 
 // This page belongs only to the worker. The normal login timer continues
