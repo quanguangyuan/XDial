@@ -1,0 +1,126 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"net"
+	"net/netip"
+	"strings"
+
+	"go4.org/netipx"
+	"sslcon/session"
+)
+
+var errSystemPlan = errors.New("没有可安全接入的内网路由或 DNS，请检查网关分流和本地网段冲突。")
+
+type systemPlan struct {
+	local   netip.Addr
+	dns     []netip.Addr
+	allowed *netipx.IPSet
+	routes  []netip.Prefix
+	mtu     int
+}
+
+func splitNetwork(s string) (netip.Prefix, error) {
+	if p, err := netip.ParsePrefix(s); err == nil && p.Addr().Is4() {
+		return p.Masked(), nil
+	}
+	host, mask, ok := strings.Cut(s, "/")
+	ip, e := netip.ParseAddr(host)
+	m, me := netip.ParseAddr(mask)
+	if !ok || e != nil || me != nil || !ip.Is4() || !m.Is4() {
+		return netip.Prefix{}, errSystemPlan
+	}
+	bits, n := net.IPMask(m.AsSlice()).Size()
+	if n != 32 {
+		return netip.Prefix{}, errSystemPlan
+	}
+	return netip.PrefixFrom(ip, bits).Masked(), nil
+}
+
+// Keep the physical gateway, connected LANs, other VPNs and static routes
+// outside the tunnel. Never treat a malformed include as a full tunnel.
+func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Prefix) (systemPlan, error) {
+	var empty systemPlan
+	local, err := netip.ParseAddr(s.VPNAddress)
+	if err != nil || !local.Is4() || !local.IsPrivate() || !gateway.IsValid() || local == gateway || s.MTU < 576 || s.MTU > 1500 || s.DynamicSplitTunneling || len(s.SplitInclude)+len(s.SplitExclude) > 512 {
+		return empty, errSystemPlan
+	}
+	var b netipx.IPSetBuilder
+	for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+		b.AddPrefix(netip.MustParsePrefix(cidr))
+	}
+	if len(s.SplitInclude) > 0 {
+		var inc netipx.IPSetBuilder
+		for _, raw := range s.SplitInclude {
+			p, e := splitNetwork(raw)
+			if e != nil {
+				return empty, e
+			}
+			inc.AddPrefix(p)
+		}
+		set, e := inc.IPSet()
+		if e != nil {
+			return empty, errSystemPlan
+		}
+		b.Intersect(set)
+	}
+	for _, raw := range s.SplitExclude {
+		p, e := splitNetwork(raw)
+		if e != nil {
+			return empty, e
+		}
+		b.RemovePrefix(p)
+	}
+	for _, p := range existing {
+		if !p.IsValid() || !p.Addr().Is4() {
+			return empty, errSystemPlan
+		}
+		if p.Bits() == 0 {
+			continue
+		}
+		if p.Contains(local) {
+			return empty, errSystemPlan
+		}
+		b.RemovePrefix(p.Masked())
+	}
+	b.Remove(local)
+	if gateway.Is4() {
+		b.Remove(gateway)
+	}
+	set, e := b.IPSet()
+	if e != nil {
+		return empty, errSystemPlan
+	}
+	plan := systemPlan{local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
+	if len(plan.routes) == 0 || len(plan.routes) > 512 {
+		return empty, errSystemPlan
+	}
+	seen := map[netip.Addr]bool{}
+	for _, v := range s.DNS {
+		a, e := netip.ParseAddr(v)
+		if e == nil && a.Is4() && set.Contains(a) && !seen[a] {
+			plan.dns = append(plan.dns, a)
+			seen[a] = true
+		}
+		if len(plan.dns) == 3 {
+			break
+		}
+	}
+	if len(plan.dns) == 0 {
+		return empty, errSystemPlan
+	}
+	return plan, nil
+}
+
+// Apply the same policy at both packet boundaries, including after a route change.
+func (p systemPlan) accepts(b []byte, inbound bool) bool {
+	if len(b) < 20 || len(b) > p.mtu || b[0]>>4 != 4 || b[0]&15 < 5 || int(b[0]&15)*4 > len(b) || int(binary.BigEndian.Uint16(b[2:])) != len(b) {
+		return false
+	}
+	local, remote := netip.AddrFrom4([4]byte(b[12:16])), netip.AddrFrom4([4]byte(b[16:20]))
+	if inbound {
+		local, remote = remote, local
+	}
+	return local == p.local && p.allowed.Contains(remote)
+}

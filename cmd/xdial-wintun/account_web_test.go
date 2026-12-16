@@ -29,11 +29,11 @@ import (
 )
 
 // The DNS and TCP servers live entirely inside the synthetic CSTP gateway.
-func browserPeer(t *testing.T, cert tls.Certificate) *channel.Endpoint {
+func browserPeer(t *testing.T, cert tls.Certificate, ip [4]byte) *channel.Endpoint {
 	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
 	t.Cleanup(s.Destroy)
 	ep := channel.New(128, 1399, "")
-	addr := tcpip.AddrFrom4([4]byte{192, 0, 2, 53})
+	addr := tcpip.AddrFrom4(ip)
 	if err := s.CreateNIC(1, ep); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func browserPeer(t *testing.T, cert tls.Certificate) *channel.Endpoint {
 			if name == "app.example.com." {
 				a.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET}, Target: "target.example.com."}}
 			} else {
-				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, 53)}}
+				a.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IP(ip[:])}}
 			}
 			data, _ := a.Pack()
 			u.WriteTo(data, from)
@@ -134,38 +134,7 @@ func TestAccountBrowserTunnel(t *testing.T) {
 		}
 		return
 	}
-	peer := make(chan *channel.Endpoint, 1)
-	var calls atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch calls.Add(1) {
-		case 1:
-			io.WriteString(w, "<config-auth type=\"auth-request\"><auth><form action=\"/auth\"><input name=\"username\" type=\"text\"/><input name=\"password\" type=\"password\"/></form></auth></config-auth>")
-		case 2:
-			http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: "synthetic", Secure: true})
-			io.WriteString(w, "<config-auth type=\"complete\"/>")
-		case 3:
-			if r.Method != "CONNECT" || r.Header.Get("Cookie") != "webvpn=synthetic" {
-				w.WriteHeader(403)
-				return
-			}
-			c, rw, err := w.(http.Hijacker).Hijack()
-			if err != nil {
-				return
-			}
-			defer c.Close()
-			c.SetDeadline(time.Now().Add(15 * time.Second))
-			io.WriteString(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: 192.0.2.2\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: 192.0.2.53\r\nX-CSTP-MTU: 1399\r\n\r\n")
-			rw.Flush()
-			serveBrowserPeer(<-peer, rw)
-		default:
-			w.WriteHeader(403)
-		}
-	}))
-	defer srv.Close()
-	peer <- browserPeer(t, srv.TLS.Certificates[0])
-	roots := x509.NewCertPool()
-	roots.AddCert(srv.Certificate())
-	x509.SetFallbackRoots(roots)
+	srv, roots, calls := accountLabServer(t, [4]byte{192, 0, 2, 53}, "192.0.2.2", "")
 	out := connectAccount(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password")
 	if out.session == nil {
 		t.Fatal(out.status, calls.Load())
@@ -216,6 +185,42 @@ func TestAccountBrowserTunnel(t *testing.T) {
 		t.Fatal("proxy leaked")
 	}
 }
+func accountLabServer(t *testing.T, ip [4]byte, client, extra string) (*httptest.Server, *x509.CertPool, *atomic.Int32) {
+	peer := make(chan *channel.Endpoint, 1)
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			io.WriteString(w, "<config-auth type=\"auth-request\"><auth><form action=\"/auth\"><input name=\"username\" type=\"text\"/><input name=\"password\" type=\"password\"/></form></auth></config-auth>")
+		case 2:
+			http.SetCookie(w, &http.Cookie{Name: "webvpn", Value: "synthetic", Secure: true})
+			io.WriteString(w, "<config-auth type=\"complete\"/>")
+		case 3:
+			if r.Method != "CONNECT" || r.Header.Get("Cookie") != "webvpn=synthetic" {
+				w.WriteHeader(403)
+				return
+			}
+			c, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(15 * time.Second))
+			io.WriteString(rw, "HTTP/1.1 200 OK\r\nX-CSTP-Address: "+client+"\r\nX-CSTP-Netmask: 255.255.255.0\r\nX-CSTP-DNS: "+net.IP(ip[:]).String()+"\r\nX-CSTP-MTU: 1399\r\n"+extra+"\r\n")
+			rw.Flush()
+			serveBrowserPeer(<-peer, rw)
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	peer <- browserPeer(t, srv.TLS.Certificates[0], ip)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	x509.SetFallbackRoots(roots)
+	return srv, roots, &calls
+}
+
 func TestAccountWebLimits(t *testing.T) {
 	for _, addr := range []string{"app.example.test:80", "app.example.com:443", "local:22", "app.example.test:0", "bad/path:443"} {
 		if _, err := (webRoute{}).dial(t.Context(), addr); err == nil {

@@ -1,0 +1,196 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"net/netip"
+	"slices"
+	"time"
+
+	tun "github.com/sagernet/sing-tun"
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+	"sslcon/session"
+)
+
+const systemCleanupWarning = "无法确认临时网卡和路由已移除。请先检查网络，暂勿再次连接。"
+
+// Operate only on a fresh adapter's LUID. Never use sing-tun's default
+// route expansion, global DNS interception or strict routing filters here.
+type systemAdapter struct {
+	dev          tun.WinTun
+	id           winipcfg.LUID
+	plan         systemPlan
+	added        int
+	address, dns bool
+}
+
+func (a *systemAdapter) configure(ctx context.Context) bool {
+	row, err := a.id.IPInterface(windows.AF_INET)
+	if err != nil {
+		return false
+	}
+	row.DadTransmits = 0
+	row.ForwardingEnabled = false
+	row.UseAutomaticMetric = false
+	row.Metric = 1
+	row.NLMTU = uint32(a.plan.mtu)
+	if row.Set() != nil || a.id.AddIPAddress(netip.PrefixFrom(a.plan.local, 32)) != nil {
+		return false
+	}
+	a.address = true
+	for _, p := range a.plan.routes {
+		if ctx.Err() != nil || p.Bits() <= 0 || a.id.AddRoute(p, netip.IPv4Unspecified(), 0) != nil {
+			return false
+		}
+		a.added++
+	}
+	if a.added == 0 || ctx.Err() != nil {
+		return false
+	}
+	a.dns = true
+	if a.id.SetDNS(windows.AF_INET, a.plan.dns, nil) != nil {
+		return false
+	}
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until) && ctx.Err() == nil; time.Sleep(80 * time.Millisecond) {
+		if a.active() {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *systemAdapter) active() bool {
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		return false
+	}
+	found := make(map[netip.Prefix]bool)
+	for _, row := range rows {
+		p := row.DestinationPrefix.Prefix()
+		if row.InterfaceLUID == a.id {
+			if p.Bits() <= 0 {
+				return false
+			}
+			found[p] = true
+		} else if p.Bits() > 0 && a.plan.allowed.OverlapsPrefix(p) {
+			return false
+		}
+	}
+	for _, p := range a.plan.routes {
+		if !found[p] {
+			return false
+		}
+	}
+	dns, e := a.id.DNS()
+	if e != nil {
+		return false
+	}
+	for i, v := range dns {
+		dns[i] = v.Unmap()
+	}
+	for _, v := range a.plan.dns {
+		if !slices.Contains(dns, v) {
+			return false
+		}
+	}
+	_, err = a.id.IPAddress(a.plan.local)
+	return err == nil
+}
+
+func (a *systemAdapter) close() error {
+	if a.dns {
+		_ = a.id.FlushDNS(windows.AF_INET)
+	}
+	for _, p := range a.plan.routes[:a.added] {
+		_ = a.id.DeleteRoute(p, netip.IPv4Unspecified())
+	}
+	if a.address {
+		_ = a.id.DeleteIPAddress(netip.PrefixFrom(a.plan.local, 32))
+	}
+	err := a.dev.Close()
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(80 * time.Millisecond) {
+		nics, e := winipcfg.GetIfTable2Ex(0)
+		if e != nil || slices.ContainsFunc(nics, func(n winipcfg.MibIfRow2) bool { return n.InterfaceLUID == a.id }) {
+			continue
+		}
+		rows, e := winipcfg.GetIPForwardTable2(windows.AF_INET)
+		if e == nil && !slices.ContainsFunc(rows, func(r winipcfg.MibIPforwardRow2) bool { return r.InterfaceLUID == a.id }) {
+			return err
+		}
+	}
+	return errCleanup
+}
+
+func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
+	failed := loginResult{status: errSystemPlan.Error()}
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		return failed
+	}
+	var existing []netip.Prefix
+	for _, row := range rows {
+		existing = append(existing, row.DestinationPrefix.Prefix())
+	}
+	p, err := planSystem(s, gateway, existing)
+	if err != nil || ctx.Err() != nil {
+		return failed
+	}
+	name := "XDial-" + rand.Text()[:18]
+	before, err := winipcfg.GetIfTable2Ex(0)
+	if err != nil {
+		return failed
+	}
+	for _, nic := range before {
+		if nic.Alias() == name {
+			return failed
+		}
+	}
+	select {
+	case <-s.CloseChan:
+		return failed
+	default:
+	}
+	dev, err := tun.New(tun.Options{Name: name, MTU: uint32(p.mtu), EXP_ExternalConfiguration: true})
+	if err != nil {
+		return loginResult{status: "无法创建临时 Wintun 网卡，请检查 Windows 驱动和授权。"}
+	}
+	id := winipcfg.LUID(dev.(*tun.NativeTun).LUID())
+	if id == 0 || slices.ContainsFunc(before, func(n winipcfg.MibIfRow2) bool { return n.InterfaceLUID == id }) {
+		dev.Close()
+		return failed
+	}
+	a := &systemAdapter{dev: dev, id: id, plan: p}
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-s.CloseChan:
+			cancel()
+		}
+	}()
+	if !a.configure(ctx) || ctx.Err() != nil {
+		cancel()
+		if a.close() != nil {
+			return loginResult{status: systemCleanupWarning}
+		}
+		return loginResult{status: "临时网卡、内网路由或 DNS 未就绪，已断开。"}
+	}
+	w := forwardSystem(ctx, p, s, dev, func() error { cancel(); return a.close() })
+	go func() {
+		timer := time.NewTicker(3 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				if !a.active() {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return loginResult{status: "可在常用浏览器打开内网网址。保持此窗口打开，点断开结束连接。", session: w}
+}

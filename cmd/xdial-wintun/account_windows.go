@@ -24,11 +24,15 @@ const (
 	loginTraffic
 	loginConnections
 	loginFailures
+	loginSystem
 )
 
 // Only the single-host worker returns input to its caller.
 type loginDialog struct {
 	hwnd, font     uintptr
+	system         *traySession // elevated worker only
+	child          *traySession // standard user only
+	cleanupWarning bool
 	server         string
 	stopped        func() bool
 	verify         func(context.Context, string, string, string) loginResult
@@ -57,6 +61,9 @@ func (d *loginDialog) template() []uint16 {
 	if d.stopped != nil {
 		title, hint, action = "登录并连接 VPN", "请核对服务器。仅用于本次连接，不保存账号密码。", "登录并连接"
 	}
+	if d.system != nil {
+		title, hint, action = "连接系统 VPN", "常用浏览器和其他应用均可使用内网。只在本次连接使用账号密码。", "登录并连接"
+	}
 	b := newDialogTemplate("XDial 账号", 266, 215)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
 	b.item(0x82, 0xffff, 0x80, 14, 37, 238, 12, "服务器（主机名或 IPv4，可带端口）")
@@ -72,6 +79,9 @@ func (d *loginDialog) template() []uint16 {
 		}
 	}
 	b.item(0x82, loginStatus, 0x80, 14, 151, 238, 26, hint)
+	if d.system == nil && d.stopped == nil {
+		b.item(0x80, loginSystem, tab, 14, 182, 96, 20, "系统 VPN…")
+	}
 	b.item(0x80, formCancel, tab, 120, 182, 58, 20, "取消")
 	b.item(0x80, formSave, tab|1, 184, 182, 68, 20, action)
 	return b.template()
@@ -149,7 +159,7 @@ func (d *loginDialog) show(owner uintptr) error {
 
 func (d *loginDialog) submit() {
 	ui := settingsDialog{hwnd: d.hwnd}
-	if d.finished || d.pending != nil {
+	if d.finished || d.pending != nil || d.child != nil {
 		return
 	}
 	server, ok := formText(ui.ctrl(loginServer))
@@ -185,7 +195,7 @@ func (d *loginDialog) submit() {
 	d.cancel = cancel
 	ch := make(chan loginResult, 1)
 	d.pending = ch
-	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave} {
+	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem} {
 		ui.enable(id, false)
 	}
 	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
@@ -237,6 +247,11 @@ func (d *loginDialog) refreshSession(now time.Time) {
 	ui.label(loginElapsed, fmt.Sprintf("已连接 %02d:%02d:%02d    隧道 DNS %d 个", elapsed/3600, elapsed/60%60, elapsed%60, len(d.web.route.servers)))
 	stats := d.web.stats()
 	ui.label(loginTraffic, "隧道流量    ↓ "+trafficSize(float64(stats.DownBytes))+"    ↑ "+trafficSize(float64(stats.UpBytes)))
+	if d.system != nil {
+		ui.label(loginConnections, fmt.Sprintf("已接入 %d 条内网路由", d.web.systemRoutes))
+		ui.label(loginFailures, "使用系统 DNS 的普通浏览器可直接访问")
+		return
+	}
 	if d.edge == nil {
 		ui.label(loginConnections, "等待打开专用 Edge 窗口")
 		ui.label(loginFailures, "仅支持 HTTPS 端口 443 和 8443")
@@ -255,11 +270,21 @@ func (d *loginDialog) disconnect() {
 	d.closeEdge()
 	if d.web != nil {
 		d.web.close()
+		if d.web.cleanupFailed != nil && d.web.cleanupFailed() {
+			d.cleanupWarning = true
+		}
 		d.web = nil
 	}
 }
 func (d *loginDialog) requestClose() {
 	d.closing = true
+	if d.child != nil {
+		windows.SetEvent(d.child.stop)
+		ui := settingsDialog{hwnd: d.hwnd}
+		ui.label(loginStatus, "正在等待系统 VPN 退出…")
+		ui.enable(formCancel, false)
+		return
+	}
 	if d.pending != nil {
 		d.cancel()
 		ui := settingsDialog{hwnd: d.hwnd}
@@ -299,6 +324,14 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		return 1
 	case 0x113:
+		if d.child != nil {
+			d.pollSystem()
+			return 1
+		}
+		if d.system != nil && d.system.stopped() && !d.closing {
+			d.requestClose()
+			return 1
+		}
 		if d.stopped != nil && d.stopped() {
 			user32.NewProc("EndDialog").Call(hwnd, formCancel)
 			return 1
@@ -307,9 +340,12 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			select {
 			case <-d.web.done:
 				d.disconnect()
-				ui.label(loginHeading, "浏览器 VPN 已断开")
+				ui.label(loginHeading, "VPN 已断开")
 				ui.label(loginElapsed, "会话已结束 · 以下为上次统计")
 				ui.label(loginStatus, "VPN 隧道已断开。未自动重连。")
+				if d.cleanupWarning {
+					ui.label(loginStatus, systemCleanupWarning)
+				}
 				ui.enable(formSave, false)
 				ui.label(formCancel, "关闭")
 			default:
@@ -321,6 +357,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			d.pending = nil
 			d.finished = true
 			d.web = result.session
+			if result.status == systemCleanupWarning {
+				d.cleanupWarning = true
+			}
 			if d.closing || tray.quitting {
 				d.requestClose()
 				return 1
@@ -330,6 +369,14 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				d.since = time.Now()
 				d.showSession(true)
 				d.refreshSession(time.Now())
+				if d.system != nil {
+					windows.SetEvent(d.system.ready)
+					ui.label(loginHeading, "系统 VPN 已连接")
+					ui.label(formCancel, "断开")
+					user32.NewProc("ShowWindow").Call(ui.ctrl(formSave), 0)
+					user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
+					return 1
+				}
 				ui.label(loginHeading, "浏览器 VPN 已连接")
 				ui.label(formCancel, "断开")
 				ui.label(formSave, "打开 Edge")
@@ -353,11 +400,16 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			d.requestClose()
 			return 1
 		}
-		if d.pending != nil || d.closing {
+		if d.pending != nil || d.closing || d.child != nil {
 			return 1
 		}
 		switch w & 0xffff {
+		case loginSystem:
+			d.launchSystem()
 		case formSave:
+			if d.system != nil && d.web != nil {
+				return 1
+			}
 			if d.web == nil {
 				d.submit()
 				return 1

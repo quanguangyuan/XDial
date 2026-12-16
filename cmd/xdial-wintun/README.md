@@ -1,6 +1,6 @@
 # Wintun foreground experiment
 
-This separate Windows executable tests packet ingress with sing-tun's Wintun adapter, gVisor, the in-process sing-box router and the existing AnyConnect bridge. The desktop service and WFP implementation are unchanged. Wintun cannot supply per-process identity. This experiment creates a temporary VPN-only scenario for one private IPv4 prefix using the active VPN line. It does not apply the rest of the saved scenario, application rules or system DNS policies.
+This separate Windows executable tests packet ingress with sing-tun's Wintun adapter, gVisor, the in-process sing-box router and the existing AnyConnect bridge. The desktop service and WFP implementation are unchanged. Wintun cannot supply per-process identity. The CLI creates a temporary VPN-only scenario for one private IPv4 prefix using the active VPN line. It does not apply the rest of the saved scenario, application rules or system DNS policies.
 
 ## Build
 
@@ -55,7 +55,7 @@ Each Windows lab case samples IPv4 default routes before startup, while connecte
 
 ## Experimental notification area panel
 
-The GUI is an optional entry point for the foreground experiment. The installed Windows desktop, service, WFP control plane and profile schema remain unchanged. The experiment covers one private IPv4 host. It does not apply app identity rules, manage system DNS or capture the default route.
+The GUI is an optional entry point for the foreground experiment. The installed Windows desktop, service, WFP control plane and profile schema remain unchanged. The single-host dial covers one private IPv4 host. It does not apply app identity rules, manage system DNS or capture the default route.
 
 Build the separate windowed executable using the prepared workspace above.
 
@@ -67,6 +67,16 @@ Double-click the GUI executable as a standard user to open a temporary sample li
 The home cards show the original F2 scene number, binding count, default F3 outlet and the F3 VPN selected for single-host mode. If a mapping takes priority, its first F6 position and the matching F8 rule number identify the source, even when the default uses the same VPN. Automatic selection keeps its status on a separate line. Open 当前场景详情 or compare scenes in F2 while connected to review these numbers. Check the dial for connection state. Login remains manual and the tray does not save passwords.
 
 While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to jump to the page containing the checked scene in the filtered results. This leaves automatic selection unchanged. If the search excludes that scene, clear or adjust the search to find it. Switching between selection, editing, copying, reordering and deletion keeps the page and search. A changed search starts on page one. Row numbers always refer to the full list.
+
+### System VPN for ordinary browsers
+
+Open the installed tray as a standard user. Press F1 and choose 系统 VPN… before entering credentials. Review the network changes and approve Windows authorization only for a trusted executable. The first connection may install the Wintun driver. The worker must run as the same user. Enter the trusted AnyConnect gateway, username and password in the new window and choose 登录并连接. Keep the window open and use a regular browser with the Windows resolver. Choose 断开 to remove the temporary adapter. No credentials cross the process boundary and the worker does not retry authentication.
+
+System mode sends IPv4 packets directly between Wintun and the authenticated CSTP stream. All applications can use the temporary routes. Static includes are intersected with private IPv4 ranges. Without includes the candidate ranges are 10/8, 172.16/12 and 192.168/16. Gateway exclusions, the connected server address and existing non-default routes are removed. The temporary adapter uses the assigned private address as a /32 and up to three in-scope DNS servers. Missing usable DNS, dynamic domain policies, unsupported addresses or an unsafe route plan stop setup. No default route, physical adapter, proxy, WFP filter or saved scenario is changed.
+
+Windows can send public DNS questions to the VPN or consult other adapters. Browser secure DNS, proxy policies, cached answers and IPv6 may bypass this split. Use a fully qualified private hostname. This is experimental private IPv4 routing without a kill switch. The isolated Windows check uses explicit UDP DNS and a normal TCP/TLS socket against a synthetic website. It does not prove resolver precedence on a particular PC.
+
+### Dedicated browser mode
 
 Press F1 or click 账号 · 登录 VPN for a browser-only AnyConnect connection as a standard user. Check the gateway host and port, enter the username and password, then choose 登录并连接. A trusted certificate, successful authentication, a CSTP tunnel and a usable IPv4 DNS server are required. The client submits the password once, keeps no saved password and does not reconnect automatically. Explicit -tray-preview and the self-check cannot log in.
 
@@ -80,7 +90,7 @@ The tunnel follows DNS aliases, including separate DNS answers, and tries distin
 
 The hosted Windows Edge check uses a fresh headless browser profile and the production job and proxy settings. Its only accepted destination is a synthetic .test hostname handled by an in-memory TLS peer. It stops at ClientHello without trusting a new certificate. This checks Edge admission and forwarding separately from the certificate-checked HTTPS tunnel test. A runner without Edge reports a skip.
 
-F1 does not install a driver, change system DNS, routes or proxy settings, capture existing windows or apply scene rules. The Wintun single-host dial below is a separate operation.
+Dedicated browser mode does not install a driver, change system DNS, routes or proxy settings, capture existing windows or apply scene rules. The Wintun single-host dial below is a separate operation.
 
 Use the gear beside the three dots, F10, or 设置 in the tray menu to open a separate settings window. Pick 线路, 线路组, 规则 or 场景 on the left. Search each list by display text or original number (for example #3). Double-click a row to inspect or edit it. The related action opens references, group usage or scene mappings. Each page remembers its search and selection while the window is open. The management buttons retain the full set of advanced actions. The existing function keys still work on the tray panel.
 

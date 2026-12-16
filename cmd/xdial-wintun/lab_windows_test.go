@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/miekg/dns"
 	"io"
 	"net"
 	"net/http"
@@ -41,7 +43,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -54,6 +56,10 @@ func TestWintunLab(t *testing.T) {
 	}
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
+	if os.Getenv("XDIAL_LAB_CHILD") == "system-vpn" {
+		testSystemVPN(t, baseline)
+		return
+	}
 	base.Cfg.NoDTLS = true
 	target := netip.MustParsePrefix("10.253.255.241/32")
 	if routeIndex(t, target) != 0 || !routeAvailable(target) {
@@ -672,4 +678,60 @@ func echoLab(rw *bufio.ReadWriter, dst netip.Addr, blocked bool, payload []byte,
 			return err
 		}
 	}
+}
+
+// Use ordinary OS sockets for DNS and HTTPS, with neither a proxy nor a
+// bridge dialer. Send queries exclusively to the disposable tunnel peer.
+func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
+	target := netip.MustParsePrefix("10.253.255.241/32")
+	if !routeAvailable(target) {
+		t.Fatal("existing lab route")
+	}
+	srv, roots, calls := accountLabServer(t, target.Addr().As4(), "10.253.255.240", "X-CSTP-Split-Include: 10.253.255.241/255.255.255.255\r\n")
+	result := connectTunnel(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password", openSystem)
+	w := result.session
+	if w == nil {
+		t.Fatal(result.status)
+	}
+	defer w.close()
+	checkDefaults(t, baseline, "system VPN active")
+	if routeIndex(t, target) == 0 || w.systemRoutes != 1 || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
+		t.Fatal("missing route or DNS")
+	}
+	client := dns.Client{Net: "udp4", Timeout: 3 * time.Second}
+	for i, name := range []string{"app.example.com.", "target.example.com."} {
+		answer, _, err := client.Exchange(new(dns.Msg).SetQuestion(name, dns.TypeA), net.JoinHostPort(w.route.servers[0].String(), "53"))
+		if err != nil || len(answer.Answer) != 1 {
+			t.Fatal("system DNS transport", err)
+		}
+		if i == 0 {
+			if c, ok := answer.Answer[0].(*dns.CNAME); !ok || c.Target != "target.example.com." {
+				t.Fatal("wrong alias")
+			}
+		} else if a, ok := answer.Answer[0].(*dns.A); !ok || a.A.String() != target.Addr().String() {
+			t.Fatal("wrong address")
+		}
+	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", net.JoinHostPort(target.Addr().String(), "443"), &tls.Config{ServerName: "app.example.com", RootCAs: roots})
+	if err != nil {
+		t.Fatal("OS TCP/TLS", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(4 * time.Second))
+	io.WriteString(conn, "GET /probe HTTP/1.1\r\nHost: app.example.com\r\n\r\n")
+	page, e := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "GET"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	data, e := io.ReadAll(page.Body)
+	page.Body.Close()
+	conn.Close()
+	if e != nil || string(data) != "hello" || calls.Load() != 3 || w.stats().UpBytes == 0 || w.stats().DownBytes == 0 {
+		t.Fatal("missing tunnel response or extra login")
+	}
+	w.close()
+	if w.cleanupFailed() || !routeAvailable(target) {
+		t.Fatal("system cleanup unverified")
+	}
+	t.Log("system VPN OS UDP DNS and TCP HTTPS verified, adapter and route removed")
 }

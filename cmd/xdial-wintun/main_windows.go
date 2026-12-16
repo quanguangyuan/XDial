@@ -40,6 +40,12 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 3 && os.Args[1] == "-system-worker" {
+		if trayBuild != "1" || !windows.GetCurrentProcessToken().IsElevated() {
+			return errCancelled
+		}
+		return runSystemWorker(os.Args[2])
+	}
 	if trayBuild != "1" && len(os.Args) == 2 && os.Args[1] == "-version" {
 		fmt.Println("XDial Wintun CLI", runningRevision())
 		return nil

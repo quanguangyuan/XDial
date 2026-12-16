@@ -183,10 +183,13 @@ func (s *traySession) launch(hwnd uintptr, o trayOptions) error {
 			return err
 		}
 	}
-	if e = s.create(key); e != nil {
+	return s.launchWorker(hwnd, exe, key, o.args(id))
+}
+func (s *traySession) launchWorker(hwnd uintptr, exe, key, args string) error {
+	if e := s.create(key); e != nil {
 		return e
 	}
-	info := executeInfo{mask: 0x40 | 0x100 | 0x400, owner: hwnd, verb: wide("runas"), file: wide(exe), parameters: wide(o.args(id)), dir: wide(filepath.Dir(exe)), show: 1}
+	info := executeInfo{mask: 0x40 | 0x100 | 0x400, owner: hwnd, verb: wide("runas"), file: wide(exe), parameters: wide(args), dir: wide(filepath.Dir(exe)), show: 1}
 	info.size = uint32(unsafe.Sizeof(info))
 	ok, _, e := shell32.NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	runtime.KeepAlive(info)

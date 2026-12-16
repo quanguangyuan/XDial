@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
@@ -26,10 +27,12 @@ const (
 )
 
 type webSession struct {
-	stats func() engine.VPNBridgeStats
-	route webRoute
-	done  <-chan struct{}
-	close func()
+	systemRoutes  int
+	cleanupFailed func() bool
+	stats         func() engine.VPNBridgeStats
+	route         webRoute
+	done          <-chan struct{}
+	close         func()
 }
 type loginResult struct {
 	status  string
@@ -42,6 +45,12 @@ var accountInit sync.Once
 // Continue on the authenticated TLS stream, never replay the password.
 // sslcon owns one transport per process. Keep ownership through teardown.
 func connectAccount(ctx context.Context, server, user, password string) loginResult {
+	return connectTunnel(ctx, server, user, password, nil)
+}
+
+type systemOpener func(context.Context, *session.ConnSession, netip.Addr) loginResult
+
+func connectTunnel(ctx context.Context, server, user, password string, open systemOpener) loginResult {
 	host, addr, ok := loginEndpoint(server)
 	if !ok || strings.TrimSpace(user) == "" || password == "" || ctx.Err() != nil || !accountOwner.TryLock() {
 		return loginResult{status: loginUnavailable}
@@ -97,6 +106,22 @@ func connectAccount(ctx context.Context, server, user, password string) loginRes
 	sess := session.Sess.CSess
 	if sess == nil {
 		return loginResult{status: loginTunnelFailed}
+	}
+	if open != nil {
+		peer, ok := transport.RemoteAddr().(*net.TCPAddr)
+		if !ok || ctx.Err() != nil {
+			sess.Close()
+			return loginResult{status: loginTunnelFailed}
+		}
+		result := open(ctx, sess, peer.AddrPort().Addr().Unmap())
+		if result.session == nil {
+			sess.Close()
+			return result
+		}
+		closeSystem := result.session.close
+		result.session.close = sync.OnceFunc(func() { closeSystem(); sess.Close(); transport.NetConn().Close(); accountOwner.Unlock() })
+		connected = true
+		return result
 	}
 	var servers []netip.Addr
 	for _, value := range sess.DNS {
