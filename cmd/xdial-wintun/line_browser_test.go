@@ -395,3 +395,49 @@ func TestLineBrowserScopedMemberships(t *testing.T) {
 		}
 	}
 }
+
+func TestLineBrowserVPNOrigins(t *testing.T) {
+	c, lib := mappingSourceFixture(t)
+	check := func(c catalog, query string, want bool) {
+		t.Helper()
+		rows := c.filterLines(c.lineChoices(), query)
+		if want && (len(rows) != 1 || rows[0].id != "free" || rows[0] != c.lineChoices()[rows[0].ordinal-1]) || !want && len(rows) != 0 {
+			t.Fatal(query, rows)
+		}
+	}
+	check(c, "单目标=来源 协议=vpn", true)
+	check(c, "单目标=映射 引用=默认", true)
+	check(c, "单目标=默认", false)
+	check(c, "单目标=映射 单目标=默认", false)
+	check(c, "单目标=未知", false)
+	direct := c.lineUses["free"]
+	before := fmt.Sprint(direct)
+	uses := c.lineBrowserUses("free")
+	if len(uses) != 3 || !strings.Contains(uses[0].label, "单目标由 F6 第 1 条决定") || !strings.Contains(uses[1].label, "【单目标来源】") || !strings.Contains(uses[2].label, "重复引用（F6 第 1 条优先）") {
+		t.Fatal(uses)
+	}
+	rows := c.referenceChoices(uses)
+	if len(filterMembers(rows[2:], "单目标来源", nil, false)) != 0 || fmt.Sprint(direct) != before || strings.Contains(fmt.Sprint(rows), "SENSITIVE") {
+		t.Fatal(rows)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "b", previousLineID: "direct", lineID: "free"})
+	both, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(both, "单目标=默认 单目标=映射", true)
+	found := filterMembers(both.referenceChoices(both.lineBrowserUses("free")), "单目标来源 默认线路", nil, false)
+	if len(found) != 1 || found[0].id != "b" || found[0].ordinal != 4 {
+		t.Fatal(found)
+	}
+	lib = editTestApply(t, lib, catalogEdit{op: "setBinding", id: "a", index: 0, ruleID: "one", lineID: "direct"})
+	moved, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uses = moved.lineBrowserUses("free")
+	if len(uses) != 3 || !strings.Contains(uses[0].label, "F6 第 2 条") || uses[1].index != 1 || !strings.Contains(uses[1].label, "【单目标来源】") {
+		t.Fatal(uses)
+	}
+	check(moved, "单目标=映射", true)
+}

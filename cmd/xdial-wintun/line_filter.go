@@ -5,9 +5,22 @@ import "strings"
 // The saved direct reference index covers scene defaults, mappings, group
 // members and downloads. Expanded paths must not count as direct uses.
 func (c catalog) filterLines(all []memberChoice, query string) []memberChoice {
-	return filterCatalogRows(all, query, []string{"协议", "状态", "引用"}, func(row memberChoice, key, value string) bool {
+	var origins map[string]vpnChoice
+	return filterCatalogRows(all, query, []string{"协议", "状态", "引用", "单目标"}, func(row memberChoice, key, value string) bool {
 		l := c.lines[row.ordinal-1]
 		switch key {
+		case "单目标":
+			if origins == nil {
+				origins = c.sceneVPNOrigins()
+			}
+			for _, u := range c.lineUses[l.id] {
+				if !origins[u.owner].matchesUse(l.id, u) {
+					continue
+				}
+				if value == "来源" || value == "默认" && u.kind == "default" || value == "映射" && u.kind == "mapping" {
+					return true
+				}
+			}
 		case "协议":
 			return value != "" && strings.EqualFold(string(l.kind), value)
 		case "状态":

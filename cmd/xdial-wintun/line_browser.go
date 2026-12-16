@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/kafeifei/xdial/core/config"
 )
@@ -78,10 +79,43 @@ func lineReferencesExcept(p *config.Profile, sources []editRecord, removed map[s
 	return uses
 }
 
+// Resolve once per scene, before filtering or expanding indirect group paths.
+func (c catalog) sceneVPNOrigins() map[string]vpnChoice {
+	origins := make(map[string]vpnChoice)
+	for _, sc := range c.scenes {
+		if sc.vpnID != "" {
+			origins[sc.id] = c.savedVPN(sc)
+		}
+	}
+	return origins
+}
+
+func (v vpnChoice) matchesUse(id string, u lineUse) bool {
+	if v.lineID == "" || v.lineID != id {
+		return false
+	}
+	if v.mapping == 0 {
+		return u.kind == "default"
+	}
+	return u.kind == "mapping" && u.index+1 == v.mapping
+}
+
 // The direct index also drives deletion protection. Keep it intact and only
 // expand parent-group paths for the line the user actually inspects.
 func (c catalog) lineBrowserUses(id string) []lineUse {
-	direct := c.lineUses[id]
+	direct := slices.Clone(c.lineUses[id])
+	origins := c.sceneVPNOrigins()
+	for i, ref := range direct {
+		v := origins[ref.owner]
+		switch {
+		case v.matchesUse(id, ref):
+			direct[i].label = "【单目标来源】" + ref.label
+		case ref.kind == "mapping" && v.lineID == id && ref.index+1 > v.mapping && v.mapping > 0:
+			direct[i].label += fmt.Sprintf(" · 重复引用（F6 第 %d 条优先）", v.mapping)
+		case ref.kind == "default" && v.mapping > 0:
+			direct[i].label += fmt.Sprintf(" · 单目标由 F6 第 %d 条决定", v.mapping)
+		}
+	}
 	for _, ref := range direct {
 		if ref.kind != "group" {
 			continue
@@ -92,7 +126,7 @@ func (c catalog) lineBrowserUses(id string) []lineUse {
 		for i := range indirect {
 			indirect[i].label = "经线路组 · " + indirect[i].label
 		}
-		return append(direct[:len(direct):len(direct)], indirect...)
+		return append(direct, indirect...)
 	}
 	return direct
 }

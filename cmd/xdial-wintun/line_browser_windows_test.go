@@ -1172,3 +1172,46 @@ func TestLineBrowserReferenceFilterWindows(t *testing.T) {
 		t.Fatal(step)
 	}
 }
+
+func TestLineBrowserVPNOriginNavigationWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	c, _ := mappingSourceFixture(t)
+	m := c.mappings["a"]
+	m.remote = true
+	c.mappings["a"] = m
+	c.active = "b"
+	for _, tc := range []struct {
+		query string
+		index int
+		stale bool
+	}{{"单目标来源", 0, false}, {"重复引用", 1, false}, {"单目标来源", 0, true}} {
+		tray.catalog = c
+		tray.phase = trayOnline
+		session := tray.session
+		step := 0
+		use := chooseLineReferences(c, c.line("free"), func(items []menuItem) int {
+			step++
+			if step == 1 {
+				return 2
+			}
+			if step != 2 || len(items) != 5 || items[4].checked || items[4].disabled || !strings.Contains(items[4].title, "订阅只读") || !strings.Contains(items[4].title, tc.query) {
+				t.Fatal(tc, items)
+			}
+			if tc.stale {
+				tray.catalog.revision[0]++
+			}
+			return 4
+		}, func(string) string { return tc.query })
+		if step != 2 || tray.catalog.active != "b" || tray.phase != trayOnline || tray.session != session {
+			t.Fatal(tc, step)
+		}
+		if tc.stale {
+			if use.kind != "" {
+				t.Fatal(use)
+			}
+		} else if use.kind != "mapping" || use.owner != "a" || use.index != tc.index {
+			t.Fatal(tc, use)
+		}
+	}
+}
