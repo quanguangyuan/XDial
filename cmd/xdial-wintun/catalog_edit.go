@@ -397,7 +397,10 @@ func editVPNOwner(p *config.Profile, sources editSources, edit catalogEdit) (int
 				return -1, errors.New("已存凭据，不能更换服务器")
 			}
 		}
-		if (edit.op == "removeVPN" || !edit.enabled) && editReferenced(p, sources.Profiles, edit.id) {
+		// An imported line can already be disabled while still referenced.
+		// A rename leaves that state intact and must not require enabling it.
+		renameDisabled := !line.Enabled && edit.server == line.VPNServer
+		if (edit.op == "removeVPN" || (!edit.enabled && !renameDisabled)) && editReferenced(p, sources.Profiles, edit.id) {
 			return -1, errors.New("线路仍被引用，不能禁用或删除")
 		}
 	} else if edit.op == "removeVPN" {

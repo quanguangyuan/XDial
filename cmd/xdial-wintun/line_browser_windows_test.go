@@ -1303,3 +1303,33 @@ func TestTrayLineBrowserVPNIdentity(t *testing.T) {
 		t.Fatal("wrong line edited")
 	}
 }
+
+func TestTrayVPNReferencedForm(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	lib := strings.Replace(editFixture, "\"default_line_id\":\"direct\"", "\"default_line_id\":\"free\"", 1)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tray.catalog, tray.phase, tray.quitting, tray.previewLocked = c, trayIdle, false, false
+	row := c.filterLines(c.lineChoices(), "协议=vpn Free")[0]
+	l := c.line(row.id)
+	calls := 0
+	form := func(_ uintptr, title, hint string, fields []formField) bool {
+		calls++
+		if len(fields) != 5 || !fields[2].ReadOnly || !strings.Contains(fields[4].Value, "默认线路") || actionTemplate(title, hint, fields, "保存") == nil {
+			t.Fatal("missing native reference field")
+		}
+		fields[0].Value = "Renamed"
+		if calls == 1 {
+			fields[2].Selected = 1
+		}
+		return true
+	}
+	showVPNForm(l, row.ordinal, form, func(catalogEdit) error { t.Fatal("saved forbidden status"); return nil })
+	showVPNForm(l, row.ordinal, form, func(e catalogEdit) error { lib = editTestApply(t, lib, e); return nil })
+	if got := editTestProfile(t, lib).FindLine(l.id); calls != 2 || !got.Enabled || got.Name != "Renamed" {
+		t.Fatal("failed rename")
+	}
+}
