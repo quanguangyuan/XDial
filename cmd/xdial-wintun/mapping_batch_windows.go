@@ -41,32 +41,47 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 		title += fmt.Sprintf(" · 可选 %d/%d 条", len(scope), len(all))
 	}
 	selected := map[int]bool{}
-	query, only := "", false
+	query, only, offset := "", false, 0
 	for current() {
 		rows := c.filterMappings(sc.id, scope, query)
+		if only {
+			chosen := make([]memberChoice, 0, len(selected))
+			for _, row := range rows {
+				if selected[row.ordinal-1] {
+					chosen = append(chosen, row)
+				}
+			}
+			rows = chosen
+		}
+		page := newMappingPage(rows, offset, 0, 0)
+		selectAll := "全选当前结果"
+		if len(page.nav) > 0 {
+			selectAll = fmt.Sprintf("全选 %d 条结果（跨页）", len(rows))
+		}
 		items := []menuItem{
 			{title: title + " · " + c.sceneLabel(sc), disabled: true},
 			{title: fmt.Sprintf(action, len(selected)), disabled: len(selected) == 0},
 			{title: "搜索映射…"}, {title: "清除搜索", disabled: query == ""},
-			{title: "仅看已选", checked: only}, {title: "全选当前结果", disabled: only || len(rows) == 0},
+			{title: "仅看已选", checked: only}, {title: selectAll, disabled: only || len(rows) == 0},
 			{title: "清空全部选择", disabled: len(selected) == 0}, {title: "取消"}, {},
 		}
+		nav := len(items)
+		items = append(items, page.nav...)
 		start := len(items)
-		var indexes []int
-		for _, row := range rows {
+		for _, row := range page.rows {
 			j := row.ordinal - 1
-			if only && !selected[j] {
-				continue
-			}
-			indexes = append(indexes, j)
 			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", row.ordinal, row.label), checked: selected[j]})
 		}
-		if len(indexes) == 0 {
+		if len(rows) == 0 {
 			items = append(items, menuItem{title: "没有匹配的映射", disabled: true})
 		}
 		i := menu(items)
 		if !current() || i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" {
 			return nil
+		}
+		if i >= nav && i < start {
+			offset = page.offsets[i-nav]
+			continue
 		}
 		switch i {
 		case 1:
@@ -82,7 +97,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 					return nil
 				}
 				if !confirmRemoval(mappingRemovalSummary(c.sceneLabel(sc), all, targets) + "\n\n" + preview) {
-					only, query = true, ""
+					only, query, offset = true, "", 0
 					continue
 				}
 				if !current() {
@@ -91,7 +106,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 			}
 			if review != nil {
 				if !review(targets) {
-					only, query = true, ""
+					only, query, offset = true, "", 0
 					continue
 				}
 				if !current() {
@@ -100,23 +115,24 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 			}
 			return targets
 		case 2:
-			query = search(query)
+			if next := search(query); next != query {
+				query, offset = next, 0
+			}
 		case 3:
-			query = ""
+			query, offset = "", 0
 		case 4:
-			only = !only
-			query = ""
+			only, query, offset = !only, "", 0
 		case 5:
-			for _, j := range indexes {
-				selected[j] = true
+			for _, row := range rows {
+				selected[row.ordinal-1] = true
 			}
 		case 6:
 			clear(selected)
-			only = false
+			only, offset = false, 0
 		case 7:
 			return nil
 		default:
-			j := indexes[i-start]
+			j := page.rows[i-start].ordinal - 1
 			if selected[j] {
 				delete(selected, j)
 			} else {

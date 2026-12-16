@@ -26,7 +26,13 @@ func numberedSearch(query, title, label string) string {
 }
 
 // Return the original binding index, or len(all) plus 0 for add, 1 for batch replacement, 2 for batch removal, 3 for batch add, 4 for scene default, 5 for batch reorder.
-func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) (int, []memberChoice) {
+func chooseMappingScope(c catalog, sceneID string, all []memberChoice, focus int, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) (int, []memberChoice) {
+	reference := 0
+	if focus >= 0 && focus < len(all) {
+		reference = all[focus].ordinal
+	}
+	rows := all
+	offset := max(0, mappingOffset(rows, reference))
 	query := ""
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
@@ -39,20 +45,29 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 		title += "（不可拨）"
 	}
 	for current() {
-		rows := c.filterMappings(sceneID, all, query)
+		page := newMappingPage(rows, offset, reference, source.mapping)
+		suffix := "…"
+		if query != "" || len(page.nav) > 0 {
+			suffix = fmt.Sprintf("（全部结果 %d 条）…", len(rows))
+		}
 		items := []menuItem{
 			{title: title + "…"},
 			{title: fmt.Sprintf("搜索已有映射…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
 			{title: "清除搜索", disabled: query == ""},
 			{title: "添加规则映射…", disabled: locked || fixed},
-			{title: "批量更换出口…", disabled: locked || len(all) < 2 || len(rows) == 0},
-			{title: "批量移除映射…", disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
+			{title: "批量更换出口" + suffix, disabled: locked || len(all) < 2 || len(rows) == 0},
+			{title: "批量移除映射" + suffix, disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
 			{title: "批量添加映射…", disabled: locked || fixed || len(c.rules) == 0},
-			{title: "批量调整映射顺序…", disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
+			{title: "批量调整映射顺序" + suffix, disabled: locked || fixed || len(all) < 2 || len(rows) == 0},
 		}
+		nav := len(items)
+		items = append(items, page.nav...)
 		start := len(items)
-		for _, r := range rows {
+		for _, r := range page.rows {
 			label := r.label
+			if r.ordinal == reference {
+				label = "【引用】" + label
+			}
 			if source.mapping != 0 && r.ordinal == source.mapping {
 				label = "【单目标来源】" + label
 			}
@@ -69,13 +84,21 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 		if i < 0 || i >= len(items) || items[i].disabled || items[i].title == "" || !current() {
 			break
 		}
+		if i >= nav && i < start {
+			offset = page.offsets[i-nav]
+			continue
+		}
 		switch i {
 		case 0:
 			return len(all) + 4, nil
 		case 1:
-			query = search(query)
+			if next := search(query); next != query && current() {
+				query = next
+				rows = c.filterMappings(sceneID, all, query)
+				offset = max(0, mappingOffset(rows, reference))
+			}
 		case 2:
-			query = ""
+			query, rows, offset = "", all, max(0, mappingOffset(all, reference))
 		case 7:
 			return len(all) + 5, rows
 		case 3, 4, 5, 6:
@@ -85,7 +108,7 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 			return -1, nil
 		default:
 			// Read-only rows lead directly to the inspector, never the editor.
-			return rows[i-start].ordinal - 1, nil
+			return page.rows[i-start].ordinal - 1, nil
 		}
 	}
 	return -1, nil

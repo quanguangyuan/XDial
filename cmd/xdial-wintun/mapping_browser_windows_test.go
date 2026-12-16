@@ -6,7 +6,7 @@ import (
 )
 
 func chooseMapping(c catalog, sceneID string, all []memberChoice, title string, locked, fixed bool, menu func([]menuItem) int, search func(string) string) int {
-	action, _ := chooseMappingScope(c, sceneID, all, title, locked, fixed, menu, search)
+	action, _ := chooseMappingScope(c, sceneID, all, -1, title, locked, fixed, menu, search)
 	return action
 }
 
@@ -798,7 +798,7 @@ func TestMappingBrowserBatchScopeWindows(t *testing.T) {
 	all := c.mappingChoices(sc.id, map[string]string{"east": "Match", "west": "Hidden"})
 	for _, action := range []int{4, 5} {
 		step := 0
-		result, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+		result, scope := chooseMappingScope(c, sc.id, all, -1, "test", false, false, func(items []menuItem) int {
 			step++
 			if step == 1 {
 				return 1
@@ -849,7 +849,7 @@ func TestMappingBrowserBatchScopeWindows(t *testing.T) {
 		}
 	}
 	step := 0
-	i, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+	i, scope := chooseMappingScope(c, sc.id, all, -1, "test", false, false, func(items []menuItem) int {
 		step++
 		if step == 1 {
 			return 1
@@ -878,7 +878,7 @@ func TestMappingBrowserScopedReorderWindows(t *testing.T) {
 	all := c.mappingChoices(sc.id, map[string]string{"east": "Match", "west": "Anchor"})
 	for _, q := range []string{"#99", "规则=#1"} {
 		step := 0
-		action, scope := chooseMappingScope(c, sc.id, all, "test", false, false, func(items []menuItem) int {
+		action, scope := chooseMappingScope(c, sc.id, all, -1, "test", false, false, func(items []menuItem) int {
 			step++
 			if step == 1 {
 				return 1
@@ -1039,4 +1039,106 @@ func TestMappingBrowserVPNSourceWindows(t *testing.T) {
 	if idx != 1 || step != 2 || strings.Contains(all[0].label, "【单目标来源】") {
 		t.Fatal(idx, step, all)
 	}
+}
+
+func TestMappingPagesWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, all := longMappingFixture()
+	tray.catalog, tray.phase, tray.quitting = c, trayIdle, false
+	step := 0
+	result, _ := chooseMappingScope(c, "a", all, 24, "test", true, true, func(items []menuItem) int {
+		step++
+		last := len(items) - 1
+		switch step {
+		case 1, 4:
+			if !strings.Contains(items[last].title, "25. 【引用】") || !items[4].disabled || !items[9].disabled {
+				t.Fatal(items)
+			}
+			if step == 4 {
+				return last
+			}
+			return 8
+		case 2:
+			if items[10].disabled || !strings.Contains(items[10].title, "#25") {
+				t.Fatal(items)
+			}
+			return 1
+		case 3:
+			if !strings.HasPrefix(items[last].title, "2.") {
+				t.Fatal(items)
+			}
+			return 2
+		}
+		return -1
+	}, func(string) string { return "#2" })
+	if result != 24 || strings.Contains(all[24].label, "【引用】") {
+		t.Fatal(result, all[24])
+	}
+	step = 0
+	action, scope := chooseMappingScope(c, "a", all, 24, "test", false, false, func(items []menuItem) int {
+		step++
+		if step == 1 {
+			return 1
+		}
+		if !strings.Contains(items[9].title, "2/2") || !strings.Contains(items[4].title, "13 条") {
+			t.Fatal(items)
+		}
+		return 4
+	}, func(string) string { return "规则=#1" })
+	if action != len(all)+1 || len(scope) != 13 || scope[12] != all[24] {
+		t.Fatal(action, scope)
+	}
+	for _, selectAll := range []bool{true, false} {
+		got := choosePagedBatchForTest(t, c, all, scope, selectAll)
+		want := 2
+		if selectAll {
+			want = 13
+		}
+		if len(got) != want || got[0].index != 0 || got[want-1].index != 24 {
+			t.Fatal(got)
+		}
+	}
+	if i, _ := chooseMappingScope(c, "a", all, -1, "test", false, false, func([]menuItem) int { tray.catalog.revision[0]++; return 9 }, nil); i != -1 {
+		t.Fatal("stale page")
+	}
+}
+
+func choosePagedBatchForTest(t *testing.T, c catalog, all, scope []memberChoice, selectAll bool) []bindingTarget {
+	t.Helper()
+	step := 0
+	return pickBindingBatch(c, c.scene("a"), all, scope, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			if !strings.Contains(items[5].title, "13 条") {
+				t.Fatal(items)
+			}
+			if selectAll {
+				return 5
+			}
+			return 11
+		case 2:
+			if !items[11].checked {
+				t.Fatal(items)
+			}
+			return 10
+		case 3:
+			if len(items) != 12 || items[11].checked != selectAll || !strings.HasPrefix(items[11].title, "25.") {
+				t.Fatal(items)
+			}
+			if selectAll {
+				return 1
+			}
+			return 11
+		case 4:
+			return 4
+		case 5:
+			if len(items) != 11 || !items[9].checked || !items[10].checked {
+				t.Fatal(items)
+			}
+			return 1
+		}
+		return -1
+	}, nil, nil)
 }

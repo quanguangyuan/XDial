@@ -460,13 +460,10 @@ func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 		labels[r.id] = r.label
 	}
 	all := c.mappingChoices(sc.id, labels)
-	if focus >= 0 && focus < len(all) {
-		all[focus].label = "【引用】" + all[focus].label
-	}
 	if locked {
 		title += " · 选择映射查看规则或出口"
 	}
-	i, scope := chooseMappingScope(c, sc.id, all, title, locked, fixed, pick, mappingFilterSearch)
+	i, scope := chooseMappingScope(c, sc.id, all, focus, title, locked, fixed, pick, mappingFilterSearch)
 	if i < 0 {
 		return
 	}
