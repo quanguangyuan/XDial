@@ -1,0 +1,81 @@
+package main
+
+import (
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+
+	"go4.org/netipx"
+)
+
+// Retain the winning binding before adjacent VPN ranges are merged. No
+// profile, account data, gateway name or user query is needed for lookups.
+type sceneProgram struct {
+	intervals []sceneInterval
+	prefixes  []netip.Prefix
+}
+
+type sceneInterval struct {
+	span          netipx.IPRange
+	mapping, rule int
+	inverted, vpn bool
+}
+
+func (p *sceneProgram) connectable() ([]netip.Prefix, error) {
+	if len(p.prefixes) == 0 {
+		return nil, errSceneEmpty
+	}
+	return p.prefixes, nil
+}
+
+func (p *sceneProgram) lookup(addr netip.Addr) (sceneInterval, bool) {
+	if !addr.Is4() || !addr.IsPrivate() {
+		return sceneInterval{}, false
+	}
+	i := sort.Search(len(p.intervals), func(i int) bool { return !p.intervals[i].span.To().Less(addr) })
+	if i == len(p.intervals) || !p.intervals[i].span.Contains(addr) {
+		return sceneInterval{}, false
+	}
+	return p.intervals[i], true
+}
+
+func (p *sceneProgram) explain(input string) string {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return "输入内网目标或 VPN DNS 的私网 IPv4 地址，查看匹配的映射。"
+	}
+	addr, err := netip.ParseAddr(input)
+	if err != nil || !addr.Is4() {
+		return "请输入完整的 IPv4 地址，不含域名、端口或掩码。"
+	}
+	if !addr.IsPrivate() {
+		return "系统 VPN 仅接入私有 IPv4 地址，此地址不在候选范围内。"
+	}
+	row, ok := p.lookup(addr)
+	if !ok {
+		return "无法确认此地址的场景规则。"
+	}
+	origin := "未命中映射 · 默认出口"
+	if row.mapping > 0 {
+		origin = fmt.Sprintf("F6 第 %d 条映射 · F8 #%d", row.mapping, row.rule)
+		if row.inverted {
+			origin += " · 反向匹配"
+		}
+	}
+	if !row.vpn {
+		return origin + "\r\n直连 · 沿用系统网络，不加入 VPN。"
+	}
+	return origin + "\r\nVPN 候选 · 连接后请在「接入范围」核实。"
+}
+
+func prefixList(prefixes []netip.Prefix) string {
+	var b strings.Builder
+	for i, prefix := range prefixes {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString(prefix.String())
+	}
+	return b.String()
+}

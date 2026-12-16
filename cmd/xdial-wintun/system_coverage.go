@@ -39,14 +39,7 @@ func (p systemPlan) coverageSummary() string {
 }
 
 func (p systemPlan) routeList() string {
-	var b strings.Builder
-	for i, r := range p.routes {
-		if i > 0 {
-			b.WriteString("\r\n")
-		}
-		b.WriteString(r.String())
-	}
-	return b.String()
+	return prefixList(p.routes)
 }
 
 func (p systemPlan) explainTarget(input string) string {

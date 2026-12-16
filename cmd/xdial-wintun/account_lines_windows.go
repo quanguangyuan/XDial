@@ -39,7 +39,7 @@ func (d *loginDialog) chooseLine() {
 	ui.send(loginReveal, 0xf1, 0, 0)        // BM_SETCHECK
 	ui.send(loginPassword, 0xcc, 0x25cf, 0) // EM_SETPASSWORDCHAR
 	d.selection = next
-	ui.enable(loginSceneVPN, next.server != "" && !next.temporary)
+	d.enableSceneButtons()
 	d.server = next.server
 	var locked uintptr
 	if d.server != "" {

@@ -29,6 +29,7 @@ const (
 	loginLineTitle
 	loginLine
 	loginSceneVPN
+	loginSceneCheck
 	loginCoverage
 	loginCoverageSummary
 	loginPrefixes
@@ -45,6 +46,7 @@ type loginDialog struct {
 	cleanupWarning  bool
 	scoped          bool
 	viewingCoverage bool
+	check           *sceneCheckDialog
 	server          string
 	selection       systemSelection
 	lines           []accountLine
@@ -116,7 +118,8 @@ func (d *loginDialog) template() []uint16 {
 		b.item(0x80, loginSystem, tab, 14, offset+182, 96, 20, "系统 VPN…")
 	}
 	if extra != 0 {
-		b.item(0x80, loginSceneVPN, tab, 14, offset+208, 238, 20, "系统 VPN · 按当前场景网段连接…")
+		b.item(0x80, loginSceneCheck, tab, 14, offset+208, 96, 20, "检查场景网段…")
+		b.item(0x80, loginSceneVPN, tab, 116, offset+208, 136, 20, "系统 VPN · 按场景连接…")
 	}
 	if d.system != nil {
 		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
@@ -269,7 +272,7 @@ func (d *loginDialog) submit() {
 	d.cancel = cancel
 	ch := make(chan loginResult, 1)
 	d.pending = ch
-	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem, loginSceneVPN, loginLine} {
+	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem, loginSceneVPN, loginSceneCheck, loginLine} {
 		ui.enable(id, false)
 	}
 	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
@@ -363,6 +366,9 @@ func (d *loginDialog) disconnect() {
 }
 func (d *loginDialog) requestClose() {
 	d.closing = true
+	if d.check != nil && d.check.hwnd != 0 {
+		user32.NewProc("EndDialog").Call(d.check.hwnd, formCancel)
+	}
 	if d.child != nil {
 		windows.SetEvent(d.child.stop)
 		ui := settingsDialog{hwnd: d.hwnd}
@@ -397,7 +403,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if d.stopped == nil {
 			d.showSession(false)
 			if ui.ctrl(loginSceneVPN) != 0 {
-				ui.enable(loginSceneVPN, d.selection.server != "" && !d.selection.temporary)
+				d.enableSceneButtons()
 			}
 		}
 		if t, _, _ := user32.NewProc("SetTimer").Call(hwnd, 1, 180, 0); t == 0 {
@@ -496,6 +502,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.requestClose()
 		return 1
 	case 0x111:
+		if d.check != nil {
+			return 1
+		}
 		if w&0xffff == loginTarget && w>>16 == 0x300 { // EN_CHANGE
 			d.updateTarget()
 			return 1
@@ -519,6 +528,8 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			d.showCoverage(!d.viewingCoverage)
 		case loginSystem:
 			d.launchSystem(false)
+		case loginSceneCheck:
+			d.openSceneCheck()
 		case loginSceneVPN:
 			d.launchSystem(true)
 		case formSave:

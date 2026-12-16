@@ -1,0 +1,99 @@
+package main
+
+import (
+	"encoding/json"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kafeifei/xdial/core/config"
+)
+
+func TestSceneCheckBoundaries(t *testing.T) {
+	p := scopedFixture()
+	slices.Reverse(p.Scenarios[0].Bindings)
+	data, _ := json.Marshal(p)
+	lib, e := config.NewProfileLibrary(string(data))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := projectLibrary(lib)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sel := c.systemSelection(false)
+	program, e := sel.sceneProgram(c, lib)
+	if e != nil {
+		t.Fatal(e)
+	}
+	scope, e := sel.sceneScope(c, lib)
+	if e != nil || !slices.Equal(program.prefixes, scope) {
+		t.Fatal("preview differs from launch")
+	}
+	for input, want := range map[string][]string{
+		"10.1.1.255":      {"F6 第 2 条", "F8 #1", "直连"},
+		" 10.1.2.0 ":      {"F6 第 1 条", "F8 #2", "VPN 候选"},
+		"10.1.2.255":      {"F6 第 1 条", "VPN 候选"},
+		"10.1.3.0":        {"F6 第 2 条", "直连"},
+		"172.16.0.0":      {"默认出口", "VPN 候选"},
+		"192.168.255.255": {"默认出口", "VPN 候选"},
+		"203.0.113.1":     {"不在候选"}, "::ffff:10.1.2.1": {"完整"}, "never.resolve.invalid": {"完整"}, "10.1.2.3/32": {"完整"}, "10.1.2.3:80": {"完整"},
+	} {
+		got := program.explain(input)
+		for _, part := range want {
+			if !strings.Contains(got, part) || strings.Contains(got, sel.server) {
+				t.Fatal(input, got)
+			}
+		}
+	}
+	if _, e := sel.sceneProgram(c, lib+" "); e != errChanged {
+		t.Fatal("stale library")
+	}
+	sel.temporary = true
+	if _, e := sel.sceneProgram(c, lib); e != errChanged {
+		t.Fatal("temporary line")
+	}
+}
+
+func TestSceneCheckMergedRanges(t *testing.T) {
+	p := scopedFixture()
+	p.Scenarios[0].DefaultLineID = "direct"
+	p.Scenarios[0].Bindings[0].LineID = "one"
+	p.RuleSets[0].CIDRs = []string{"10.7.0.0/25"}
+	p.RuleSets[1].CIDRs = []string{"10.7.0.128/25"}
+	program, e := compileSceneProgram(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if prefixList(program.prefixes) != "10.7.0.0/24" {
+		t.Fatal("expected merged prefix")
+	}
+	for i := 0; i < 256; i++ {
+		addr := netip.AddrFrom4([4]byte{10, 7, 0, byte(i)})
+		win, ok := program.lookup(addr)
+		if !ok || !win.vpn || win.mapping != 1+i/128 || win.rule != win.mapping {
+			t.Fatal("lost original binding", i)
+		}
+	}
+	if got := program.explain("10.7.1.1"); !strings.Contains(got, "默认出口") || !strings.Contains(got, "直连") {
+		t.Fatal(got)
+	}
+	p.RuleSets[0].Invert = true
+	program, e = compileSceneProgram(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if got := program.explain("10.7.0.130"); !strings.Contains(got, "反向匹配") || !strings.Contains(got, "F6 第 1 条") {
+		t.Fatal(got)
+	}
+	p = scopedFixture()
+	p.RuleSets[0].CIDRs = []string{"0.0.0.0/0"}
+	program, e = compileSceneProgram(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, err := program.connectable(); err != errSceneEmpty || !strings.Contains(program.explain("10.0.0.1"), "直连") {
+		t.Fatal("empty scope should be inspectable only")
+	}
+}

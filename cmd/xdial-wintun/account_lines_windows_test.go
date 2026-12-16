@@ -52,6 +52,12 @@ func checkAccountLinesDialog(t *testing.T, start int) {
 	if server, ok := formText(ui.ctrl(loginServer)); !ok || server != sel.server || d.pending != nil || d.child != nil {
 		t.Fatal("incorrect preselection or automatic login")
 	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneCheck)); ui.ctrl(loginSceneCheck) == 0 || (v != 0) != scene {
+		t.Fatal("scene check availability")
+	}
+	if scene {
+		checkHiddenSceneQuery(t, &d, c, instance)
+	}
 	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneVPN)); ui.ctrl(loginSceneVPN) == 0 || (v != 0) != scene {
 		t.Fatal("scene availability")
 	}
@@ -64,6 +70,9 @@ func checkAccountLinesDialog(t *testing.T, start int) {
 		loginProc(h, 0x111, loginLine|1<<16, ui.ctrl(loginLine))
 		if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneVPN)); (v != 0) != (scene && i == 0) {
 			t.Fatal("scene enabled for wrong line")
+		}
+		if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneCheck)); (v != 0) != (scene && i == 0) {
+			t.Fatal("stale scene check")
 		}
 		if d.selection != d.lines[i].selection || d.pending != nil || d.child != nil {
 			t.Fatal("wrong row or automatic login")

@@ -122,7 +122,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	}
 	d.finished = true
 	d.showSession(true)
-	for _, i := range []uintptr{loginSystem, loginSceneVPN, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
+	for _, i := range []uintptr{loginSystem, loginSceneVPN, loginSceneCheck, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
 	}
 	ui.label(loginHeading, "系统 VPN")

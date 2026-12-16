@@ -21,6 +21,14 @@ var errSceneUnsupported = errors.New("请在 F6 绑定手动 IPv4 网段，仅�
 var errSceneEmpty = errors.New("当前场景没有分配给此 VPN 的私网 IPv4 网段。")
 
 func (sel systemSelection) sceneScope(c catalog, lib string) ([]netip.Prefix, error) {
+	plan, err := sel.sceneProgram(c, lib)
+	if err != nil {
+		return nil, err
+	}
+	return plan.connectable()
+}
+
+func (sel systemSelection) sceneProgram(c catalog, lib string) (*sceneProgram, error) {
 	if sel.server == "" || sel != c.systemSelection(false) || c.checkSnapshot(lib) != nil {
 		return nil, errChanged
 	}
@@ -36,13 +44,21 @@ func (sel systemSelection) sceneScope(c catalog, lib string) ([]netip.Prefix, er
 	if p.ActiveScenarioID != sel.scene || l == nil || l.ID != sel.line || l.VPNServer != sel.server {
 		return nil, errChanged
 	}
-	return sceneVPNPrefixes(p)
+	return compileSceneProgram(p)
+}
+
+func sceneVPNPrefixes(p *config.Profile) ([]netip.Prefix, error) {
+	plan, err := compileSceneProgram(p)
+	if err != nil {
+		return nil, err
+	}
+	return plan.connectable()
 }
 
 // The shared compiler verifies each binding, its order, CIDRs, inversion and
 // final outlet. Between consecutive CIDR boundaries every address has the
 // same result, so ask sing-box once per interval, never once per host.
-func sceneVPNPrefixes(p *config.Profile) ([]netip.Prefix, error) {
+func compileSceneProgram(p *config.Profile) (*sceneProgram, error) {
 	if p == nil {
 		return nil, errSceneUnsupported
 	}
@@ -76,6 +92,10 @@ func sceneVPNPrefixes(p *config.Profile) ([]netip.Prefix, error) {
 	for _, block := range privateRanges {
 		add(block)
 	}
+	ordinals := make(map[string]int, len(p.RuleSets))
+	for i, r := range p.RuleSets {
+		ordinals[r.ID] = i + 1
+	}
 	var matches []func(*adapter.InboundContext) bool
 	for _, b := range sc.Bindings {
 		r := p.FindRuleSet(b.RuleSetID)
@@ -91,35 +111,38 @@ func sceneVPNPrefixes(p *config.Profile) ([]netip.Prefix, error) {
 	slices.SortFunc(edges, netip.Addr.Compare)
 	edges = slices.Compact(edges)
 	var allowed netipx.IPSetBuilder
+	program := new(sceneProgram)
 	for i, addr := range edges[:len(edges)-1] {
 		if !addr.IsPrivate() {
 			continue
 		}
-		outlet := sc.DefaultLineID
+		interval := sceneInterval{span: netipx.IPRangeFrom(addr, edges[i+1].Prev()), vpn: sc.DefaultLineID != "direct"}
 		for j, match := range matches {
 			var meta adapter.InboundContext
 			meta.Destination.Addr = addr
 			if match(&meta) {
-				outlet = sc.Bindings[j].LineID
+				binding := sc.Bindings[j]
+				interval.vpn = binding.LineID != "direct"
+				interval.mapping = j + 1
+				interval.rule = ordinals[binding.RuleSetID]
+				interval.inverted = p.RuleSets[interval.rule-1].Invert
 				break
 			}
 		}
-		if outlet != "direct" {
-			allowed.AddRange(netipx.IPRangeFrom(addr, edges[i+1].Prev()))
+		program.intervals = append(program.intervals, interval)
+		if interval.vpn {
+			allowed.AddRange(interval.span)
 		}
 	}
 	set, err := allowed.IPSet()
 	if err != nil {
 		return nil, errSceneUnsupported
 	}
-	prefixes := set.Prefixes()
-	if len(prefixes) == 0 {
-		return nil, errSceneEmpty
-	}
-	if len(prefixes) > maxScenePrefixes {
+	program.prefixes = set.Prefixes()
+	if len(program.prefixes) > maxScenePrefixes {
 		return nil, errSceneLimit
 	}
-	return prefixes, nil
+	return program, nil
 }
 
 // Only the canonical private capture ranges cross the worker boundary.
