@@ -25,6 +25,8 @@ const (
 	prefsStatus
 	prefsQuick
 	prefsConnect
+	prefsSceneCheck
+	prefsCurrentResult
 )
 
 func settingsTemplate() []uint16 {
@@ -51,6 +53,7 @@ func settingsTemplate() []uint16 {
 	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
 	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
 	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "本次连接…")
+	d.item(0x80, prefsSceneCheck, tab, 312, 218, 75, 20, "检查网段…")
 	d.item(0x80, prefsQuick, tab, 393, 218, 75, 20, "")
 	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")
 	d.item(0x80, prefsRelated, tab, 198, 250, 66, 20, "")
@@ -74,6 +77,7 @@ type settingsDialog struct {
 	dir               string
 	phase             trayPhase
 	busy              bool
+	check             *sceneCheckDialog
 }
 
 func dialogOwner() uintptr {
@@ -175,10 +179,14 @@ func (s *settingsDialog) buttons() {
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
 	s.enable(prefsRelated, ok)
-	var connectVisible uintptr
+	var connectVisible, checkVisible uintptr
 	if s.page == settingsLines {
 		connectVisible = 5
+	} else if s.page == settingsScenes {
+		checkVisible = 5
 	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneCheck), checkVisible)
+	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
 	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
 	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
@@ -357,6 +365,10 @@ func (s *settingsDialog) run(id uintptr) {
 			manualMenu()
 		case settingsScenes:
 			catalogMenu(false)
+		}
+	case prefsSceneCheck:
+		if sel, ok := s.selection(); ok && sel.page == settingsScenes && !tray.menu && s.check == nil {
+			s.openSceneCheck(sel.row)
 		}
 	case prefsConnect:
 		if sel, ok := s.selection(); ok && sel.page == settingsLines && !tray.menu {

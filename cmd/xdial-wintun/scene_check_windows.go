@@ -10,8 +10,9 @@ import (
 var sceneCheckCallback = windows.NewCallback(sceneCheckProc)
 
 type sceneCheckDialog struct {
-	hwnd    uintptr
-	program *sceneProgram
+	hwnd uintptr
+	sceneComparison
+	settings bool
 }
 
 func (d *loginDialog) enableSceneButtons() {
@@ -40,18 +41,42 @@ func (d *loginDialog) openSceneCheck() {
 		ui.label(loginStatus, err.Error())
 		return
 	}
-	template := sceneCheckTemplate(tray.catalog, d.selection, len(plan.prefixes))
-	var instance windows.Handle
-	if len(template) == 0 || windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance) != nil {
-		ui.label(loginStatus, "无法打开场景网段检查窗口。")
-		return
-	}
 	d.beginCheck(plan)
 	defer func() { d.check = nil }()
-	result, _, _ := user32.NewProc("DialogBoxIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&template[0])), d.hwnd, sceneCheckCallback, 0)
-	if result == ^uintptr(0) && !d.closing {
+	if !d.check.show(d.hwnd) && !d.closing {
 		ui.label(loginStatus, "无法打开场景网段检查窗口。")
 	}
+}
+
+func (s *settingsDialog) openSceneCheck(row memberChoice) {
+	lib, err := currentLibrary()
+	if err != nil {
+		showError(errLibrary)
+		return
+	}
+	pair, err := tray.catalog.settingsSceneCheck(lib, row)
+	if err != nil {
+		showError(err)
+		return
+	}
+	if !s.current() {
+		return
+	}
+	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true}
+	defer func() { s.check = nil }()
+	if !s.check.show(s.hwnd) && !tray.quitting {
+		message("XDial 设置", "无法打开场景网段检查窗口。", 0x30)
+	}
+}
+
+func (check *sceneCheckDialog) show(owner uintptr) bool {
+	template := check.template()
+	var instance windows.Handle
+	if len(template) == 0 || windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, nil, &instance) != nil {
+		return false
+	}
+	result, _, _ := user32.NewProc("DialogBoxIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&template[0])), owner, sceneCheckCallback, 0)
+	return result != ^uintptr(0)
 }
 
 // Mask any draft without reading it. The child has no path to submit
@@ -61,40 +86,73 @@ func (d *loginDialog) beginCheck(plan *sceneProgram) {
 	ui.send(loginReveal, 0xf1, 0, 0)
 	ui.send(loginPassword, 0xcc, 0x25cf, 0)
 	user32.NewProc("InvalidateRect").Call(ui.ctrl(loginPassword), 0, 1)
-	d.check = &sceneCheckDialog{program: plan}
+	line, _ := tray.catalog.cardLine(d.selection.line)
+	d.check = &sceneCheckDialog{sceneComparison: sceneComparison{selected: scenePreview{
+		scene: tray.catalog.sceneCard(d.selection.scene).scene, line: line, program: plan,
+	}}}
 }
 
-func sceneCheckTemplate(c catalog, sel systemSelection, count int) []uint16 {
+func (check *sceneCheckDialog) template() []uint16 {
 	const tab = 0x10000
-	b := newDialogTemplate("XDial · 检查场景网段", 300, 245)
-	label, _ := c.cardLine(sel.line)
-	b.item(0x82, 0xffff, 0x4080, 14, 10, 272, 14, c.sceneCard(sel.scene).scene)
-	b.item(0x82, 0xffff, 0x4080, 14, 27, 272, 14, label)
+	var extra uint16
+	back, title := "返回账号窗口", check.selected.scene
+	if check.settings {
+		back, title = "返回设置", "当前场景 · "+title
+	}
+	if check.current.scene != "" {
+		extra = 68
+		title = "所选场景（未切换） · " + check.selected.scene
+	}
+	b := newDialogTemplate("XDial · 检查场景网段", 300, 245+extra)
+	b.item(0x82, 0xffff, 0x4080, 14, 10, 272, 14, title)
+	b.item(0x82, 0xffff, 0x4080, 14, 27, 272, 14, check.selected.line)
 	b.item(0x82, 0xffff, 0x80, 14, 51, 69, 14, "目标 IPv4")
 	b.item(0x81, loginTarget, tab|0x800080, 83, 47, 203, 19, "")
 	b.item(0x82, loginTargetResult, 0x80, 14, 72, 272, 30, "")
-	b.item(0x82, 0xffff, 0x80, 14, 105, 272, 14, fmt.Sprintf("场景候选网段（%d）", count))
-	b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 120, 272, 58, "")
-	b.item(0x82, 0xffff, 0x80, 14, 184, 272, 29, "仅检查打开时的配置，未连接或探测。实际范围还受网关和本机路由限制。")
-	b.item(0x80, formCancel, tab, 210, 215, 76, 20, "返回账号窗口")
+	if extra > 0 {
+		b.item(0x82, 0xffff, 0x4080, 14, 105, 272, 14, "当前场景 · "+check.current.scene)
+		if check.current.program == nil {
+			b.item(0x82, 0xffff, 0x80, 14, 122, 272, 44, "暂不能对比。"+check.comparisonIssue)
+		} else {
+			b.item(0x82, 0xffff, 0x4080, 14, 122, 272, 14, check.current.line)
+			b.item(0x82, prefsCurrentResult, 0x80, 14, 139, 272, 30, "")
+		}
+	}
+	b.item(0x82, 0xffff, 0x80, 14, 105+extra, 272, 14, fmt.Sprintf("所选场景候选网段（%d）", len(check.selected.program.prefixes)))
+	b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 120+extra, 272, 58, "")
+	b.item(0x82, 0xffff, 0x80, 14, 184+extra, 272, 29, "仅检查打开时的配置，不发起连接或探测。实际范围还受网关和本机路由限制。")
+	b.item(0x80, formCancel, tab, 210, 215+extra, 76, 20, back)
 	return b.template()
 }
 
+func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
+	ui.label(loginTargetResult, check.selected.program.explain(input))
+	if check.current.program != nil {
+		ui.label(prefsCurrentResult, check.current.program.explain(input))
+	}
+}
+
 func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
-	if loginWindow == nil || loginWindow.check == nil {
+	var check *sceneCheckDialog
+	if loginWindow != nil {
+		check = loginWindow.check
+	}
+	if check == nil && settingsWindow != nil {
+		check = settingsWindow.check
+	}
+	if check == nil {
 		return 0
 	}
-	check := loginWindow.check
 	ui := settingsDialog{hwnd: hwnd}
 	if msg == 0x110 {
 		check.hwnd = hwnd
-		list := prefixList(check.program.prefixes)
+		list := prefixList(check.selected.program.prefixes)
 		if list == "" {
-			list = errSceneEmpty.Error()
+			list = "所选场景没有分配给此 VPN 的私网 IPv4 网段。"
 		}
 		ui.label(loginPrefixes, list)
 		ui.send(loginTarget, 0xc5, 64, 0)
-		ui.label(loginTargetResult, check.program.explain(""))
+		check.explain(&ui, "")
 		return 1
 	}
 	if check.hwnd != hwnd {
@@ -109,7 +167,7 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				if !ok {
 					input = ""
 				}
-				ui.label(loginTargetResult, check.program.explain(input))
+				check.explain(&ui, input)
 			}
 		case formCancel:
 			user32.NewProc("EndDialog").Call(hwnd, formCancel)

@@ -20,7 +20,7 @@ func checkHiddenSceneQuery(t *testing.T, d *loginDialog, c catalog, instance win
 	owner.send(loginPassword, 0xcc, 0, 0)
 	for i := 0; i < 2; i++ {
 		d.beginCheck(plan)
-		tpl := sceneCheckTemplate(c, d.selection, len(plan.prefixes))
+		tpl := d.check.template()
 		h, _, err := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), owner.hwnd, sceneCheckCallback, 0)
 		if h == 0 {
 			t.Fatal(err)

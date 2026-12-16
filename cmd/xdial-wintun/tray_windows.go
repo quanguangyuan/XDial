@@ -445,8 +445,12 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		}
 		if settingsWindow != nil {
-			if l == 0x202 && !settingsWindow.busy {
-				user32.NewProc("SetForegroundWindow").Call(settingsWindow.hwnd)
+			if l == 0x202 {
+				if check := settingsWindow.check; check != nil && check.hwnd != 0 {
+					user32.NewProc("SetForegroundWindow").Call(check.hwnd)
+				} else if !settingsWindow.busy {
+					user32.NewProc("SetForegroundWindow").Call(settingsWindow.hwnd)
+				}
 			}
 			return 0
 		}

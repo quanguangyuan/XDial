@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kafeifei/xdial/core/config"
 	"go4.org/netipx"
 )
 
@@ -78,4 +79,65 @@ func prefixList(prefixes []netip.Prefix) string {
 		b.WriteString(prefix.String())
 	}
 	return b.String()
+}
+
+// Only labels and compiled intervals outlive the snapshot. This selection is
+// deliberately separate from systemSelection, which can authorize a launch.
+type scenePreview struct {
+	scene, line string
+	program     *sceneProgram
+}
+
+type sceneComparison struct {
+	selected, current scenePreview
+	comparisonIssue   string
+}
+
+func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparison, error) {
+	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok || c.checkSnapshot(lib) != nil {
+		return sceneComparison{}, errChanged
+	}
+	raw, err := config.ProfileLibraryRuntime(lib)
+	if err != nil {
+		return sceneComparison{}, errLibrary
+	}
+	p, err := config.ParseProfile([]byte(raw))
+	if err != nil {
+		return sceneComparison{}, errLibrary
+	}
+	if p.ActiveScenarioID != c.active || row.ordinal > len(p.Scenarios) || p.Scenarios[row.ordinal-1].ID != row.id {
+		return sceneComparison{}, errChanged
+	}
+	preview := func(id string) (scenePreview, error) {
+		view := *p
+		view.ActiveScenarioID = id
+		line, l := c.cardLine(c.scene(id).vpnID)
+		vpn := view.ActiveVPNLine()
+		if vpn == nil || !l.usable() || !validVPNServer(l.server) {
+			return scenePreview{}, errSceneUnsupported
+		}
+		if vpn.ID != l.id || vpn.VPNServer != l.server {
+			return scenePreview{}, errChanged
+		}
+		program, err := compileSceneProgram(&view)
+		if err != nil {
+			return scenePreview{}, err
+		}
+		return scenePreview{scene: c.sceneCard(id).scene, line: line, program: program}, nil
+	}
+	selected, err := preview(row.id)
+	if err != nil {
+		return sceneComparison{}, err
+	}
+	result := sceneComparison{selected: selected}
+	if row.id != c.active {
+		result.current, err = preview(c.active)
+		if err == errSceneUnsupported || err == errSceneLimit {
+			result.current.scene = c.sceneCard(c.active).scene
+			result.comparisonIssue = err.Error()
+		} else if err != nil {
+			return sceneComparison{}, err
+		}
+	}
+	return result, nil
 }

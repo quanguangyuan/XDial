@@ -97,3 +97,92 @@ func TestSceneCheckMergedRanges(t *testing.T) {
 		t.Fatal("empty scope should be inspectable only")
 	}
 }
+
+func sceneComparisonFixture(t *testing.T, unsupported bool) (catalog, string) {
+	t.Helper()
+	p := scopedFixture()
+	p.Lines[0].Name = "One"
+	p.Lines = append(p.Lines, config.Line{ID: "two", Name: "Two", Type: config.LineTypeVPN, Enabled: true, VPNServer: "two.example.invalid"})
+	p.Scenarios[0].Name = "Same"
+	p.Scenarios = append(p.Scenarios, config.Scenario{ID: "other", Name: "Same", DefaultLineID: "two", Bindings: []config.RuleBinding{{RuleSetID: "second", LineID: "two"}, {RuleSetID: "first", LineID: "direct"}}})
+	if unsupported {
+		p.Scenarios[0].Bindings = nil
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := config.NewProfileLibrary(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.automatic = true
+	return c, lib
+}
+
+func TestSettingsSceneCheckFiltered(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	rows := c.settingsRows(settingsScenes)
+	filtered := filterNumberedRows(rows, "#2", nil, false)
+	if len(filtered) != 1 || filtered[0].ordinal != 2 || filtered[0].id == c.active {
+		t.Fatal("wrong filtered scene")
+	}
+	before := c.systemSelection(false)
+	pair, err := c.settingsSceneCheck(lib, filtered[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		preview             scenePreview
+		scene, line, result string
+	}{
+		{pair.selected, "F2 #2", "Two", "VPN 候选"}, {pair.current, "F2 #1", "One", "直连"},
+	} {
+		if !strings.Contains(tc.preview.scene, tc.scene) || !strings.Contains(tc.preview.line, tc.line) || strings.Contains(tc.preview.line, "invalid") || !strings.Contains(tc.preview.program.explain("10.1.2.3"), tc.result) {
+			t.Fatal("wrong scene, line or decision", tc.scene)
+		}
+	}
+	active, err := c.settingsSceneCheck(lib, rows[0])
+	if err != nil || active.current.scene != "" || !slices.Equal(active.selected.program.prefixes, pair.current.program.prefixes) {
+		t.Fatal("active scene compared to itself")
+	}
+	if c.systemSelection(false) != before || !c.automatic || c.checkSnapshot(lib) != nil || c.active != rows[0].id {
+		t.Fatal("changed selection")
+	}
+	before.scene = filtered[0].id
+	if _, err := before.sceneProgram(c, lib); err != errChanged {
+		t.Fatal("F1 accepted inactive scene")
+	}
+}
+
+func TestSettingsSceneCheckRefusesStale(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, true)
+	rows := c.settingsRows(settingsScenes)
+	pair, err := c.settingsSceneCheck(lib, rows[1])
+	if err != nil || pair.selected.program == nil || pair.current.program != nil || pair.comparisonIssue == "" {
+		t.Fatal("unsupported current scene blocked preview", err)
+	}
+	if _, err := c.settingsSceneCheck(lib, rows[0]); err != errSceneUnsupported {
+		t.Fatal("unsupported scene accepted", err)
+	}
+	for _, row := range []memberChoice{{id: rows[1].id, ordinal: 1}, {id: rows[0].id, ordinal: 2}, {id: rows[1].id, ordinal: 3}, {}} {
+		if got, err := c.settingsSceneCheck(lib, row); err != errChanged || got != (sceneComparison{}) {
+			t.Fatal("accepted invalid row")
+		}
+	}
+	if got, err := c.settingsSceneCheck(lib+" ", rows[1]); err != errChanged || got != (sceneComparison{}) {
+		t.Fatal("accepted stale snapshot")
+	}
+	for i := range c.lines {
+		if c.lines[i].id == c.scenes[1].vpnID {
+			c.lines[i].enabled = false
+		}
+	}
+	if _, err := c.settingsSceneCheck(lib, rows[1]); err != errSceneUnsupported {
+		t.Fatal("invalid line accepted")
+	}
+}

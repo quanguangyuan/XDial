@@ -93,4 +93,48 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsConnect)); v != 0 {
 		t.Fatal("online login enabled")
 	}
+	checkHiddenSettingsScene(t, s, instance)
+}
+
+func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.Handle) {
+	t.Helper()
+	c, lib := sceneComparisonFixture(t, false)
+	tray.catalog, tray.phase = c, trayOnline
+	s.page = settingsScenes
+	s.refresh()
+	s.label(prefsSearch, "#2")
+	sel, ok := s.selection()
+	if !ok || sel.edit || sel.row.ordinal != 2 || len(s.rows) != 1 {
+		t.Fatal("scene selection lost")
+	}
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(s.ctrl(prefsSceneCheck)); v == 0 {
+		t.Fatal("read-only check disabled")
+	}
+	pair, err := c.settingsSceneCheck(lib, sel.row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.check = &sceneCheckDialog{sceneComparison: pair, settings: true}
+	s.busy = true
+	defer func() { s.check = nil; s.busy = false }()
+	tpl := s.check.template()
+	h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), s.hwnd, sceneCheckCallback, 0)
+	if h == 0 {
+		t.Fatal(e)
+	}
+	ui := settingsDialog{hwnd: h}
+	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
+		t.Fatal("wrong child or login controls")
+	}
+	ui.label(loginTarget, "10.1.2.3")
+	for id, want := range map[uintptr]string{loginTargetResult: pair.selected.program.explain("10.1.2.3"), prefsCurrentResult: pair.current.program.explain("10.1.2.3"), loginPrefixes: prefixList(pair.selected.program.prefixes), formCancel: "返回设置"} {
+		if v, ok := formText(ui.ctrl(id)); !ok || v != want {
+			t.Fatal("wrong scene comparison", id, v)
+		}
+	}
+	user32.NewProc("DestroyWindow").Call(h)
+	s.refresh()
+	if s.check.hwnd != 0 || s.queries[settingsScenes] != "#2" || s.selected[settingsScenes] != sel.row.id || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
+		t.Fatal("preview changed settings or session")
+	}
 }
