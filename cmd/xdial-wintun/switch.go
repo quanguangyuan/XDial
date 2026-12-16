@@ -21,17 +21,27 @@ type switchProposal struct {
 	since    time.Time
 }
 
+// The browser and the final proposal use the same line identity checks.
+func switchEligibility(view trayView, current, target lineRow) error {
+	if view.phase != trayOnline || !current.usable() {
+		return errSwitchExpired
+	}
+	if !target.usable() {
+		return errSwitchUnavailable
+	}
+	if target.id != current.id || target.server != current.server {
+		return errSwitchLogin
+	}
+	return nil
+}
+
 func (c catalog) proposeSwitch(view trayView, id string) (switchProposal, error) {
-	if view.phase != trayOnline || !c.selected().usable() {
-		return switchProposal{}, errSwitchExpired
-	}
 	sc := c.scene(id)
-	line := c.line(sc.vpnID)
-	if id == "" || sc.id != id || !line.usable() {
-		return switchProposal{}, errSwitchUnavailable
+	if err := switchEligibility(view, c.selected(), c.line(sc.vpnID)); err != nil {
+		return switchProposal{}, err
 	}
-	if line.id != c.selected().id || line.server != c.selected().server {
-		return switchProposal{}, errSwitchLogin
+	if id == "" || id != sc.id {
+		return switchProposal{}, errSwitchUnavailable
 	}
 	return switchProposal{c.revision, c.active, id, view.since}, nil
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -63,30 +62,12 @@ func onlineSceneMenu() {
 		showError(errSwitchExpired)
 		return
 	}
-	items := []menuItem{{title: "仅同一 VPN 可保留连接 · 不应用完整分流", disabled: true}, {}}
-	for i, sc := range c.scenes {
-		status := "同一线路"
-		_, err := c.proposeSwitch(view, sc.id)
-		switch err {
-		case errSwitchLogin:
-			status = "需重新登录"
-		case errSwitchUnavailable:
-			status = "无可用 VPN"
-		case errSwitchExpired:
-			status = "仅供查看"
-		}
-		items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %s", i+1, sc.name, status), checked: sc.id == c.active})
-	}
-	i := pick(items) - 2
-	if i < 0 {
+	sc, err := chooseOnlineScene(c, view, live, pick, sceneFilterSearch)
+	if err != nil {
+		showError(err)
 		return
 	}
-	sc := c.scenes[i]
-	if sc.id == c.active && !c.automatic {
-		return
-	}
-	if !live() {
-		showError(errSwitchExpired)
+	if sc.id == "" || sc.id == c.active && !c.automatic {
 		return
 	}
 	proposal, err := c.proposeSwitch(view, sc.id)

@@ -91,11 +91,6 @@ func changeOnce(change catalogEdit) {
 
 // Each native menu holds its own list of choices. A menu selection refers to
 // that snapshot, never the ordinal in a later library revision.
-type menuItem struct {
-	title             string
-	checked, disabled bool
-}
-
 func createTrayMenu(items []menuItem) uintptr {
 	m, _, _ := user32.NewProc("CreatePopupMenu").Call()
 	if m == 0 {
