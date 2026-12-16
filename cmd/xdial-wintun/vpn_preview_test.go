@@ -254,3 +254,47 @@ func TestSceneBrowserDefaultReview(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestMappingBrowserVPNOrigins(t *testing.T) {
+	lib := routeFixture(t)
+	lib = editTestApply(t, lib, catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "direct", lineID: "free"})
+	first, second := bindingTarget{0, "one", "direct"}, bindingTarget{1, "two", "free"}
+	for _, b := range []bindingTarget{first, second} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: b.rule, lineID: b.line})
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		edit    catalogEdit
+		mapping int
+		rule    string
+		origin  string
+	}{
+		{catalogEdit{op: "removeBinding", id: "a", ruleID: "one", lineID: "direct"}, 1, "two", "F6 第 1 条映射 · F8 #2"},
+		{catalogEdit{op: "removeBindings", id: "a", bindingTargets: []bindingTarget{second}}, 0, "", "默认出口"},
+		{catalogEdit{op: "setBindings", id: "a", bindingTargets: []bindingTarget{first}, lineID: "free"}, 1, "one", "F6 第 1 条映射 · F8 #1"},
+		{catalogEdit{op: "moveBinding", id: "a", bindingTargets: []bindingTarget{second, first}}, 1, "two", "F6 第 1 条映射 · F8 #2"},
+		{catalogEdit{op: "reorderBindings", id: "a", bindingTargets: []bindingTarget{second, first}}, 1, "two", "F6 第 1 条映射 · F8 #2"},
+	} {
+		ch, ok := c.projectVPNChange(tc.edit)
+		if !ok || ch.before != (vpnChoice{"free", "two", 2}) || ch.after != (vpnChoice{"free", tc.rule, tc.mapping}) {
+			t.Fatal(tc.edit.op, ch)
+		}
+		body, ok := c.vpnPreview(tc.edit)
+		if !ok || !strings.Contains(body, "当前来源　F6 第 2 条映射 · F8 #2") || !strings.Contains(body, "保存后来源　"+tc.origin) || !strings.Contains(body, "单目标 VPN 保持不变") || strings.Contains(body, ".invalid") || strings.Contains(body, "SENSITIVE") {
+			t.Fatal(tc.edit.op, body)
+		}
+		after, err := projectLibrary(editTestApply(t, lib, tc.edit))
+		if err != nil || after.scene("a").vpnID != ch.after.lineID || after.active != c.active {
+			t.Fatal(tc.edit.op, err)
+		}
+		if tc.mapping > 0 {
+			b := after.mappings["a"].bindings[tc.mapping-1]
+			if b.rule != tc.rule || b.line != "free" {
+				t.Fatal(tc.edit.op, b)
+			}
+		}
+	}
+}

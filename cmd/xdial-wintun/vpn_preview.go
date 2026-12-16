@@ -7,81 +7,123 @@ import (
 	"github.com/kafeifei/xdial/core/config"
 )
 
+type vpnChoice struct {
+	lineID, ruleID string
+	mapping        int // original F6 number in this snapshot, zero for the default
+}
+
+type vpnChange struct{ before, after vpnChoice }
+
+// ActiveVPNLine chooses the first enabled VPN binding, then the default.
+// Locate its first occurrence even if the same line is also the default.
+func locateVPN(id string, bindings []config.RuleBinding) vpnChoice {
+	if id != "" {
+		for i, b := range bindings {
+			if b.LineID == id {
+				return vpnChoice{lineID: id, ruleID: b.RuleSetID, mapping: i + 1}
+			}
+		}
+	}
+	return vpnChoice{lineID: id}
+}
+
+func (c catalog) vpnOrigin(v vpnChoice) string {
+	if v.lineID == "" {
+		return "无"
+	}
+	if v.mapping == 0 {
+		return "默认出口"
+	}
+	for i, r := range c.rules {
+		if r.id == v.ruleID {
+			return fmt.Sprintf("F6 第 %d 条映射 · F8 #%d", v.mapping, i+1)
+		}
+	}
+	return fmt.Sprintf("F6 第 %d 条映射", v.mapping)
+}
+
+func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
+	change, ok := c.projectVPNChange(e)
+	return change.after.lineID, ok
+}
+
 // The core only needs IDs, line types and enabled flags to resolve this
 // selection. Do not reopen a library or include server fields in the preview.
-func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
+func (c catalog) projectVPNChange(e catalogEdit) (vpnChange, bool) {
 	sc := c.scene(e.id)
 	m := c.mappings[e.id]
 	if e.op == "scene" && e.id == "" {
 		// A new scene starts with no bindings. Its durable ID is allocated only on save.
 		if e.keepSelection && c.scene(c.active).id == "" {
-			return "", false
+			return vpnChange{}, false
 		}
 		sc = sceneRow{id: "preview"}
 		m = mappingRow{}
 	}
 	if sc.id == "" || m.remote {
-		return "", false
+		return vpnChange{}, false
 	}
 	switch e.op {
 	case "newGroupOutlet":
 		// A newly created group cannot itself be a single-target VPN.
 		if sc.subscriptionDefault || sc.defaultID != e.previousLineID {
-			return "", false
+			return vpnChange{}, false
 		}
 	case "scene", "defaultOutlet", "setBinding", "setBindings", "addBinding", "addBindings":
 		target := c.line(e.lineID)
 		if !target.enabled || target.emptyGroup {
-			return "", false
+			return vpnChange{}, false
 		}
 	default:
 		if m.interleaved {
-			return "", false
+			return vpnChange{}, false
 		}
 	}
 	s := config.Scenario{ID: sc.id, DefaultLineID: sc.defaultID}
 	for _, b := range m.bindings {
 		s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: b.rule, LineID: b.line})
 	}
+	// Capture before applying moves or deletions, which reuse the backing slice.
+	change := vpnChange{before: locateVPN(sc.vpnID, s.Bindings)}
 	switch e.op {
 	case "newGroupOutlet":
 		s.DefaultLineID = ""
 	case "scene", "defaultOutlet":
 		if sc.subscriptionDefault || sc.defaultID != e.previousLineID {
-			return "", false
+			return vpnChange{}, false
 		}
 		s.DefaultLineID = e.lineID
 	case "setBinding":
 		if e.index < 0 || e.index >= len(s.Bindings) || s.Bindings[e.index].RuleSetID != e.ruleID {
-			return "", false
+			return vpnChange{}, false
 		}
 		s.Bindings[e.index].LineID = e.lineID
 	case "bindingUp", "bindingDown", "removeBinding":
 		if e.index < 0 || e.index >= len(s.Bindings) || s.Bindings[e.index].RuleSetID != e.ruleID || s.Bindings[e.index].LineID != e.lineID {
-			return "", false
+			return vpnChange{}, false
 		}
 		if e.op == "removeBinding" {
 			s.Bindings = slices.Delete(s.Bindings, e.index, e.index+1)
 		} else if !moveOne(s.Bindings, e.index, e.op == "bindingUp") {
-			return "", false
+			return vpnChange{}, false
 		}
 	case "reorderBindings":
 		next, ok := reorderedBindings(s.Bindings, s.Bindings, e.bindingTargets)
 		if !ok {
-			return "", false
+			return vpnChange{}, false
 		}
 		s.Bindings = next
 	case "setBindings", "removeBindings", "moveBinding":
 		seen, err := checkedBindingTargets(s.Bindings, e.bindingTargets)
 		if err != nil {
-			return "", false
+			return vpnChange{}, false
 		}
 		switch e.op {
 		case "removeBindings":
 			s.Bindings = withoutBindings(s.Bindings, seen)
 		case "moveBinding":
 			if len(e.bindingTargets) != 2 || !moveTo(s.Bindings, e.bindingTargets[0].index, e.bindingTargets[1].index) {
-				return "", false
+				return vpnChange{}, false
 			}
 		default:
 			for j := range seen {
@@ -90,29 +132,29 @@ func (c catalog) proposedVPN(e catalogEdit) (string, bool) {
 		}
 	case "addBinding", "addBindings":
 		if m.interleaved {
-			return "", false
+			return vpnChange{}, false
 		}
 		ids := e.ruleIDs
 		if e.op == "addBinding" {
 			ids = []string{e.ruleID}
 		}
 		if len(ids) == 0 {
-			return "", false
+			return vpnChange{}, false
 		}
 		for _, id := range ids {
 			s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: id, LineID: e.lineID})
 		}
 	default:
-		return "", false
+		return vpnChange{}, false
 	}
 	p := config.Profile{ActiveScenarioID: s.ID, Scenarios: []config.Scenario{s}, Lines: make([]config.Line, len(c.lines))}
 	for i, l := range c.lines {
 		p.Lines[i] = config.Line{ID: l.id, Type: l.kind, Enabled: l.enabled}
 	}
 	if v := p.ActiveVPNLine(); v != nil {
-		return v.ID, true
+		change.after = locateVPN(v.ID, s.Bindings)
 	}
-	return "", true
+	return change, true
 }
 
 // Existing scenes share the F3 default-outlet review, including the old
@@ -143,11 +185,11 @@ func (c catalog) sceneEditPreview(e catalogEdit) (string, bool) {
 }
 
 func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
-	next, ok := c.proposedVPN(e)
+	change, ok := c.projectVPNChange(e)
 	if !ok {
 		return "", false
 	}
-	before := c.scene(e.id).vpnID
+	before, next := change.before.lineID, change.after.lineID
 	label := func(id string) string {
 		for i, l := range c.lines {
 			if id != "" && l.id == id {
@@ -185,20 +227,22 @@ func (c catalog) vpnPreview(e catalogEdit) (string, bool) {
 	} else if next == before {
 		status = "单目标 VPN 保持不变"
 	}
-	// Default-only edits preserve the binding order. Explain which saved
-	// binding won without running a second selection algorithm.
-	if next != "" && (e.op == "scene" || e.op == "defaultOutlet") {
-		source := "保存后采用新默认出口"
-		for i, b := range c.mappings[e.id].bindings {
-			if b.line == next {
-				source = fmt.Sprintf("F6 第 %d 条映射优先于默认出口", i+1)
-				break
+	switch e.op {
+	case "scene", "defaultOutlet":
+		if next != "" {
+			if change.after.mapping > 0 {
+				status += fmt.Sprintf("\nF6 第 %d 条映射优先于默认出口", change.after.mapping)
+			} else {
+				status += "\n保存后采用新默认出口"
 			}
 		}
-		status += "\n" + source
-		if !c.line(next).usable() {
-			status += "\n保存后的单目标 VPN 当前无法拨号"
+	case "setBinding", "setBindings", "bindingUp", "bindingDown", "moveBinding", "reorderBindings", "removeBinding", "removeBindings", "addBinding", "addBindings":
+		if before != "" || next != "" {
+			status += fmt.Sprintf("\n当前来源　%s\n保存后来源　%s", c.vpnOrigin(change.before), c.vpnOrigin(change.after))
 		}
+	}
+	if next != "" && !c.line(next).usable() {
+		status += "\n保存后的单目标 VPN 当前无法拨号"
 	}
 	return fmt.Sprintf("%s\n当前配置　%s\n保存后　　%s\n\n仅保存配置，不切换场景或发起连接。确认保存？", status, label(before), label(next)), true
 }
