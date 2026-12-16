@@ -108,4 +108,62 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 	if d.pending != nil || d.web != nil {
 		t.Fatal("unexpected login")
 	}
+
+	// The real native controls remain inside a hidden synthetic worker window.
+	visible := func(id uintptr) bool {
+		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
+		return style&0x10000000 != 0
+	}
+	if visible(loginCoverage) || visible(loginTarget) {
+		t.Fatal("route controls before login")
+	}
+	plan := coverageFixture(t, true)
+	done := make(chan struct{})
+	closed := 0
+	d.web = &webSession{systemPlan: &plan, done: done, close: func() { closed++ }}
+	d.scoped = true
+	d.showSession(true)
+	if !visible(loginCoverage) || visible(loginTarget) {
+		t.Fatal("incorrect initial session controls")
+	}
+	for i := 0; i < 2; i++ {
+		loginProc(h, 0x111, loginCoverage, ui.ctrl(loginCoverage))
+		if !d.viewingCoverage || !visible(loginTarget) || visible(loginServer) || visible(loginUser) || visible(loginTraffic) || !visible(formCancel) {
+			t.Fatal("wrong details layout")
+		}
+		if v, ok := formText(ui.ctrl(loginPrefixes)); !ok || v != plan.routeList() {
+			t.Fatal("wrong list")
+		}
+		ui.label(loginTarget, "10.8.0.64")
+		if v, _ := formText(ui.ctrl(loginTargetResult)); !strings.Contains(v, "已有的路由") {
+			t.Fatal(v)
+		}
+		ui.label(loginTarget, "10.8.0.53")
+		if v, _ := formText(ui.ctrl(loginTargetResult)); !strings.Contains(v, "已接入") {
+			t.Fatal(v)
+		}
+		if i == 0 {
+			d.showCoverage(false)
+			if !visible(loginTraffic) || visible(loginTarget) || visible(loginPassword) {
+				t.Fatal("return to status")
+			}
+		} else {
+			close(done)
+			d.updateTarget()
+			if v, _ := formText(ui.ctrl(loginTargetResult)); v != "" {
+				t.Fatal("stale query")
+			}
+			d.disconnect()
+			d.disconnect()
+			d.showCoverage(true)
+			if visible(loginCoverage) || d.viewingCoverage || closed != 1 {
+				t.Fatal("stale details after disconnect")
+			}
+		}
+		for _, id := range []uintptr{loginCoverageSummary, loginPrefixes, loginTarget, loginTargetResult} {
+			if v, ok := formText(ui.ctrl(id)); !ok || v != "" || visible(id) {
+				t.Fatal("retained address or query", id)
+			}
+		}
+	}
 }

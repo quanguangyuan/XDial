@@ -87,7 +87,7 @@ func forwardSystem(ctx context.Context, p systemPlan, s *session.ConnSession, de
 		close(done)
 	}()
 	return &webSession{
-		systemDNS: dns, systemRoutes: len(p.routes), route: webRoute{servers: p.dns},
+		systemDNS: dns, systemPlan: &p, route: webRoute{servers: p.dns},
 		done: done, cleanupFailed: failed.Load, stopCause: func() error { return context.Cause(ctx) },
 		close: func() { cancel(nil); <-done },
 		stats: func() engine.VPNBridgeStats { return engine.VPNBridgeStats{UpBytes: up.Load(), DownBytes: down.Load()} },

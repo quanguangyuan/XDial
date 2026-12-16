@@ -20,11 +20,12 @@ var (
 )
 
 type systemPlan struct {
-	local   netip.Addr
-	dns     []netip.Addr
-	allowed *netipx.IPSet
-	routes  []netip.Prefix
-	mtu     int
+	coverage systemCoverage
+	local    netip.Addr
+	dns      []netip.Addr
+	allowed  *netipx.IPSet
+	routes   []netip.Prefix
+	mtu      int
 }
 
 func splitNetwork(s string) (netip.Prefix, error) {
@@ -60,6 +61,7 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 		return empty, errSystemPlan
 	}
 	var b netipx.IPSetBuilder
+	coverage := systemCoverage{scoped: scope != nil}
 	if scope == nil {
 		scope = privateRanges
 	}
@@ -68,6 +70,10 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 			return empty, errSystemPlan
 		}
 		b.AddPrefix(block)
+	}
+	coverage.candidate, err = b.IPSet()
+	if err != nil {
+		return empty, errSystemPlan
 	}
 	if len(s.SplitInclude) > 0 {
 		var inc netipx.IPSetBuilder
@@ -84,12 +90,20 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 		}
 		b.Intersect(set)
 	}
+	coverage.included, err = b.IPSet()
+	if err != nil {
+		return empty, errSystemPlan
+	}
 	for _, raw := range s.SplitExclude {
 		p, e := splitNetwork(raw)
 		if e != nil {
 			return empty, e
 		}
 		b.RemovePrefix(p)
+	}
+	coverage.permitted, err = b.IPSet()
+	if err != nil {
+		return empty, errSystemPlan
 	}
 	for _, p := range existing {
 		if !p.IsValid() || !p.Addr().Is4() {
@@ -103,6 +117,10 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 		}
 		b.RemovePrefix(p.Masked())
 	}
+	coverage.unclaimed, err = b.IPSet()
+	if err != nil {
+		return empty, errSystemPlan
+	}
 	b.Remove(local)
 	if gateway.Is4() {
 		b.Remove(gateway)
@@ -111,7 +129,7 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 	if e != nil {
 		return empty, errSystemPlan
 	}
-	plan := systemPlan{local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
+	plan := systemPlan{coverage: coverage, local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
 	if len(plan.routes) == 0 {
 		return empty, errSystemScope
 	}

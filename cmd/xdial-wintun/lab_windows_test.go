@@ -728,7 +728,7 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	}
 	defer w.close()
 	checkDefaults(t, baseline, "system VPN active")
-	if routeIndex(t, target) == 0 || w.systemRoutes != 1 || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
+	if routeIndex(t, target) == 0 || w.systemPlan == nil || len(w.systemPlan.routes) != 1 || w.systemPlan.routes[0] != target || w.systemPlan.coverage.scoped != (mode == "system-scene") || len(w.route.servers) != 1 || w.route.servers[0] != target.Addr() {
 		t.Fatal("missing route or DNS")
 	}
 	if mode == "system-peer-close" || mode == "system-conflict" {

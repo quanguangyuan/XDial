@@ -27,7 +27,7 @@ const (
 )
 
 type webSession struct {
-	systemRoutes  int
+	systemPlan    *systemPlan
 	systemDNS     *systemDNSStats
 	cleanupFailed func() bool
 	stopCause     func() error

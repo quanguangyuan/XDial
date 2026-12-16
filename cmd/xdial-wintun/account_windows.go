@@ -29,29 +29,36 @@ const (
 	loginLineTitle
 	loginLine
 	loginSceneVPN
+	loginCoverage
+	loginCoverageSummary
+	loginPrefixes
+	loginTargetTitle
+	loginTarget
+	loginTargetResult
 )
 
 // Only the single-host worker returns input to its caller.
 type loginDialog struct {
-	hwnd, font     uintptr
-	system         *traySession // elevated worker only
-	child          *traySession // standard user only
-	cleanupWarning bool
-	scoped         bool
-	server         string
-	selection      systemSelection
-	lines          []accountLine
-	stopped        func() bool
-	verify         func(context.Context, string, string, string) loginResult
-	pending        chan loginResult
-	cancel         context.CancelFunc
-	closing        bool
-	web            *webSession
-	edge           *edgeSession
-	since          time.Time
-	refreshed      time.Time
-	finished       bool
-	user, password string // worker only, never sent to the tray
+	hwnd, font      uintptr
+	system          *traySession // elevated worker only
+	child           *traySession // standard user only
+	cleanupWarning  bool
+	scoped          bool
+	viewingCoverage bool
+	server          string
+	selection       systemSelection
+	lines           []accountLine
+	stopped         func() bool
+	verify          func(context.Context, string, string, string) loginResult
+	pending         chan loginResult
+	cancel          context.CancelFunc
+	closing         bool
+	web             *webSession
+	edge            *edgeSession
+	since           time.Time
+	refreshed       time.Time
+	finished        bool
+	user, password  string // worker only, never sent to the tray
 }
 
 var loginWindow *loginDialog
@@ -110,6 +117,14 @@ func (d *loginDialog) template() []uint16 {
 	}
 	if extra != 0 {
 		b.item(0x80, loginSceneVPN, tab, 14, offset+208, 238, 20, "系统 VPN · 按当前场景网段连接…")
+	}
+	if d.system != nil {
+		b.item(0x80, loginCoverage, tab, 14, 182, 96, 20, "接入范围…")
+		b.item(0x82, loginCoverageSummary, 0x80, 14, 34, 238, 33, "")
+		b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 68, 238, 54, "") // read-only multiline, vertical scroll
+		b.item(0x82, loginTargetTitle, 0x80, 14, 131, 68, 14, "查询目标 IPv4")
+		b.item(0x81, loginTarget, edit, 84, 127, 168, 19, "")
+		b.item(0x82, loginTargetResult, 0x80, 14, 151, 238, 26, "")
 	}
 	b.item(0x80, formCancel, tab, 120, offset+182, 58, 20, "取消")
 	b.item(0x80, formSave, tab|1, 184, offset+182, 68, 20, action)
@@ -277,6 +292,10 @@ func (d *loginDialog) showSession(connected bool) {
 	}
 	show(!connected, loginUserTitle, loginUser, loginPasswordTitle, loginPassword, loginReveal)
 	show(connected, loginElapsed, loginTraffic, loginConnections, loginFailures)
+	if d.system != nil {
+		show(connected && d.web != nil && d.web.systemPlan != nil, loginCoverage)
+		show(false, loginCoverageSummary, loginPrefixes, loginTargetTitle, loginTarget, loginTargetResult)
+	}
 }
 
 func (d *loginDialog) closeEdge() {
@@ -307,7 +326,9 @@ func (d *loginDialog) refreshSession(now time.Time) {
 	stats := d.web.stats()
 	ui.label(loginTraffic, "隧道流量    ↓ "+trafficSize(float64(stats.DownBytes))+"    ↑ "+trafficSize(float64(stats.UpBytes)))
 	if d.system != nil {
-		ui.label(loginConnections, fmt.Sprintf("已接入 %d 条内网路由", d.web.systemRoutes))
+		if p := d.web.systemPlan; p != nil {
+			ui.label(loginConnections, fmt.Sprintf("%s · 已接入 %d 条路由", p.coverage.mode(), len(p.routes)))
+		}
 		ui.label(loginFailures, d.web.systemDNS.summary())
 		return
 	}
@@ -322,6 +343,11 @@ func (d *loginDialog) refreshSession(now time.Time) {
 }
 
 func (d *loginDialog) disconnect() {
+	if d.system != nil && d.web != nil && d.hwnd != 0 {
+		d.showCoverage(false)
+		ui := settingsDialog{hwnd: d.hwnd}
+		user32.NewProc("ShowWindow").Call(ui.ctrl(loginCoverage), 0)
+	}
 	if d.cancel != nil {
 		d.cancel()
 		d.cancel = nil
@@ -445,7 +471,7 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				d.refreshSession(time.Now())
 				if d.system != nil {
 					windows.SetEvent(d.system.ready)
-					ui.label(loginHeading, "系统 VPN 已连接")
+					ui.label(loginHeading, d.systemHeading())
 					ui.label(formCancel, "断开")
 					user32.NewProc("ShowWindow").Call(ui.ctrl(formSave), 0)
 					user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
@@ -467,6 +493,10 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.requestClose()
 		return 1
 	case 0x111:
+		if w&0xffff == loginTarget && w>>16 == 0x300 { // EN_CHANGE
+			d.updateTarget()
+			return 1
+		}
 		if w&0xffff == loginLine && w>>16 == 1 {
 			d.chooseLine()
 			return 1
@@ -482,6 +512,8 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			return 1
 		}
 		switch w & 0xffff {
+		case loginCoverage:
+			d.showCoverage(!d.viewingCoverage)
 		case loginSystem:
 			d.launchSystem(false)
 		case loginSceneVPN:
