@@ -4,6 +4,7 @@ on:
     branches: [cindy/windows-wintun]
     paths:
       - cmd/xdial-wintun/**
+      - patches/sslcon/**
       - core/libbox/wintun_windows.go
       - .github/workflows/wintun-lab.yml
 permissions:
@@ -42,6 +43,10 @@ jobs:
           echo "$version"
           go version -m build/xdial-wintun.exe | grep -E '^[[:space:]]+(mod|build)[[:space:]]'
           sha256sum build/xdial-wintun.exe
+      - name: Edge loopback proxy and browser job membership
+        shell: bash
+        run: |
+          CGO_ENABLED=0 XDIAL_EDGE_LAB=temporary-host go test -trimpath -count=1 -v -timeout 60s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestAccountEdgeLoopbackWindows$'
       - name: Offline CLI with a temporary DPAPI profile
         shell: bash
         run: |

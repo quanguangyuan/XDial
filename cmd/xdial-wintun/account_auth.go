@@ -72,7 +72,7 @@ func connectAccount(ctx context.Context, server, user, password string) loginRes
 		auth.WebVpnCookie, session.Sess.SessionToken = "", ""
 		auth.Prof = original
 	}()
-	if err := auth.InitAuth(); err != nil {
+	if err := auth.InitAuthContext(ctx); err != nil {
 		var cert *tls.CertificateVerificationError
 		var unknown x509.UnknownAuthorityError
 		if errors.As(err, &cert) || errors.As(err, &unknown) {

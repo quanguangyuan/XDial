@@ -70,11 +70,15 @@ While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to
 
 Press F1 or click 账号 · 登录 VPN for a browser-only AnyConnect connection as a standard user. Check the gateway host and port, enter the username and password, then choose 登录并连接. A trusted certificate, successful authentication, a CSTP tunnel and a usable IPv4 DNS server are required. The client submits the password once, keeps no saved password and does not reconnect automatically. Explicit -tray-preview and the self-check cannot log in.
 
+Cancel interrupts the gateway dial, TLS handshake and initial form read, including a stalled username-only challenge. XDial waits for this attempt to release its connection before closing the dialog. Already transmitted fields cannot be recalled. There is no automatic login or retry.
+
 Keep the account dialog open. Choose 打开 Edge and enter an HTTPS URL in the new InPrivate window. Only this separate Edge instance uses the temporary loopback CONNECT proxy. The proxy checks Windows job membership and supports TCP ports 443 and 8443 via the user-space VPN bridge. Website DNS uses the gateway's IPv4 DNS inside the tunnel with no host fallback. Browser policies may block the separate profile or proxy. A connected tunnel does not establish that a specific website is reachable. Close the separate Edge window when done and choose 断开 in XDial. Disconnecting closes the proxy and tunnel without terminating Edge. Temporary browser files may remain if XDial exits before Edge.
 
 After login the account page shows tunnel duration, DNS server count, traffic, and the current browser's connection and error counts. A TCP connection does not guarantee a successful page load. Background browser traffic can contribute to those counts. No website names are displayed. Once the dedicated Edge process exits, 打开 Edge becomes available again while the VPN stays connected.
 
 The tunnel follows DNS aliases, including separate DNS answers, and tries distinct IPv4 addresses before sending any browser payload. Truncated UDP answers use TCP on the same tunnel DNS server. Disconnect waits for open proxy streams to close before releasing the bridge. TestAccountBrowserTunnel verifies a certificate-checked HTTPS response from an in-memory endpoint through the synthetic gateway, without launching a real browser.
+
+The hosted Windows Edge check uses a fresh headless browser profile and the production job and proxy settings. Its only accepted destination is a synthetic .test hostname handled by an in-memory TLS peer. It stops at ClientHello without trusting a new certificate. This checks Edge admission and forwarding separately from the certificate-checked HTTPS tunnel test. A runner without Edge reports a skip.
 
 F1 does not install a driver, change system DNS, routes or proxy settings, capture existing windows or apply scene rules. The Wintun single-host dial below is a separate operation.
 

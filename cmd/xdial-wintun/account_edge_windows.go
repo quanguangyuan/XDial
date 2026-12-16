@@ -118,7 +118,8 @@ func openTunnelEdge(route webRoute) (*edgeSession, error) {
 		stop()
 		return nil, err
 	}
-	h, err := launchJob(job, []string{exe, "--user-data-dir=" + dir, "--inprivate", "--no-first-run", "--disable-background-networking", "--disable-quic", "--proxy-server=http://" + proxy.listener.Addr().String(), "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"})
+	args := edgeTunnelArgs(exe, dir, proxy.listener.Addr().String())
+	h, err := launchJob(job, append(args, "about:blank"))
 	if err != nil {
 		os.Remove(dir)
 		stop()
@@ -133,4 +134,11 @@ func openTunnelEdge(route webRoute) (*edgeSession, error) {
 		}
 	}()
 	return &edgeSession{proxy: proxy, exited: exited, stop: stop}, nil
+}
+
+// Use the same isolated profile and explicit proxy in the hosted smoke test.
+func edgeTunnelArgs(exe, dir, proxy string) []string {
+	return []string{exe, "--user-data-dir=" + dir, "--inprivate", "--no-first-run",
+		"--disable-background-networking", "--disable-quic", "--proxy-server=http://" + proxy,
+		"--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"}
 }
