@@ -35,6 +35,9 @@ const (
 	prefsRemovedTitle
 	prefsRemovedRanges
 	prefsFindScenes
+	prefsVPNTitle
+	prefsDirectTitle
+	prefsDirectRanges
 )
 
 func settingsTemplate() []uint16 {

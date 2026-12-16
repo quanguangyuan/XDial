@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,6 +13,7 @@ type sceneCheckDialog struct {
 	sceneComparison
 	settings      bool
 	initialTarget string
+	ranges        *sceneRanges
 }
 
 func (d *loginDialog) enableSceneButtons() {
@@ -134,9 +134,11 @@ func (check *sceneCheckDialog) template() []uint16 {
 			b.item(0x82, prefsCurrentResult, 0x80, 14, 139, 272, 30, "")
 		}
 	}
-	b.item(0x82, 0xffff, 0x80, 14, 105+extra, 272, 14, fmt.Sprintf("所选场景候选网段（%d）", len(check.selected.program.prefixes)))
-	b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 120+extra, 272, 58, "")
-	b.item(0x82, 0xffff, 0x80, 14, 184+extra, 272, 29, "仅检查打开时的配置，不发起连接或探测。实际范围还受网关和本机路由限制。")
+	b.item(0x82, prefsVPNTitle, 0x80, 14, 105+extra, 133, 14, "")
+	b.item(0x81, loginPrefixes, tab|0x00a00844, 14, 120+extra, 133, 58, "")
+	b.item(0x82, prefsDirectTitle, 0x80, 153, 105+extra, 133, 14, "")
+	b.item(0x81, prefsDirectRanges, tab|0x00a00844, 153, 120+extra, 133, 58, "")
+	b.item(0x82, 0xffff, 0x80, 14, 184+extra, 272, 29, "以上两列仅显示所选场景的私网分流。实际范围还受网关和本机路由限制。")
 	if check.changes != nil {
 		b.item(0x82, 0xffff, 0x11, 297, 10, 1, 257, "")
 		b.item(0x82, 0xffff, 0x80, 309, 10, 147, 14, "VPN 候选变化 · 相对当前场景")
@@ -152,6 +154,11 @@ func (check *sceneCheckDialog) template() []uint16 {
 
 func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
 	ui.label(loginTargetResult, check.selected.program.explain(input))
+	view := check.ranges.view(input)
+	ui.label(prefsVPNTitle, view.vpnTitle)
+	ui.label(loginPrefixes, view.vpn)
+	ui.label(prefsDirectTitle, view.directTitle)
+	ui.label(prefsDirectRanges, view.direct)
 	if check.current.program != nil {
 		ui.label(prefsCurrentResult, check.current.program.explain(input))
 	}
@@ -179,11 +186,13 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	ui := settingsDialog{hwnd: hwnd}
 	if msg == 0x110 {
 		check.hwnd = hwnd
-		list := prefixList(check.selected.program.prefixes)
-		if list == "" {
-			list = "所选场景没有分配给此 VPN 的私网 IPv4 网段。"
+		ranges, err := check.selected.program.ranges()
+		if err != nil {
+			ui.label(loginTargetResult, err.Error())
+			ui.enable(loginTarget, false)
+			return 1
 		}
-		ui.label(loginPrefixes, list)
+		check.ranges = ranges
 		ui.send(loginTarget, 0xc5, 64, 0)
 		if check.initialTarget != "" {
 			ui.label(loginTarget, check.initialTarget)
@@ -198,7 +207,7 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	case 0x111:
 		switch w & 0xffff {
 		case loginTarget:
-			if w>>16 == 0x300 {
+			if w>>16 == 0x300 && check.ranges != nil {
 				input, ok := formText(ui.ctrl(loginTarget))
 				if !ok {
 					input = ""

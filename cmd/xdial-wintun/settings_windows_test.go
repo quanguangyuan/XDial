@@ -144,7 +144,7 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
 		t.Fatal("wrong child or login controls")
 	}
-	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges} {
+	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges, loginPrefixes, prefsDirectRanges} {
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
 		if style&0x800 == 0 {
 			t.Fatal("editable comparison", id)
@@ -164,13 +164,13 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 			}
 		}
 	}
-	for id, want := range map[uintptr]string{prefsRemovedRanges: "无", loginTargetResult: pair.selected.program.explain("10.1.2.3"), prefsCurrentResult: pair.current.program.explain("10.1.2.3"), loginPrefixes: prefixList(pair.selected.program.prefixes), formCancel: "返回设置"} {
+	for id, want := range map[uintptr]string{prefsRemovedRanges: "无", loginTargetResult: pair.selected.program.explain("10.1.2.3"), prefsCurrentResult: pair.current.program.explain("10.1.2.3"), loginPrefixes: "10.1.2.3/32", prefsDirectRanges: "无", formCancel: "返回设置"} {
 		if v, ok := formText(ui.ctrl(id)); !ok || v != want {
 			t.Fatal("wrong scene comparison", id, v)
 		}
 	}
 	ui.label(loginTarget, "10.1.2.0/23")
-	for id, want := range map[uintptr]string{loginTargetResult: "VPN 候选 256 / 512", prefsCurrentResult: "VPN 候选 0 / 512"} {
+	for id, want := range map[uintptr]string{loginTargetResult: "VPN 候选 256 / 512", prefsCurrentResult: "VPN 候选 0 / 512", loginPrefixes: "10.1.2.0/24", prefsDirectRanges: "10.1.3.0/24", prefsVPNTitle: "VPN 候选 · 256 个地址", prefsDirectTitle: "直连 · 256 个地址"} {
 		if v, ok := formText(ui.ctrl(id)); !ok || !strings.Contains(v, want) {
 			t.Fatal("wrong CIDR comparison", id, v)
 		}

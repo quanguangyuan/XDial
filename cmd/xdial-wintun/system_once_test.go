@@ -61,6 +61,15 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if err != nil || pair.changes == nil || pair.changes.view("").added != target.String() || pair.changes.view("").removed != other.String() {
 		t.Fatal("review differs from preview", err)
 	}
+	ranges, err := pair.selected.program.ranges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := ranges.view("10.253.255.240/29")
+	if v.vpn != target.String() || v.direct != "10.253.255.240/32\r\n10.253.255.242/31\r\n10.253.255.244/30" || v.directTitle != "直连 · 7 个地址" {
+		t.Fatal("wrong scoped split", v)
+	}
+	t.Log("F10 selected scene preview verified one VPN and seven direct addresses")
 	if !c.automatic || before != c.systemSelection(false) || before.line != "one" || c.checkSnapshot(lib) != nil {
 		t.Fatal("changed saved scenario")
 	}

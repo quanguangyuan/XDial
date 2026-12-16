@@ -44,6 +44,19 @@ func checkHiddenSceneQuery(t *testing.T, d *loginDialog, c catalog, instance win
 				t.Fatal("wrong lookup", v)
 			}
 		}
+		for _, tc := range []struct{ input, vpn, direct string }{
+			{"10.1.2.0/24", "无", "10.1.2.0/24"},
+			{"10.1.2.3/24", "", ""},
+			{"172.16.0.1", "172.16.0.1/32", "无"},
+			{"", prefixList(plan.prefixes), "10.0.0.0/8"},
+		} {
+			ui.label(loginTarget, tc.input)
+			for id, want := range map[uintptr]string{loginPrefixes: tc.vpn, prefsDirectRanges: tc.direct} {
+				if got, ok := formText(ui.ctrl(id)); !ok || got != want {
+					t.Fatal("wrong scene partition", tc.input, got)
+				}
+			}
+		}
 		sceneCheckProc(h, 0x111, formSave, 0)
 		loginProc(owner.hwnd, 0x111, formSave, 0)
 		if d.pending != nil || d.child != nil || d.web != nil || d.finished {
