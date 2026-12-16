@@ -328,3 +328,61 @@ func TestMappingBrowserResourceNumbers(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+
+func mappingSourceFixture(t *testing.T) (catalog, string) {
+	t.Helper()
+	lib := editTestApply(t, routeFixture(t), catalogEdit{op: "defaultOutlet", id: "a", previousLineID: "direct", lineID: "free"})
+	for _, rule := range []string{"one", "two"} {
+		lib = editTestApply(t, lib, catalogEdit{op: "addBinding", id: "a", ruleID: rule, lineID: "free"})
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, lib
+}
+
+func TestMappingBrowserVPNSourceFilter(t *testing.T) {
+	c, lib := mappingSourceFixture(t)
+	all := c.mappingChoices("a", nil)
+	for query, want := range map[string]int{"单目标=来源": 1, "单目标=可拨 规则=#1": 1, "单目标=重复": 2, "#2 单目标=来源": 0, "单目标=不可拨": 0, "单目标=未知": 0, "单目标=来源 单目标=重复": 0} {
+		got := c.filterMappings("a", all, query)
+		if want == 0 && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].ordinal != want {
+			t.Fatal(query, got)
+		}
+	}
+	if rows := c.filterMappings("a", all[1:], "单目标=来源"); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	for i, l := range c.lines {
+		if l.id == "free" {
+			c.lines[i].insecure = true
+		}
+	}
+	if rows := c.filterMappings("a", all, "单目标=不可拨"); len(rows) != 1 || rows[0].ordinal != 1 {
+		t.Fatal(rows)
+	}
+	for _, rule := range []string{"one", "two"} {
+		lib = editTestApply(t, lib, catalogEdit{op: "removeBinding", id: "a", index: 0, ruleID: rule, lineID: "free"})
+		after, err := projectLibrary(lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := after.savedVPN(after.scene("a"))
+		if v.lineID != "free" {
+			t.Fatal(v)
+		}
+		if rule == "one" && (v.mapping != 1 || v.ruleID != "two") {
+			t.Fatal(v)
+		}
+		if rule == "two" && (v.mapping != 0 || after.vpnOrigin(v) != "默认出口") {
+			t.Fatal(v)
+		}
+	}
+	if rows := c.filterMappings("b", c.mappingChoices("b", nil), "单目标=来源"); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+}

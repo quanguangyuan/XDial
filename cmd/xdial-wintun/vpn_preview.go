@@ -27,6 +27,19 @@ func locateVPN(id string, bindings []config.RuleBinding) vpnChoice {
 	return vpnChoice{lineID: id}
 }
 
+// Use the worker's projected choice and the full scene order, never the
+// filtered list. A later reference to the same line does not take over.
+func (c catalog) savedVPN(sc sceneRow) vpnChoice {
+	if sc.vpnID != "" {
+		for i, b := range c.mappings[sc.id].bindings {
+			if b.line == sc.vpnID {
+				return vpnChoice{lineID: sc.vpnID, ruleID: b.rule, mapping: i + 1}
+			}
+		}
+	}
+	return vpnChoice{lineID: sc.vpnID}
+}
+
 func (c catalog) vpnOrigin(v vpnChoice) string {
 	if v.lineID == "" {
 		return "无"
@@ -84,7 +97,7 @@ func (c catalog) projectVPNChange(e catalogEdit) (vpnChange, bool) {
 		s.Bindings = append(s.Bindings, config.RuleBinding{RuleSetID: b.rule, LineID: b.line})
 	}
 	// Capture before applying moves or deletions, which reuse the backing slice.
-	change := vpnChange{before: locateVPN(sc.vpnID, s.Bindings)}
+	change := vpnChange{before: c.savedVPN(sc)}
 	switch e.op {
 	case "newGroupOutlet":
 		s.DefaultLineID = ""

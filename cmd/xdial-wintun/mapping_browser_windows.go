@@ -7,7 +7,7 @@ import (
 
 func mappingFilterSearch(query string) string {
 	fields := []formField{{Label: "编号、关键词或筛选条件", Value: query}}
-	if actionForm(tray.hwnd, "筛选已有映射", "如 #1,3 规则=#2 出口=#4 条件=有。规则用 F8 编号，出口用 F3 编号，条件可填有、无或数量。", fields, "筛选") {
+	if actionForm(tray.hwnd, "筛选已有映射", "如 #1,3 规则=#2 出口=#4 条件=有。单目标=来源 可定位 VPN 映射，也可填重复、可拨或不可拨。", fields, "筛选") {
 		return strings.TrimSpace(fields[0].Value)
 	}
 	return query
@@ -33,6 +33,11 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && sample == previewOnly()
 	}
 	locked = locked || !tray.canStart()
+	source := c.savedVPN(c.scene(sceneID))
+	title += " · 单目标 VPN · " + c.vpnOrigin(source)
+	if source.lineID != "" && !c.line(source.lineID).usable() {
+		title += "（不可拨）"
+	}
 	for current() {
 		rows := c.filterMappings(sceneID, all, query)
 		items := []menuItem{
@@ -47,7 +52,11 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, title str
 		}
 		start := len(items)
 		for _, r := range rows {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, r.label)})
+			label := r.label
+			if source.mapping != 0 && r.ordinal == source.mapping {
+				label = "【单目标来源】" + label
+			}
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s", r.ordinal, label)})
 		}
 		if len(rows) == 0 {
 			empty := "没有匹配的映射"

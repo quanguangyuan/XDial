@@ -13,7 +13,9 @@ func (c catalog) filterMappings(sceneID string, all []memberChoice, query string
 	}
 	bindings := c.mappings[sceneID].bindings
 	rules, lines := c.mappingNumbers()
-	return filterCatalogRows(all, query, []string{"规则", "出口", "条件"}, func(row memberChoice, key, value string) bool {
+	source := c.savedVPN(c.scene(sceneID))
+	usable := source.lineID != "" && c.line(source.lineID).usable()
+	return filterCatalogRows(all, query, []string{"规则", "出口", "条件", "单目标"}, func(row memberChoice, key, value string) bool {
 		if value == "" || row.ordinal < 1 || row.ordinal > len(bindings) {
 			return false
 		}
@@ -22,6 +24,14 @@ func (c catalog) filterMappings(sceneID string, all []memberChoice, query string
 			return false
 		}
 		switch key {
+		case "单目标":
+			if source.mapping == 0 || b.line != source.lineID {
+				return false
+			}
+			if value == "重复" {
+				return row.ordinal > source.mapping
+			}
+			return row.ordinal == source.mapping && (value == "来源" || value == "可拨" && usable || value == "不可拨" && !usable)
 		case "规则":
 			return rules[b.rule] == value
 		case "出口":

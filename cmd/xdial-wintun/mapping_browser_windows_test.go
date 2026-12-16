@@ -1002,3 +1002,41 @@ func TestMappingBrowserNumbersWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestMappingBrowserVPNSourceWindows(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	c, _ := mappingSourceFixture(t)
+	for i, l := range c.lines {
+		if l.id == "free" {
+			c.lines[i].insecure = true
+		}
+	}
+	tray.catalog = c
+	tray.phase = trayIdle
+	tray.quitting = false
+	all := c.mappingChoices("a", nil)
+	step := 0
+	idx := chooseMapping(c, "a", all, "test", true, true, func(items []menuItem) int {
+		step++
+		if !strings.Contains(items[0].title, "F6 第 1 条映射 · F8 #1（不可拨）") {
+			t.Fatal(items[0])
+		}
+		switch step {
+		case 1:
+			if len(items) != 10 || !strings.Contains(items[8].title, "【单目标来源】") || strings.Contains(items[9].title, "【单目标来源】") {
+				t.Fatal(items)
+			}
+			return 1
+		case 2:
+			if len(items) != 9 || !strings.HasPrefix(items[8].title, "2.") || strings.Contains(items[8].title, "【单目标来源】") {
+				t.Fatal(items)
+			}
+			return 8
+		}
+		return -1
+	}, func(string) string { return "单目标=重复" })
+	if idx != 1 || step != 2 || strings.Contains(all[0].label, "【单目标来源】") {
+		t.Fatal(idx, step, all)
+	}
+}
