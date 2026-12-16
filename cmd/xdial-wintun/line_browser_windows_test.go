@@ -1249,3 +1249,57 @@ func TestTrayLineBrowserPageReturn(t *testing.T) {
 		t.Fatal(created, step)
 	}
 }
+
+func TestTrayLineBrowserVPNIdentity(t *testing.T) {
+	saved := tray
+	defer func() { tray = saved }()
+	lib, c, row := duplicateVPNFixture(t)
+	tray.catalog, tray.phase, tray.quitting, tray.previewLocked = c, trayIdle, false, false
+	l := c.lines[row.ordinal-1]
+	step := 0
+	browseLines(c, false, func(items []menuItem) int {
+		step++
+		switch step {
+		case 1:
+			return 1
+		case 2:
+			if !strings.Contains(items[8].title, "来源 #2") || !strings.Contains(items[9].title, "来源 #3") {
+				t.Fatal("missing numbered sources")
+			}
+			return 9
+		case 3:
+			if !strings.HasPrefix(items[0].title, l.actionLabel(row.ordinal)) || items[7].disabled {
+				t.Fatal("wrong action identity")
+			}
+		}
+		return -1
+	}, func(string) string { return "协议=vpn Free" }, nil)
+	if step != 4 {
+		t.Fatal(step)
+	}
+	form := func(_ uintptr, title, hint string, fields []formField) bool {
+		if !strings.Contains(title, "F3 #") || len(fields) != 4 || !fields[3].ReadOnly || fields[3].Value != l.actionLabel(row.ordinal) || fields[1].ReadOnly != l.protected {
+			t.Fatal("wrong editor identity or protection")
+		}
+		fields[0].Value = "Renamed"
+		return true
+	}
+	reject := func(catalogEdit) error { t.Fatal("unexpected save"); return nil }
+	showVPNForm(l, row.ordinal-1, form, reject)
+	dir := tray.options.dir
+	showVPNForm(l, row.ordinal, func(w uintptr, title, hint string, fields []formField) bool {
+		tray.options.dir = "changed"
+		return form(w, title, hint, fields)
+	}, reject)
+	tray.options.dir = dir
+	l.protected = true
+	tray.catalog.lines[row.ordinal-1] = l
+	if !lineActions(l, false)[7].disabled {
+		t.Fatal("protected removal enabled")
+	}
+	showVPNForm(l, row.ordinal, form, func(e catalogEdit) error { lib = editTestApply(t, lib, e); return nil })
+	p := editTestProfile(t, lib)
+	if p.FindLine(row.id).Name != "Renamed" || p.FindLine("free").Name != "Free" {
+		t.Fatal("wrong line edited")
+	}
+}

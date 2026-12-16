@@ -26,7 +26,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		switch choice.action {
 		case "new":
 			if tray.canStart() {
-				showVPNForm(lineRow{})
+				showVPNForm(lineRow{}, 0, editForm, applyChange)
 			}
 			return
 		case "all":
@@ -48,6 +48,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		row := choice.row
 		l := c.lines[row.ordinal-1]
 		actions := lineActions(l, locked)
+		actions[0].title = l.actionLabel(row.ordinal) + " · " + actions[0].title
 		batchIndex := len(actions)
 		if !locked && l.canStartScene() {
 			actions = append(actions, menuItem{title: "批量设置场景默认出口…"})
@@ -132,7 +133,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 					addLineToGroup(c, row, menu, groupSearch, func(body string) bool { return message("加入线路组", body, 0x134) }, changeOnce)
 				}
 			} else if tray.canStart() {
-				showVPNForm(l)
+				showVPNForm(l, row.ordinal, editForm, applyChange)
 			}
 			return
 		case 9:
@@ -156,8 +157,8 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				}
 				return
 			}
-			if tray.canStart() && message("删除线路", "确定删除未使用的线路“"+l.label()+"”？", 0x134) && tray.catalog.revision == c.revision {
-				changeOnce(catalogEdit{op: "removeVPN", id: l.id})
+			writable := func() bool { return !locked && current() && tray.canStart() && (!tray.previewLocked || sample) }
+			if c.reviewVPNRemoval(row, writable, func(body string) bool { return message("删除线路", body, 0x134) }, changeOnce) {
 				return
 			}
 		}
@@ -173,7 +174,11 @@ func lineActions(l lineRow, locked bool) []menuItem {
 	if memberType(l.kind) {
 		items = append(items, menuItem{title: "加入已有线路组…", disabled: !l.canStartScene()}, menuItem{title: "设为所在组的固定出口…", disabled: !l.canStartScene()}, menuItem{title: "用此线路替换组成员…", disabled: !l.canStartScene()}, menuItem{title: "从所在组移除…"})
 	} else if l.kind == "vpn" && !l.remote {
-		items = append(items, menuItem{title: "编辑 VPN 线路…"}, menuItem{title: "删除线路…", disabled: l.refs > 0 || l.protected})
+		remove := menuItem{title: "删除线路…"}
+		if reason := l.removalBlock(); reason != "" {
+			remove = menuItem{title: "无法删除（" + reason + "）", disabled: true}
+		}
+		items = append(items, menuItem{title: "编辑 VPN 线路…"}, remove)
 	}
 	return items
 }

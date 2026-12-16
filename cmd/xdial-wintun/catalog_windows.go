@@ -198,26 +198,35 @@ func catalogMenu(lines bool) {
 		reviewSceneRemoval(c, choice.scene.id, func(body string) bool { return message("删除场景", body, 0x134) }, changeOnce)
 	}
 }
-func showVPNForm(l lineRow) {
+func showVPNForm(l lineRow, ordinal int, form func(uintptr, string, string, []formField) bool, save func(catalogEdit) error) {
 	title := "编辑 VPN 线路"
 	hint := "仅支持主机名或 IPv4，可附端口。每次登录手动输入账号。"
 	disabled := 0
 	if l.id == "" {
 		title = "新增 VPN 线路"
-	} else if !l.enabled {
-		disabled = 1
+	} else {
+		if l.kind != "vpn" || l.remote || ordinal < 1 || ordinal > len(tray.catalog.lines) || tray.catalog.lines[ordinal-1] != l {
+			return
+		}
+		title += fmt.Sprintf(" · F3 #%d", ordinal)
+		if !l.enabled {
+			disabled = 1
+		}
 	}
 	if l.protected {
 		hint = "线路已有账号，服务器地址只读。要更换地址，请新增线路。"
 	}
 	fields := []formField{{Label: "线路名称", Value: l.name}, {Label: "服务器", Value: l.server, ReadOnly: l.protected}, {Label: "状态", Choices: []string{"启用", "停用"}, Selected: disabled}}
+	if l.id != "" {
+		fields = append(fields, formField{Label: "原线路与来源（只读）", Value: l.actionLabel(ordinal), ReadOnly: true})
+	}
 	resourceForm(catalogEdit{op: "vpn", id: l.id}, title, hint, fields, func(e *catalogEdit, fields []formField) bool {
 		if fields[2].Selected < 0 {
 			return false
 		}
 		e.name, e.server, e.enabled = fields[0].Value, fields[1].Value, fields[2].Selected == 0
 		return true
-	}, editForm, applyChange, showError)
+	}, form, save, showError)
 }
 func showSceneForm(sc sceneRow) {
 	c := tray.catalog

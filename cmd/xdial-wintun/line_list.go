@@ -69,7 +69,11 @@ func (b *lineList) choose(c catalog, locked bool, current func() bool, menu func
 		start := len(items)
 		page := rows[b.offset:min(b.offset+linePageSize, len(rows))]
 		for _, row := range page {
-			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处直接引用", row.ordinal, row.label, len(c.lineUses[row.id])), checked: selected != "" && row.id == selected})
+			l := c.lines[row.ordinal-1]
+			if l.sourceOrdinal > 0 {
+				l.source = l.sourceLabel()
+			}
+			items = append(items, menuItem{title: fmt.Sprintf("%d. %s · %d 处直接引用", row.ordinal, l.label(), len(c.lineUses[row.id])), checked: selected != "" && row.id == selected})
 		}
 		if len(rows) == 0 {
 			items = append(items, menuItem{title: "没有匹配的线路", disabled: true})
@@ -115,4 +119,49 @@ func (b *lineList) choose(c catalog, locked bool, current func() bool, menu func
 		}
 	}
 	return lineSelection{}
+}
+
+// Number the owner in the complete source list, including subscriptions. The
+// editing source and the position in a filtered list can both be different.
+func (l lineRow) sourceLabel() string {
+	if l.sourceOrdinal == 0 {
+		return l.source
+	}
+	return fmt.Sprintf("来源 #%d · %s", l.sourceOrdinal, previewLabel(l.source))
+}
+
+func (l lineRow) actionLabel(ordinal int) string {
+	text := fmt.Sprintf("F3 #%d", ordinal)
+	if owner := l.sourceLabel(); owner != "" {
+		text += " · " + owner
+	}
+	return text + " · " + previewLabel(l.name)
+}
+
+func (l lineRow) removalBlock() string {
+	switch {
+	case l.remote || l.kind != "vpn" || l.id == "" || l.id == "direct":
+		return "只读"
+	case l.refs != 0:
+		return "仍有引用"
+	case l.protected:
+		return "已有账号"
+	}
+	return ""
+}
+
+func (c catalog) reviewVPNRemoval(row memberChoice, current func() bool, confirm func(string) bool, save func(catalogEdit)) bool {
+	if row.ordinal < 1 || row.ordinal > len(c.lines) || !current() {
+		return false
+	}
+	l := c.lines[row.ordinal-1]
+	if l.id != row.id || l.removalBlock() != "" {
+		return false
+	}
+	body := l.actionLabel(row.ordinal) + "\n\n这条 VPN 线路没有直接引用。确定删除吗？"
+	if !confirm(body) || !current() {
+		return false
+	}
+	save(catalogEdit{op: "removeVPN", id: l.id})
+	return true
 }

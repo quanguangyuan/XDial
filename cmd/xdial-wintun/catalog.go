@@ -19,7 +19,7 @@ type lineRow struct {
 	id, name, source, server                         string
 	kind                                             config.LineType
 	enabled, insecure, protected, remote, emptyGroup bool
-	refs                                             int
+	refs, sourceOrdinal                              int
 }
 type sceneRow struct {
 	subscriptionDefault        bool
@@ -118,10 +118,14 @@ func projectLibrary(lib string) (catalog, error) {
 	if e != nil || json.Unmarshal([]byte(summary), &doc) != nil {
 		return catalog{}, errLibrary
 	}
-	owners := map[string]sourceRow{}
+	type numberedSource struct {
+		sourceRow
+		ordinal int
+	}
+	owners := map[string]numberedSource{}
 	for i, v := range doc.Sources {
 		doc.Sources[i].Name = safeLabel(v.Name)
-		owners[v.ID] = v
+		owners[v.ID] = numberedSource{doc.Sources[i], i + 1}
 	}
 	c := catalog{sources: doc.Sources, editorID: doc.Editing, active: p.ActiveScenarioID, revision: sha256.Sum256([]byte(lib)), editor: safeLabel(owners[doc.Editing].Name), remoteEditor: owners[doc.Editing].Remote}
 	var src editSources
@@ -150,7 +154,7 @@ func projectLibrary(lib string) (catalog, error) {
 			ownerID = src.GroupSources[l.ID].ProfileID
 		}
 		if owner, ok := owners[ownerID]; ok && ownerID != "" {
-			row.source = safeLabel(owner.Name)
+			row.source, row.sourceOrdinal = owner.Name, owner.ordinal
 			row.remote = owner.Remote
 		}
 		if l.Type == config.LineTypeVPN && validVPNServer(l.VPNServer) {

@@ -122,3 +122,53 @@ func TestLineListBatchScope(t *testing.T) {
 		t.Fatal("stale choice")
 	}
 }
+
+func duplicateVPNFixture(t *testing.T) (string, catalog, memberChoice) {
+	t.Helper()
+	lib := strings.Replace(editFixture, "\"profiles\":[", "\"profiles\":["+editRemote+",", 1)
+	lib = editTestApply(t, lib, catalogEdit{op: "createSource", id: "local", index: 2, name: "Local"})
+	lib = editTestApply(t, lib, catalogEdit{op: "vpn", name: "Free", server: "duplicate.invalid", enabled: true})
+	lib = editTestApply(t, lib, catalogEdit{op: "selectSource", id: "local", index: 1})
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := c.filterLines(c.lineChoices(), "协议=vpn Free")
+	if len(rows) != 2 || c.line(rows[0].id).sourceOrdinal != 2 || c.line(rows[1].id).sourceOrdinal != 3 {
+		t.Fatal("wrong owners")
+	}
+	return lib, c, rows[1]
+}
+
+func TestLineListReviewVPNRemoval(t *testing.T) {
+	lib, c, row := duplicateVPNFixture(t)
+	want := fmt.Sprintf("F3 #%d · 来源 #3 · Local · Free", row.ordinal)
+	current := true
+	valid := func() bool { return current }
+	reject := func(catalogEdit) { t.Fatal("unexpected save") }
+	never := func(string) bool { t.Fatal("unexpected confirmation"); return false }
+	c.reviewVPNRemoval(memberChoice{id: "free", ordinal: row.ordinal}, valid, never, reject)
+	c.reviewVPNRemoval(row, valid, func(string) bool { return false }, reject)
+	c.reviewVPNRemoval(row, valid, func(string) bool { current = false; return true }, reject)
+	c.reviewVPNRemoval(row, valid, never, reject)
+	current = true
+	line := &c.lines[row.ordinal-1]
+	original := *line
+	for _, change := range []func(){func() { line.refs = 1 }, func() { line.protected = true }, func() { line.remote = true }, func() { line.kind = "direct" }} {
+		change()
+		c.reviewVPNRemoval(row, valid, never, reject)
+		*line = original
+	}
+	if !c.reviewVPNRemoval(row, valid, func(body string) bool {
+		if !strings.HasPrefix(body, want+"\n") || strings.Contains(body, ".invalid") || strings.Contains(body, row.id) {
+			t.Fatal("wrong removal identity")
+		}
+		return true
+	}, func(e catalogEdit) { lib = editTestApply(t, lib, e) }) {
+		t.Fatal("removal blocked")
+	}
+	p := editTestProfile(t, lib)
+	if p.FindLine(row.id) != nil || p.FindLine("free") == nil || p.FindLine("free").VPNServer != "one.invalid" {
+		t.Fatal("wrong line removed")
+	}
+}
