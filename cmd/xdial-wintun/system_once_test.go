@@ -49,6 +49,14 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if rows, _, _ := search.filter(c, scenes, "ip=10.253.255.240/29", read); len(rows) != 1 || rows[0].ordinal != 2 {
 		t.Fatal("line filter included the saved VPN")
 	}
+	both := "ip=" + target.Addr().String() + "," + other.Addr().String()
+	if rows, _, _ := search.filter(c, scenes, both+" 覆盖=全部", read); len(rows) != 0 {
+		t.Fatal("partial match accepted as full")
+	}
+	if rows, _, _ := search.filter(c, scenes, both, read); len(rows) != 1 || rows[0].ordinal != 2 {
+		t.Fatal("lost partial match")
+	}
+	t.Log("F10 multi-target search distinguished partial and full coverage")
 	rows, input, _ := search.filter(c, scenes, "ip="+target.Addr().String(), read)
 	if len(rows) != 1 || rows[0].ordinal != 2 || input != target.Addr().String() {
 		t.Fatal("missing alternate row")

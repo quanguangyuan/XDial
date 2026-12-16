@@ -169,6 +169,12 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 			t.Fatal("wrong scene comparison", id, v)
 		}
 	}
+	ui.label(loginTarget, "10.1.2.3,10.1.3.1,172.16.0.1")
+	for id, want := range map[uintptr]string{loginPrefixes: "10.1.2.3/32\r\n172.16.0.1/32", prefsDirectRanges: "10.1.3.1/32", prefsAddedRanges: "10.1.2.3/32", prefsRemovedRanges: "无"} {
+		if got, ok := formText(ui.ctrl(id)); !ok || got != want {
+			t.Fatal("wrong multiple targets", id, got)
+		}
+	}
 	ui.label(loginTarget, "10.1.2.0/23")
 	for id, want := range map[uintptr]string{loginTargetResult: "VPN 候选 256 / 512", prefsCurrentResult: "VPN 候选 0 / 512", loginPrefixes: "10.1.2.0/24", prefsDirectRanges: "10.1.3.0/24", prefsVPNTitle: "VPN 候选 · 256 个地址", prefsDirectTitle: "直连 · 256 个地址"} {
 		if v, ok := formText(ui.ctrl(id)); !ok || !strings.Contains(v, want) {
@@ -365,7 +371,7 @@ func checkHiddenFindScenes(t *testing.T, s *settingsDialog) {
 	tray.catalog, tray.phase, tray.options.dir, tray.sample = c, trayOnline, "", lib
 	s.page = settingsLines
 	s.queries[settingsLines] = "#3"
-	s.queries[settingsScenes] = "ip=172.16.0.1"
+	s.queries[settingsScenes] = "ip=172.16.0.1,10.1.2.3"
 	s.busy = true
 	defer func() { s.busy = false }()
 	s.refresh()
@@ -373,10 +379,10 @@ func checkHiddenFindScenes(t *testing.T, s *settingsDialog) {
 		t.Fatal("read-only line lookup disabled")
 	}
 	s.findLineScenes()
-	if s.page != settingsScenes || s.send(prefsNav, 0x188, 0, 0) != int(settingsScenes) || s.sceneTarget != "172.16.0.1" || len(s.rows) != 1 || s.rows[0].ordinal != 2 {
+	if s.page != settingsScenes || s.send(prefsNav, 0x188, 0, 0) != int(settingsScenes) || s.sceneTarget != "172.16.0.1,10.1.2.3" || len(s.rows) != 1 || s.rows[0].ordinal != 2 {
 		t.Fatal("line lookup lost target or identity")
 	}
-	for id, want := range map[uintptr]string{prefsHeading: "场景 · F3 #3", prefsFindScenes: "全部线路", prefsSearch: "ip=172.16.0.1"} {
+	for id, want := range map[uintptr]string{prefsHeading: "场景 · F3 #3", prefsFindScenes: "全部线路", prefsSearch: "ip=172.16.0.1,10.1.2.3"} {
 		if v, ok := formText(s.ctrl(id)); !ok || v != want {
 			t.Fatal(id, v)
 		}

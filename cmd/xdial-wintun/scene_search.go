@@ -65,34 +65,40 @@ func (s *sceneSearch) filter(c catalog, all []memberChoice, query string, read f
 			return nil, "", "线路已变化，请重新选择线路。"
 		}
 	}
-	var terms []string
-	var target netip.Prefix
+	var terms, values []string
+	fullOnly := false
 	for _, term := range strings.Fields(query) {
+		if term == "覆盖=全部" {
+			fullOnly = true
+			continue
+		}
 		key, value, ok := strings.Cut(term, "=")
 		if !ok || (key != "目标" && !strings.EqualFold(key, "ip")) {
 			terms = append(terms, term)
 			continue
 		}
-		if target.IsValid() {
-			return nil, "", "请只填写一个目标。"
+		if value == "" {
+			return nil, "", "请填写私网 IPv4 或网段。"
 		}
-		input = value
-		if !strings.Contains(value, "/") {
-			value += "/32"
-		}
-		target, hint = queryPrefix(value)
-		if hint != "" {
-			return nil, "", hint
-		}
+		values = append(values, value)
+	}
+	input = strings.Join(values, ",")
+	targets, hint := parseSceneTargets(input)
+	if hint != "" {
+		return nil, "", hint
+	}
+	if fullOnly && targets.total == 0 {
+		return nil, "", "请先输入 ip= 地址或网段。"
 	}
 	rows = filterNumberedRows(all, strings.Join(terms, " "), nil, false)
-	if (!target.IsValid() && !limited) || len(rows) == 0 {
+	if (targets.total == 0 && !limited) || len(rows) == 0 {
 		return rows, input, ""
 	}
 	if err := s.prepare(c, read); err != nil {
 		return nil, "", "配置已变化或不可用，请重新打开设置。"
 	}
 	matches := make([]memberChoice, 0, len(rows))
+	var partial []memberChoice
 
 	for _, row := range rows {
 		prefixes := s.ranges[row.id]
@@ -100,24 +106,42 @@ func (s *sceneSearch) filter(c catalog, all []memberChoice, query string, read f
 			if _, ok := c.settingsSelection(settingsScenes, row, false); !ok || c.scenes[row.ordinal-1].vpnID != s.line.id || len(prefixes) == 0 {
 				continue
 			}
-			if !target.IsValid() {
+			if targets.total == 0 {
 				row.label = fmt.Sprintf("%d 个候选网段 · %s", len(prefixes), row.label)
 				matches = append(matches, row)
 				continue
 			}
 		}
-		n := countInPrefix(target, prefixes)
-		if n == 0 {
+		n := targets.count(prefixes)
+		if n == 0 || (fullOnly && n != targets.total) {
 			continue
 		}
-		row.label = fmt.Sprintf("VPN 候选 %d/%d · %s", n, prefixSize(target), row.label)
+		row.label = fmt.Sprintf("VPN 候选 %d/%d · %s", n, targets.total, row.label)
+		if targets.multiple {
+			if n != targets.total {
+				row.label = "部分覆盖 · " + row.label
+				partial = append(partial, row)
+				continue
+			}
+			row.label = "全部覆盖 · " + row.label
+		}
 		matches = append(matches, row)
 	}
-	if !target.IsValid() {
+	if targets.total == 0 {
 		if len(matches) == 0 {
 			return nil, "", "此线路没有匹配的 VPN 候选场景。"
 		}
 		return matches, "", fmt.Sprintf("%d 个候选场景 · 可搜索 ip=10.1.2.3", len(matches))
+	}
+	if fullOnly && len(matches) == 0 {
+		return nil, input, "没有覆盖全部目标的 VPN 场景。"
+	}
+	if targets.multiple && len(matches)+len(partial) > 0 {
+		hint = fmt.Sprintf("全部覆盖 %d · 部分覆盖 %d", len(matches), len(partial))
+		if fullOnly {
+			hint = fmt.Sprintf("仅看全部覆盖 · %d 个场景", len(matches))
+		}
+		return append(matches, partial...), input, hint
 	}
 	if len(matches) == 0 {
 		return nil, input, "没有覆盖此目标的受支持 VPN 场景。"

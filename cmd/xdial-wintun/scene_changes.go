@@ -60,20 +60,24 @@ func sceneQuery(input string) (netip.Prefix, bool) {
 }
 
 // Clip both the displayed CIDRs and the address totals to the query.
-func describeSceneRanges(target netip.Prefix, label string, blocks []netip.Prefix) (string, string) {
+func describeSceneRanges(targets sceneTargets, label string, blocks []netip.Prefix) (string, string) {
 	var count uint64
 	var shown []netip.Prefix
-	for _, block := range blocks {
-		if target.IsValid() {
+	query := targets.blocks
+	if targets.total == 0 {
+		query = privateRanges
+	}
+	for _, target := range query {
+		for _, block := range blocks {
 			if !block.Overlaps(target) {
 				continue
 			}
 			if block.Bits() < target.Bits() {
 				block = target
 			}
+			count += prefixSize(block)
+			shown = append(shown, block)
 		}
-		count += prefixSize(block)
-		shown = append(shown, block)
 	}
 	if count == 0 {
 		return label + " · 0 个地址", "无"
@@ -95,26 +99,26 @@ func (p *sceneProgram) ranges() (*sceneRanges, error) {
 }
 
 func (r *sceneRanges) view(input string) sceneRangeView {
-	target, ok := sceneQuery(input)
-	if !ok {
+	targets, hint := parseSceneTargets(input)
+	if hint != "" {
 		return sceneRangeView{}
 	}
 	var v sceneRangeView
-	v.vpnTitle, v.vpn = describeSceneRanges(target, "VPN 候选", r.vpn)
-	v.directTitle, v.direct = describeSceneRanges(target, "直连", r.direct)
+	v.vpnTitle, v.vpn = describeSceneRanges(targets, "VPN 候选", r.vpn)
+	v.directTitle, v.direct = describeSceneRanges(targets, "直连", r.direct)
 	return v
 }
 
 func (changes *sceneChanges) view(input string) sceneChangeView {
-	target, ok := sceneQuery(input)
-	if !ok {
+	targets, hint := parseSceneTargets(input)
+	if hint != "" {
 		return sceneChangeView{scope: "请填写有效的私网地址或网段。"}
 	}
 	v := sceneChangeView{scope: "全部私网 · 输入地址或网段可筛选"}
-	if target.IsValid() {
+	if targets.total > 0 {
 		v.scope = "仅看输入范围 · 清空可查看全部"
 	}
-	v.addedTitle, v.added = describeSceneRanges(target, "新增", changes.added)
-	v.removedTitle, v.removed = describeSceneRanges(target, "移出", changes.removed)
+	v.addedTitle, v.added = describeSceneRanges(targets, "新增", changes.added)
+	v.removedTitle, v.removed = describeSceneRanges(targets, "移出", changes.removed)
 	return v
 }

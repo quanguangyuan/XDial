@@ -193,7 +193,7 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			return 1
 		}
 		check.ranges = ranges
-		ui.send(loginTarget, 0xc5, 64, 0)
+		ui.send(loginTarget, 0xc5, 512, 0)
 		if check.initialTarget != "" {
 			ui.label(loginTarget, check.initialTarget)
 		}
