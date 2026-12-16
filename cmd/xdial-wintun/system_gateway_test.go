@@ -75,3 +75,39 @@ func TestSystemGatewayRecord(t *testing.T) {
 		t.Fatal("unterminated record accepted")
 	}
 }
+
+func TestSystemSessionLabel(t *testing.T) {
+	c := loginTestCatalog()
+	c.lines[29].name = strings.Repeat("private", 100)
+	rows := c.accountLines(false)
+	current := rows[0].selection
+	temp := rows[2].selection
+	for _, tc := range []struct {
+		sel   systemSelection
+		count int
+		want  string
+	}{
+		{systemSelection{}, 0, "手动输入网关 · 网关范围"},
+		{current, 0, "F3 #28 · 仅沿用场景网关"},
+		{current, 512, "F2 #1 · F3 #28 · 候选 512 个私网段"},
+		{rows[1].selection, 0, "F3 #4 · 仅本次 · 网关范围"},
+		{temp, 0, "F3 #30 · 仅本次 · 网关范围"},
+		{temp, 1, ""}, {systemSelection{}, 1, ""},
+	} {
+		if got := tc.sel.sessionLabel(c, tc.count); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	c.scenes = append([]sceneRow{{id: "other", name: c.scenes[0].name}}, c.scenes...)
+	if current.sessionLabel(c, 1) != "F2 #2 · F3 #28 · 候选 1 个私网段" {
+		t.Fatal("wrong scene ordinal")
+	}
+	c.lines[29].id = "replacement"
+	if temp.sessionLabel(c, 0) != "" {
+		t.Fatal("matched a replacement gateway")
+	}
+	c.revision[0]++
+	if current.sessionLabel(c, 1) != "" {
+		t.Fatal("accepted stale catalog")
+	}
+}

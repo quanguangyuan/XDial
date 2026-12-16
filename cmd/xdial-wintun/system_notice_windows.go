@@ -43,7 +43,7 @@ func (d *loginDialog) renderNotice(n systemNotice) {
 	info, hint, action := n.detail()
 	ui.label(loginHeading, n.title(d.scoped))
 	ui.label(loginElapsed, info)
-	ui.label(loginTraffic, "")
+	ui.label(loginTraffic, d.sessionLabel)
 	ui.label(loginStatus, hint)
 	ui.label(formCancel, action)
 	ui.enable(loginReturn, n != noticeStopping && n != noticeCleanup)

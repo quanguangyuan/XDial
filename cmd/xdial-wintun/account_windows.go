@@ -46,6 +46,7 @@ type loginDialog struct {
 	child           *traySession // standard user only
 	trackingMenu    bool
 	notice          systemNotice // last status rendered by the tray parent
+	sessionLabel    string       // reviewed selection, standard user only
 	cleanupWarning  bool
 	scoped          bool
 	settingsEntry   *settingsLoginReview // settings review only, never a credential form

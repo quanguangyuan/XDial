@@ -19,6 +19,9 @@ func (d *loginDialog) systemTrayMenu(picker func(uintptr, []menuItem) int) {
 	if len(items) == 0 {
 		return
 	}
+	if d.sessionLabel != "" {
+		items[0].title += "　" + d.sessionLabel
+	}
 	d.renderNotice(status)
 	d.trackingMenu = true
 	choice := picker(owner, items)

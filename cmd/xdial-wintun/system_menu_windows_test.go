@@ -27,12 +27,16 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []loginDialog{{}, {server: r.selection.server, selection: r.selection}, r.dialog()} {
+	line, err := c.reviewLineLogin(c.settingsRows(settingsLines)[1], lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []loginDialog{{}, {server: r.selection.server, selection: r.selection}, r.dialog(), line.dialog()} {
 		loginWindow = &d
 		settingsWindow = nil
 		if d.settingsEntry != nil {
 			settingsWindow = &settingsDialog{busy: true}
-			d.scoped = true
+			d.scoped = d.settingsEntry.page == settingsScenes
 		}
 		tpl := d.template()
 		h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(uintptr(instance), uintptr(unsafe.Pointer(&tpl[0])), 0, loginCallback, 0)
@@ -52,7 +56,28 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 		d.child = &child
 		d.systemTrayMenu(blocked)
 		d.finished = true
+		count := 0
+		if d.scoped {
+			count = r.count
+		}
+		label := d.selection.sessionLabel(c, count)
+		if label == "" {
+			t.Fatal("missing reviewed selection")
+		}
+		d.sessionLabel = label
 		d.showSystemParent()
+		ui := settingsDialog{hwnd: h}
+		checkLabel := func() {
+			t.Helper()
+			if text, ok := formText(ui.ctrl(loginTraffic)); !ok || text != label {
+				t.Fatal("lost session label", d.notice, text)
+			}
+		}
+		checkLabel()
+		for _, phase := range []systemNotice{noticeConnecting, noticeOnline, noticeFailed, noticeEnded, noticeUnknown, noticeStopping, noticeCleanup, noticeWaiting} {
+			d.renderNotice(phase)
+			checkLabel()
+		}
 		d.check = &sceneCheckDialog{}
 		d.systemTrayMenu(blocked)
 		d.check = nil
@@ -64,7 +89,7 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 			called := false
 			d.systemTrayMenu(func(owner uintptr, items []menuItem) int {
 				called = true
-				if owner != h || !tray.menu || items[0].title != d.notice.title(d.scoped) {
+				if owner != h || !tray.menu || !items[0].disabled || items[0].title != d.notice.title(d.scoped)+"　"+label {
 					t.Fatal("wrong owner or status")
 				}
 				d.systemTrayMenu(blocked)
@@ -106,7 +131,7 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 		stop := child.stop
 		child.stop = 0
 		choose(systemMenuStop, nil)
-		ui := settingsDialog{hwnd: h}
+		checkLabel()
 		if text, ok := formText(ui.ctrl(loginStatus)); !ok || !strings.Contains(text, "未能发送") || d.closing {
 			t.Fatal("stop error hidden")
 		}
@@ -116,6 +141,7 @@ func TestSystemTrayMenuHiddenWindows(t *testing.T) {
 			t.Fatal("did not wait for worker cleanup")
 		}
 		d.systemTrayMenu(blocked)
+		checkLabel()
 		child.close()
 		user32.NewProc("DestroyWindow").Call(h)
 		if d.font != 0 {

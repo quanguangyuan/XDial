@@ -72,6 +72,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	}
 	selected := d.selection
 	payload := d.server
+	candidates := 0
 	if scoped {
 		if d.selection.temporary || d.server == "" || !d.lineCurrent() {
 			ui.label(loginStatus, "请先选择跟随当前场景的 VPN 线路。")
@@ -88,7 +89,13 @@ func (d *loginDialog) launchSystem(scoped bool) {
 			return
 		}
 		payload = scopedGateway(d.server, scope)
-		review = d.selection.scopeReview(tray.catalog, len(scope))
+		candidates = len(scope)
+		review = selected.scopeReview(tray.catalog, candidates)
+	}
+	label := selected.sessionLabel(tray.catalog, candidates)
+	if label == "" || scoped != (candidates > 0) {
+		ui.label(loginStatus, errChanged.Error())
+		return
 	}
 	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n" + review + "\n\n关闭窗口即断开。继续吗？"
 	result, _, _ := user32.NewProc("MessageBoxW").Call(d.hwnd, uintptr(unsafe.Pointer(wide(prompt))), uintptr(unsafe.Pointer(wide("系统 VPN"))), 0x134)
@@ -99,7 +106,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
-	if selected != d.selection || !d.lineCurrent() {
+	if selected != d.selection || !d.lineCurrent() || selected.sessionLabel(tray.catalog, candidates) != label {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
@@ -129,6 +136,7 @@ func (d *loginDialog) launchSystem(scoped bool) {
 	}
 	d.finished = true
 	d.scoped = scoped
+	d.sessionLabel = label
 	if !d.closing {
 		d.showSystemParent()
 	}
