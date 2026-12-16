@@ -169,3 +169,27 @@ func TestSceneBrowserStructuredFilters(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSceneBrowserLineNumbers(t *testing.T) {
+	c := catalog{lines: []lineRow{{id: "disabled", kind: "vpn"}, {id: "d", kind: "direct", name: "Same", enabled: true}, {id: "v", kind: "vpn", name: "Same", enabled: true, server: "hidden.invalid"}}, scenes: []sceneRow{{id: "a", defaultID: "d", vpnID: "v", bindings: 1}, {id: "b", defaultID: "v", vpnID: "v"}, {id: "c", subscriptionDefault: true, defaultID: "d"}, {id: "other", defaultID: "missing", vpnID: "missing"}}}
+	rows := c.sceneChoices()
+	if !strings.Contains(rows[0].label, "默认 F3 #2") || !strings.Contains(rows[0].label, "单目标 VPN F3 #3") || strings.Contains(fmt.Sprint(rows), "hidden.invalid") {
+		t.Fatal(rows)
+	}
+	if strings.Count(rows[1].label, "Same") != 1 || strings.Count(rows[1].label, "F3 #3") != 2 {
+		t.Fatal(rows[1])
+	}
+	if strings.Contains(rows[2].label, "F3") || !strings.Contains(rows[2].label, "订阅出口（只读）") || !strings.Contains(rows[2].label, "单目标 无") {
+		t.Fatal(rows[2])
+	}
+	if strings.Count(rows[3].label, "线路未找到") != 2 || strings.Contains(rows[3].label, "missing") {
+		t.Fatal(rows[3])
+	}
+	if got := c.filterScenes(rows, "默认=#2 VPN=#3"); len(got) != 1 || got[0].id != "a" {
+		t.Fatal(got)
+	}
+	c.lines[2].insecure = true
+	if !strings.Contains(c.sceneChoices()[0].label, "F3 #3 · Same（不可拨）") {
+		t.Fatal(c.sceneChoices())
+	}
+}

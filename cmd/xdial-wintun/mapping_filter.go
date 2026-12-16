@@ -79,9 +79,5 @@ func (c catalog) mappingNumbers() (map[string]string, map[string]string) {
 	for i, r := range c.rules {
 		rules[r.id] = "#" + strconv.Itoa(i+1)
 	}
-	lines := make(map[string]string, len(c.lines))
-	for i, l := range c.lines {
-		lines[l.id] = "#" + strconv.Itoa(i+1)
-	}
-	return rules, lines
+	return rules, c.lineNumbers()
 }

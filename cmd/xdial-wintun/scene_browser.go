@@ -15,17 +15,38 @@ func (c catalog) sceneLabel(sc sceneRow) string {
 }
 
 func (c catalog) sceneChoices() []memberChoice {
-	lines := make(map[string]string, len(c.lines))
+	numbers := c.lineNumbers()
+	lines := make(map[string]lineRow, len(c.lines))
 	for _, l := range c.lines {
-		lines[l.id] = l.label()
+		lines[l.id] = l
 	}
 	rows := make([]memberChoice, 0, len(c.scenes))
 	for n, sc := range c.scenes {
-		line := lines[sc.defaultID]
-		if line == "" {
-			line = "未指定"
+		outlet := "未指定"
+		switch {
+		case sc.subscriptionDefault:
+			outlet = "订阅出口（只读）"
+		case numbers[sc.defaultID] != "":
+			outlet = "F3 " + numbers[sc.defaultID] + " · " + lines[sc.defaultID].label()
+		case sc.defaultID != "":
+			outlet = "线路未找到"
 		}
-		label := fmt.Sprintf("%s · 默认 %s · %d 条绑定", c.sceneLabel(sc), line, sc.bindings)
+		vpn := "无"
+		if sc.vpnID != "" {
+			l, ok := lines[sc.vpnID]
+			if !ok {
+				vpn = "线路未找到"
+			} else {
+				vpn = "VPN F3 " + numbers[sc.vpnID]
+				if sc.subscriptionDefault || sc.vpnID != sc.defaultID {
+					vpn += " · " + l.name
+				}
+				if !l.usable() {
+					vpn += "（不可拨）"
+				}
+			}
+		}
+		label := fmt.Sprintf("%s · 默认 %s · 单目标 %s · %d 条绑定", c.sceneLabel(sc), outlet, vpn, sc.bindings)
 		rows = append(rows, memberChoice{sc.id, label, n + 1})
 	}
 	return rows

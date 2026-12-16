@@ -11,10 +11,9 @@ import (
 // the scene default. Use the existing worker projection without dialing.
 func (c catalog) filterScenes(all []memberChoice, query string) []memberChoice {
 	lines := make(map[string]lineRow, len(c.lines))
-	numbers := make(map[string]string, len(c.lines))
-	for i, l := range c.lines {
+	numbers := c.lineNumbers()
+	for _, l := range c.lines {
 		lines[l.id] = l
-		numbers[l.id] = "#" + strconv.Itoa(i+1)
 	}
 	return filterCatalogRows(all, query, []string{"来源", "默认", "vpn", "映射"}, func(row memberChoice, key, value string) bool {
 		sc := c.scenes[row.ordinal-1]
@@ -55,4 +54,15 @@ func (c catalog) filterScenes(all []memberChoice, query string) []memberChoice {
 		}
 		return false
 	})
+}
+
+// F2 and F6 refer to the complete F3 list, including disabled lines.
+func (c catalog) lineNumbers() map[string]string {
+	numbers := make(map[string]string, len(c.lines))
+	for i, l := range c.lines {
+		if l.id != "" {
+			numbers[l.id] = "#" + strconv.Itoa(i+1)
+		}
+	}
+	return numbers
 }
