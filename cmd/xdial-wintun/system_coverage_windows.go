@@ -33,7 +33,7 @@ func (d *loginDialog) showCoverage(open bool) {
 		ui.label(loginHeading, "接入范围 · "+plan.coverage.mode())
 		ui.label(loginCoverage, "返回连接状态")
 		ui.label(loginCoverageSummary, plan.coverageSummary())
-		ui.send(loginTarget, 0xc5, 64, 0) // EM_SETLIMITTEXT
+		ui.send(loginTarget, 0xc5, 512, 0) // EM_SETLIMITTEXT
 	} else {
 		ui.label(loginHeading, d.systemHeading())
 		ui.label(loginCoverage, "接入范围…")

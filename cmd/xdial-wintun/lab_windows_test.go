@@ -796,6 +796,11 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 		if w.systemPlan.excludedRanges("10.253.255.240/29") != "场景范围外 · 7 个地址\r\n10.253.255.240/32\r\n10.253.255.242/31\r\n10.253.255.244/30" {
 			t.Fatal("wrong connected exclusions")
 		}
+		query := target.Addr().String() + "," + other.String() + "," + target.String()
+		if w.systemPlan.matchingRoutes(query) != target.String() || !strings.Contains(w.systemPlan.explainTarget(query), "部分接入 · 1 / 2") || w.systemPlan.excludedRanges(query) != "场景范围外 · 1 个地址\r\n"+other.String() {
+			t.Fatal("connected multi-target coverage mismatch")
+		}
+		t.Log("F10 connected multi-target lookup verified one installed route and one excluded address")
 		t.Log("F10 connected exclusions verified seven addresses outside the selected scene")
 	}
 	if mode == "system-peer-close" || mode == "system-conflict" {

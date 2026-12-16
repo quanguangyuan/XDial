@@ -158,11 +158,22 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		if v, ok := formText(ui.ctrl(loginTargetResult)); !ok || !strings.Contains(v, "部分接入 · 78 / 256") || !strings.Contains(v, "网关范围外 128") {
 			t.Fatal(v)
 		}
+		const multiple = "10.8.0.53,10.8.0.32/28,10.8.0.64/28,10.8.0.64,10.8.0.40,10.8.0.53"
+		if ui.send(loginTarget, 0xd5, 0, 0) < len(multiple) {
+			t.Fatal("target edit too short")
+		}
+		ui.label(loginTarget, multiple)
+		if v, _ := formText(ui.ctrl(loginPrefixes)); v != "10.8.0.32/27" {
+			t.Fatal("duplicate route", v)
+		}
+		if v, _ := formText(ui.ctrl(loginTargetResult)); !strings.Contains(v, "17 / 33") {
+			t.Fatal("wrong address union", v)
+		}
 		loginProc(h, 0x111, loginExcluded, ui.ctrl(loginExcluded))
 		if !d.viewingExcluded {
 			t.Fatal("missing exclusions")
 		}
-		for _, input := range []string{"10.8.0.64/26", "10.8.0.53/24", "10.8.0.53", "", "10.8.0.0/24"} {
+		for _, input := range []string{"10.8.0.64/26", "10.8.0.53/24", "10.8.0.53", "", "10.8.0.0/24", "10.8.0.53,invalid", multiple} {
 			ui.label(loginTarget, input)
 			if got, ok := formText(ui.ctrl(loginPrefixes)); !ok || got != plan.excludedRanges(input) {
 				t.Fatal("wrong exclusions", input, got)
@@ -183,17 +194,17 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 		}
 		if i == 0 {
 			loginProc(h, 0x111, loginDNS, ui.ctrl(loginDNS))
-			if v, _ := formText(ui.ctrl(loginTarget)); v != "10.8.0.0/24" || d.viewingDNS || !visible(loginTarget) {
+			if v, _ := formText(ui.ctrl(loginTarget)); v != multiple || d.viewingDNS || !visible(loginTarget) {
 				t.Fatal("lost route filter")
 			}
 			if v, _ := formText(ui.ctrl(loginDNSDetails)); v != "" {
 				t.Fatal("retained DNS")
 			}
-			if v, _ := formText(ui.ctrl(loginPrefixes)); !d.viewingExcluded || v != plan.excludedRanges("10.8.0.0/24") {
+			if v, _ := formText(ui.ctrl(loginPrefixes)); !d.viewingExcluded || v != "本机已有路由 · 16 个地址\r\n10.8.0.64/28" {
 				t.Fatal("lost exclusions")
 			}
 			loginProc(h, 0x111, loginExcluded, ui.ctrl(loginExcluded))
-			if v, _ := formText(ui.ctrl(loginPrefixes)); d.viewingExcluded || v != plan.routeList() {
+			if v, _ := formText(ui.ctrl(loginPrefixes)); d.viewingExcluded || v != "10.8.0.32/27" {
 				t.Fatal("lost routes")
 			}
 			d.showDNS(true)

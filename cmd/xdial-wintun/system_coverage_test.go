@@ -167,3 +167,33 @@ func TestSystemCoverageExcludedRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemCoverageMultipleTargets(t *testing.T) {
+	p := coverageFixture(t, true)
+	before := p.routeList()
+	for _, tc := range []struct{ input, routes, summary, cause, excluded string }{
+		{"10.8.0.53， 10.8.0.32/28,10.8.0.35,10.8.0.53", "10.8.0.32/27", "全部接入 · 17 / 17", "未测试连通性", "查询范围已全部接入。"},
+		{"10.8.0.80/28,10.8.0.64/27,10.8.0.53,10.8.0.64", "10.8.0.32/27\r\n10.8.0.80/28", "部分接入 · 17 / 33", "本机已有路由 16", "本机已有路由 · 16 个地址\r\n10.8.0.64/28"},
+		{"10.8.0.104/29,10.8.0.96/29,10.8.0.64/28,10.8.0.65", "没有匹配的接入路由。", "未接入 · 0 / 32", "网关明确排除 16", "网关明确排除 · 16 个地址\r\n10.8.0.96/28\r\n\r\n本机已有路由 · 16 个地址\r\n10.8.0.64/28"},
+		{"10.8.0.1,10.8.0.2,10.8.1.0/24,10.8.0.53", "10.8.0.32/27", "部分接入 · 1 / 259", "场景范围外 256", "场景范围外 · 256 个地址\r\n10.8.1.0/24\r\n\r\nVPN 服务器地址 · 10.8.0.1/32\r\n\r\n本机隧道地址 · 10.8.0.2/32"},
+	} {
+		if got := p.matchingRoutes(tc.input); got != tc.routes {
+			t.Error(tc.input, got)
+		}
+		if got := p.explainTarget(tc.input); !strings.HasPrefix(got, tc.summary) || !strings.Contains(got, tc.cause) {
+			t.Error(tc.input, got)
+		}
+		if got := p.excludedRanges(tc.input); got != tc.excluded {
+			t.Error(tc.input, got)
+		}
+	}
+	for _, bad := range []string{"10.8.0.53,", "10.8.0.53,10.8.0.1/24", "10.8.0.53,example.invalid", "10.8.0.53，192.0.2.1"} {
+		if p.matchingRoutes(bad) != "" || p.excludedRanges(bad) != "" || !strings.Contains(p.explainTarget(bad), "第 2 项") {
+			t.Fatal("invalid list retained a result", bad)
+		}
+	}
+	repeated := strings.Repeat("10.8.0.53,", maxSceneTargets-1) + "10.8.0.53"
+	if !strings.Contains(p.explainTarget(repeated), "1 / 1") || p.matchingRoutes(repeated+",10.8.0.2") != "" || p.routeList() != before {
+		t.Fatal("count limit or route mutation")
+	}
+}

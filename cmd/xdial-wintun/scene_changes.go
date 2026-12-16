@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/netip"
-	"strings"
 
 	"go4.org/netipx"
 )
@@ -41,22 +40,6 @@ func compareScenePrefixes(selected, current []netip.Prefix) (*sceneChanges, erro
 
 type sceneChangeView struct {
 	scope, addedTitle, added, removedTitle, removed string
-}
-
-// An empty query includes all private addresses. Invalid text must clear
-// both the selected scene and comparison lists instead of showing all.
-func sceneQuery(input string) (netip.Prefix, bool) {
-	input = strings.TrimSpace(input)
-	var target netip.Prefix
-	if input != "" {
-		if strings.Contains(input, "/") {
-			target, _ = queryPrefix(input)
-		} else if addr, err := netip.ParseAddr(input); err == nil && addr.Is4() && addr.IsPrivate() {
-			target = netip.PrefixFrom(addr, 32)
-		}
-		return target, target.IsValid()
-	}
-	return target, true
 }
 
 // Clip both the displayed CIDRs and the address totals to the query.

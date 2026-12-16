@@ -49,14 +49,17 @@ func (p systemPlan) matchingRoutes(input string) string {
 	if input == "" {
 		return p.routeList()
 	}
-	target, ok := sceneQuery(input)
-	if !ok {
+	targets, hint := parseSceneTargets(input)
+	if hint != "" {
 		return ""
 	}
 	var matches []netip.Prefix
 	for _, route := range p.routes {
-		if route.Overlaps(target) {
-			matches = append(matches, route)
+		for _, target := range targets.blocks {
+			if route.Overlaps(target) {
+				matches = append(matches, route)
+				break // Several separate targets can share one installed route.
+			}
 		}
 	}
 	if len(matches) == 0 {
@@ -122,15 +125,17 @@ func (p systemPlan) stages() [5]coverageStage {
 // outside the query. Endpoints are the only final deductions and may form
 // an adjacent /31, so keep their individual reasons even in that case.
 func (p systemPlan) excludedRanges(input string) string {
-	target, ok := sceneQuery(input)
-	if !ok {
+	targets, hint := parseSceneTargets(input)
+	if hint != "" {
 		return ""
 	}
-	if !target.IsValid() {
-		return "输入私网 IPv4 或网段，查看未接入的子网及原因。"
+	if targets.total == 0 {
+		return "输入私网 IPv4 或网段，多个目标用逗号分隔。"
 	}
 	var remaining netipx.IPSetBuilder
-	remaining.AddPrefix(target)
+	for _, block := range targets.blocks {
+		remaining.AddPrefix(block)
+	}
 	var groups []string
 	for _, stage := range p.stages() {
 		dropped := remaining.Clone()
@@ -170,9 +175,9 @@ func (p systemPlan) excludedRanges(input string) string {
 	return strings.Join(groups, "\r\n\r\n")
 }
 
-func (p systemPlan) explainPrefix(target netip.Prefix) string {
-	total := prefixSize(target)
-	active := countInPrefix(target, p.routes)
+func (p systemPlan) explainTargets(targets sceneTargets) string {
+	total := targets.total
+	active := targets.count(p.routes)
 	if active == total {
 		return fmt.Sprintf("全部接入 · %d / %d 个地址\r\n仅匹配本次路由，未测试连通性。", active, total)
 	}
@@ -185,7 +190,7 @@ func (p systemPlan) explainPrefix(target netip.Prefix) string {
 	remaining, largest := total, uint64(0)
 	reason := ""
 	for _, stage := range p.stages() {
-		next := countInPrefix(target, stage.keep.Prefixes())
+		next := targets.count(stage.keep.Prefixes())
 		if n := remaining - next; n > largest {
 			largest, reason = n, stage.label
 		}
@@ -197,14 +202,14 @@ func (p systemPlan) explainPrefix(target netip.Prefix) string {
 func (p systemPlan) explainTarget(input string) string {
 	input = strings.TrimSpace(input)
 	if input == "" {
-		return "输入 IPv4 或网段筛选路由，清空可查看全部。仅本地匹配，不测试连通性。"
+		return "输入私网 IPv4 或网段，多个目标用逗号分隔。仅本地匹配，不测试连通性。"
 	}
-	if strings.Contains(input, "/") {
-		target, hint := queryPrefix(input)
+	if strings.ContainsAny(input, "/,，") {
+		targets, hint := parseSceneTargets(input)
 		if hint != "" {
 			return hint
 		}
-		return p.explainPrefix(target)
+		return p.explainTargets(targets)
 	}
 	addr, err := netip.ParseAddr(input)
 	if err != nil || !addr.Is4() {
