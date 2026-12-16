@@ -112,10 +112,16 @@ func (a *systemAdapter) close() error {
 }
 
 func openSystem(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
-	return openSystemObserved(ctx, s, gateway, (*systemAdapter).health)
+	return openSystemObserved(ctx, s, gateway, nil, (*systemAdapter).health)
 }
 
-func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway netip.Addr, check func(*systemAdapter) error) loginResult {
+func systemWithScope(scope []netip.Prefix) systemOpener {
+	return func(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
+		return openSystemObserved(ctx, s, gateway, scope, (*systemAdapter).health)
+	}
+}
+
+func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, check func(*systemAdapter) error) loginResult {
 	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
@@ -125,7 +131,7 @@ func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway net
 	for _, row := range rows {
 		existing = append(existing, row.DestinationPrefix.Prefix())
 	}
-	p, err := planSystem(s, gateway, existing)
+	p, err := planSystemScope(s, gateway, existing, scope)
 	if err != nil {
 		return loginResult{status: err.Error()}
 	}

@@ -42,12 +42,18 @@ func (sel systemSelection) review(c catalog, sample bool) (string, error) {
 	return fmt.Sprintf("当前场景　%s\nVPN 线路　%s\n网关　%s\n\n仅沿用此网关，不应用场景规则。请在授权后的窗口核对网关并输入用户名和密码。", card.scene, line, sel.server), nil
 }
 
-// 253 ASCII hostname bytes, ':' and up to five port digits, then NUL.
-type gatewayRecord [260]byte
+func (sel systemSelection) scopeReview(c catalog, count int) string {
+	card := c.sceneCard(sel.scene)
+	line, _ := c.cardLine(sel.line)
+	return fmt.Sprintf("当前场景　%s\nVPN 线路　%s\n网关　%s\n\n场景选中 %d 个私网段，只接入网关允许的部分。直连和范围外流量沿用系统网络，不会被阻断。没有匹配的 VPN DNS 时停止。请在授权后输入账号密码。", card.scene, line, sel.server, count)
+}
+
+// Gateway plus at most 512 newline-delimited IPv4 prefixes and NUL.
+type gatewayRecord [260 + maxScenePrefixes*19]byte
 
 func encodeGateway(server string) (gatewayRecord, error) {
 	var b gatewayRecord
-	if len(server) >= len(b) || !validVPNServer(server) {
+	if _, _, err := parseGateway(server); len(server) >= len(b) || err != nil {
 		return b, errChanged
 	}
 	copy(b[:], server)

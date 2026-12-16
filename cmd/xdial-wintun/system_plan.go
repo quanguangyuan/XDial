@@ -47,6 +47,10 @@ func splitNetwork(s string) (netip.Prefix, error) {
 // Keep the physical gateway, connected LANs, other VPNs and static routes
 // outside the tunnel. Never treat a malformed include as a full tunnel.
 func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Prefix) (systemPlan, error) {
+	return planSystemScope(s, gateway, existing, nil)
+}
+
+func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope []netip.Prefix) (systemPlan, error) {
 	var empty systemPlan
 	if s.DynamicSplitTunneling {
 		return empty, errSystemDynamic
@@ -56,8 +60,14 @@ func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Pre
 		return empty, errSystemPlan
 	}
 	var b netipx.IPSetBuilder
-	for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
-		b.AddPrefix(netip.MustParsePrefix(cidr))
+	if scope == nil {
+		scope = privateRanges
+	}
+	for _, block := range scope {
+		if checkRoute(block, netip.IPv4Unspecified(), nil) != nil {
+			return empty, errSystemPlan
+		}
+		b.AddPrefix(block)
 	}
 	if len(s.SplitInclude) > 0 {
 		var inc netipx.IPSetBuilder

@@ -17,7 +17,7 @@ import (
 // Exercise the mapping and event binding in a separate ordinary test process.
 // No worker launch, UAC, credentials, adapter, or login is involved.
 func TestSystemGatewayWindows(t *testing.T) {
-	const server = "lab-gateway.example.test:8443"
+	const server = "lab-gateway.example.test:8443\n10.1.2.0/24"
 	if flag.NArg() == 1 {
 		var receiver traySession
 		defer receiver.close()
@@ -37,7 +37,7 @@ func TestSystemGatewayWindows(t *testing.T) {
 	defer duplicate.close()
 	defer manual.close()
 	args, e := sender.systemArgs(id, server)
-	if e != nil || args != "-system-line-worker "+id || strings.Contains(args, server) {
+	if e != nil || args != "-system-line-worker "+id || strings.Contains(args, "lab-gateway") || strings.Contains(args, "10.1.2.") {
 		t.Fatal("selected gateway launch", e)
 	}
 	if e = sender.create(systemSignalID(id, server)); e != nil {
@@ -97,7 +97,7 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 	}()
 	ui := settingsDialog{hwnd: h}
 	style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
-	if value, ok := formText(ui.ctrl(loginServer)); !ok || value != d.server || style&0x800 == 0 || ui.ctrl(loginSystem) != 0 {
+	if value, ok := formText(ui.ctrl(loginServer)); !ok || value != d.server || style&0x800 == 0 || ui.ctrl(loginSystem) != 0 || ui.ctrl(loginSceneVPN) != 0 {
 		t.Fatal("gateway must be pinned")
 	}
 	for _, id := range []uintptr{loginUser, loginPassword} {

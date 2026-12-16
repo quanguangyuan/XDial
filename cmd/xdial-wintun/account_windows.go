@@ -28,6 +28,7 @@ const (
 	loginServerTitle
 	loginLineTitle
 	loginLine
+	loginSceneVPN
 )
 
 // Only the single-host worker returns input to its caller.
@@ -36,6 +37,7 @@ type loginDialog struct {
 	system         *traySession // elevated worker only
 	child          *traySession // standard user only
 	cleanupWarning bool
+	scoped         bool
 	server         string
 	selection      systemSelection
 	lines          []accountLine
@@ -72,11 +74,19 @@ func (d *loginDialog) template() []uint16 {
 			hint = "已沿用当前线路的网关。请核对服务器后输入账号密码。更换线路请先取消。"
 		}
 	}
+	if d.scoped {
+		title = "按场景网段连接系统 VPN"
+		hint = "仅接入场景与网关共同允许的私网。请核对服务器后输入账号密码。"
+	}
 	var offset uint16
 	if len(d.lines) > 0 {
 		offset = 39
 	}
-	b := newDialogTemplate("XDial 账号", 266, 215+offset)
+	var extra uint16
+	if d.system == nil && d.stopped == nil && (d.selection.server != "" || len(d.lines) > 0) {
+		extra = 26
+	}
+	b := newDialogTemplate("XDial 账号", 266, 215+offset+extra)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 238, 20, title)
 	if offset != 0 {
 		b.item(0x82, loginLineTitle, 0x80, 14, 37, 238, 12, "本次 VPN 线路（不修改场景）")
@@ -97,6 +107,9 @@ func (d *loginDialog) template() []uint16 {
 	b.item(0x82, loginStatus, 0x80, 14, offset+151, 238, 26, hint)
 	if d.system == nil && d.stopped == nil {
 		b.item(0x80, loginSystem, tab, 14, offset+182, 96, 20, "系统 VPN…")
+	}
+	if extra != 0 {
+		b.item(0x80, loginSceneVPN, tab, 14, offset+208, 238, 20, "系统 VPN · 按当前场景网段连接…")
 	}
 	b.item(0x80, formCancel, tab, 120, offset+182, 58, 20, "取消")
 	b.item(0x80, formSave, tab|1, 184, offset+182, 68, 20, action)
@@ -241,7 +254,7 @@ func (d *loginDialog) submit() {
 	d.cancel = cancel
 	ch := make(chan loginResult, 1)
 	d.pending = ch
-	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem, loginLine} {
+	for _, id := range []uintptr{loginServer, loginPassword, loginUser, loginReveal, formSave, loginSystem, loginSceneVPN, loginLine} {
 		ui.enable(id, false)
 	}
 	ui.label(loginStatus, "正在验证证书、登录并建立 VPN 隧道…")
@@ -357,6 +370,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		if d.stopped == nil {
 			d.showSession(false)
+			if ui.ctrl(loginSceneVPN) != 0 {
+				ui.enable(loginSceneVPN, d.selection.server != "" && !d.selection.temporary)
+			}
 		}
 		if t, _, _ := user32.NewProc("SetTimer").Call(hwnd, 1, 180, 0); t == 0 {
 			user32.NewProc("EndDialog").Call(hwnd, ^uintptr(0))
@@ -467,7 +483,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 		switch w & 0xffff {
 		case loginSystem:
-			d.launchSystem()
+			d.launchSystem(false)
+		case loginSceneVPN:
+			d.launchSystem(true)
 		case formSave:
 			if d.system != nil && d.web != nil {
 				return 1

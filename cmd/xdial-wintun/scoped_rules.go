@@ -29,6 +29,18 @@ func scopedRules(p *config.Profile, target netip.Prefix, name string) (string, e
 // Domain conditions are permitted only for offline comparison and synthetic
 // test fixtures. Worker startup always calls scopedRules, which rejects them.
 func compileScope(p *config.Profile, target netip.Prefix, name string, compare bool) (string, error) {
+	raw, err := compileScopePolicy(p, compare)
+	if err != nil {
+		return "", err
+	}
+	if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
+		return "", scopeIssue("请在 F4 设置单个私网 IPv4 目标后再预览。")
+	}
+	return scopedPacketConfig([]byte(raw), target, name)
+}
+
+// Validate the shared compiler output before choosing the capture mechanism.
+func compileScopePolicy(p *config.Profile, compare bool) (string, error) {
 	if p == nil {
 		return "", errScopedRules
 	}
@@ -74,9 +86,6 @@ func compileScope(p *config.Profile, target netip.Prefix, name string, compare b
 			}
 		}
 		isolated.RuleSets = append(isolated.RuleSets, config.RuleSet{ID: r.ID, Name: "Network", Type: r.Type, Enabled: true, Invert: r.Invert, Domains: slices.Clone(r.Domains), CIDRs: slices.Clone(r.CIDRs)})
-	}
-	if target.Bits() != 32 || checkRoute(target, netip.IPv4Unspecified(), nil) != nil {
-		return "", scopeIssue("请在 F4 设置单个私网 IPv4 目标后再预览。")
 	}
 	plan, err := config.BuildConnectionPlan(isolated)
 	if err != nil || len(plan.Warnings) > 0 {
@@ -141,7 +150,7 @@ func compileScope(p *config.Profile, target netip.Prefix, name string, compare b
 	route["rules"] = editJSON(policy)
 	route["final"] = editJSON("vpn")
 	doc["route"] = editJSON(route)
-	return scopedPacketConfig(editJSON(doc), target, name)
+	return string(editJSON(doc)), nil
 }
 
 // Pin the effective packet policy and target to the launch nonce. The

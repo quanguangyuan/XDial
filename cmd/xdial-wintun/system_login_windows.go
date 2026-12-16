@@ -21,15 +21,27 @@ func runSystemWorker(id string, selected bool) error {
 	if s.attach(id) != nil {
 		return errCancelled
 	}
-	server, err := s.acceptGateway(id, selected)
+	payload, err := s.acceptGateway(id, selected)
 	if err != nil {
 		return err
 	}
-	d := loginDialog{system: &s, server: server, verify: func(ctx context.Context, server, user, password string) loginResult {
+	server := payload
+	open := systemOpener(openSystem)
+	if selected {
+		host, scope, e := parseGateway(payload)
+		if e != nil {
+			return errCancelled
+		}
+		server = host
+		if scope != nil {
+			open = systemWithScope(scope)
+		}
+	}
+	d := loginDialog{system: &s, server: server, scoped: server != payload, verify: func(ctx context.Context, server, user, password string) loginResult {
 		if s.stopped() {
 			return loginResult{status: loginUnavailable}
 		}
-		return connectTunnel(ctx, server, user, password, openSystem)
+		return connectTunnel(ctx, server, user, password, open)
 	}}
 	err = d.show(0)
 	if d.cleanupWarning {
@@ -41,7 +53,7 @@ func runSystemWorker(id string, selected bool) error {
 	return windows.SetEvent(s.cleaned)
 }
 
-func (d *loginDialog) launchSystem() {
+func (d *loginDialog) launchSystem(scoped bool) {
 	if d.system != nil || d.stopped != nil || d.finished || d.child != nil || d.pending != nil || d.closing || tray.previewLocked || tray.quitting || trayBuild != "1" || !tray.canStart() {
 		return
 	}
@@ -50,6 +62,26 @@ func (d *loginDialog) launchSystem() {
 	if err != nil || d.selection.server != d.server {
 		ui.label(loginStatus, errChanged.Error())
 		return
+	}
+	selected := d.selection
+	payload := d.server
+	if scoped {
+		if d.selection.temporary || d.server == "" || !d.lineCurrent() {
+			ui.label(loginStatus, "请先选择跟随当前场景的 VPN 线路。")
+			return
+		}
+		lib, e := currentLibrary()
+		if e != nil {
+			ui.label(loginStatus, errLibrary.Error())
+			return
+		}
+		scope, e := d.selection.sceneScope(tray.catalog, lib)
+		if e != nil {
+			ui.label(loginStatus, e.Error())
+			return
+		}
+		payload = scopedGateway(d.server, scope)
+		review = d.selection.scopeReview(tray.catalog, len(scope))
 	}
 	prompt := "系统 VPN 将申请 Windows 授权，首次使用可能安装 Wintun 驱动。登录后会创建临时网卡，所有应用都可使用内网路由。未下发分流范围时使用私有 IPv4 网段，保留本地已有路由。系统可能将公网域名也交给 VPN DNS。\n\n" + review + "\n\n关闭窗口即断开。继续吗？"
 	result, _, _ := user32.NewProc("MessageBoxW").Call(d.hwnd, uintptr(unsafe.Pointer(wide(prompt))), uintptr(unsafe.Pointer(wide("系统 VPN"))), 0x134)
@@ -60,7 +92,7 @@ func (d *loginDialog) launchSystem() {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
-	if !d.lineCurrent() {
+	if selected != d.selection || !d.lineCurrent() {
 		ui.label(loginStatus, errChanged.Error())
 		return
 	}
@@ -72,14 +104,14 @@ func (d *loginDialog) launchSystem() {
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
 	child := new(traySession)
-	args, err := child.systemArgs(id, d.server)
+	args, err := child.systemArgs(id, payload)
 	if err != nil {
 		child.close()
 		ui.label(loginStatus, "无法传递已选网关，未启动系统 VPN。")
 		return
 	}
 	d.child = child
-	if err = child.launchWorker(d.hwnd, exe, systemSignalID(id, d.server), args); err != nil {
+	if err = child.launchWorker(d.hwnd, exe, systemSignalID(id, payload), args); err != nil {
 		child.close()
 		d.child = nil
 		ui.label(loginStatus, "未启动系统 VPN。请核对 Windows 授权。")
@@ -90,7 +122,7 @@ func (d *loginDialog) launchSystem() {
 	}
 	d.finished = true
 	d.showSession(true)
-	for _, i := range []uintptr{loginSystem, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
+	for _, i := range []uintptr{loginSystem, loginSceneVPN, formSave, loginServer, loginServerTitle, loginLine, loginLineTitle} {
 		user32.NewProc("ShowWindow").Call(ui.ctrl(i), 0)
 	}
 	ui.label(loginHeading, "系统 VPN")

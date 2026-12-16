@@ -9,7 +9,7 @@ import (
 
 // Only synthetic controls in a hidden dialog. No authentication, worker or profile access.
 func TestAccountLinesHiddenWindows(t *testing.T) {
-	for _, start := range []int{0, 3} {
+	for _, start := range []int{0, 3, -1} {
 		checkAccountLinesDialog(t, start)
 	}
 }
@@ -18,7 +18,13 @@ func checkAccountLinesDialog(t *testing.T, start int) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	c := loginTestCatalog()
-	c.scenes[0].vpnID = ""
+	scene := start == 0
+	if start < 0 {
+		start = 0
+	}
+	if !scene {
+		c.scenes[0].vpnID = ""
+	}
 	rows := c.accountLines(false)
 	sel := rows[start].selection
 	d := loginDialog{lines: rows, selection: sel, server: sel.server}
@@ -46,18 +52,24 @@ func checkAccountLinesDialog(t *testing.T, start int) {
 	if server, ok := formText(ui.ctrl(loginServer)); !ok || server != sel.server || d.pending != nil || d.child != nil {
 		t.Fatal("incorrect preselection or automatic login")
 	}
-	for _, i := range []int{1, 3, 2, 0} {
+	if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneVPN)); ui.ctrl(loginSceneVPN) == 0 || (v != 0) != scene {
+		t.Fatal("scene availability")
+	}
+	for _, i := range []int{1, len(rows) - 1, 0} {
 		ui.label(loginUser, "lab")
 		ui.label(loginPassword, "synthetic")
 		ui.send(loginPassword, 0xcc, 0, 0)
 		ui.send(loginReveal, 0xf1, 1, 0)
 		ui.send(loginLine, 0x14e, uintptr(i), 0)
 		loginProc(h, 0x111, loginLine|1<<16, ui.ctrl(loginLine))
+		if v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(loginSceneVPN)); (v != 0) != (scene && i == 0) {
+			t.Fatal("scene enabled for wrong line")
+		}
 		if d.selection != d.lines[i].selection || d.pending != nil || d.child != nil {
 			t.Fatal("wrong row or automatic login")
 		}
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(loginServer), ^uintptr(15))
-		if server, ok := formText(ui.ctrl(loginServer)); !ok || server != d.selection.server || (style&0x800 != 0) != (i != 0) {
+		if server, ok := formText(ui.ctrl(loginServer)); !ok || server != d.selection.server || (style&0x800 != 0) != (d.selection.server != "") {
 			t.Fatal("wrong gateway or read-only state")
 		}
 		for _, id := range []uintptr{loginUser, loginPassword} {

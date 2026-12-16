@@ -46,7 +46,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"system-vpn", "system-browser", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "system-browser", "system-scene", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -60,7 +60,7 @@ func TestWintunLab(t *testing.T) {
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
 	switch os.Getenv("XDIAL_LAB_CHILD") {
-	case "system-browser", "system-vpn", "system-peer-close", "system-conflict":
+	case "system-browser", "system-vpn", "system-scene", "system-peer-close", "system-conflict":
 		testSystemVPN(t, baseline)
 		return
 	}
@@ -693,13 +693,27 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	}
 	mode := os.Getenv("XDIAL_LAB_CHILD")
 	transport := make(chan net.Conn, 1)
-	srv, roots, calls := accountLabServerObserved(t, target.Addr().As4(), "10.253.255.240", "X-CSTP-Split-Include: 10.253.255.241/255.255.255.255\r\n", transport)
-	open := openSystem
+	include := "10.253.255.241/255.255.255.255"
+	open := systemOpener(openSystem)
+	if mode == "system-scene" {
+		include = "10.253.255.240/255.255.255.248"
+		p := scopedFixture()
+		p.RuleSets[0].CIDRs = []string{target.String()}
+		p.Scenarios[0].Bindings = p.Scenarios[0].Bindings[:1]
+		p.Scenarios[0].Bindings[0].LineID = "one"
+		p.Scenarios[0].DefaultLineID = "direct"
+		scope, err := sceneVPNPrefixes(p)
+		if err != nil || len(scope) != 1 || scope[0] != target {
+			t.Fatal("scene scope", err)
+		}
+		open = systemWithScope(scope)
+	}
+	srv, roots, calls := accountLabServerObserved(t, target.Addr().As4(), "10.253.255.240", "X-CSTP-Split-Include: "+include+"\r\n", transport)
 	if mode == "system-conflict" {
 		// Feed a synthetic competing observation into the real periodic check.
 		// No change is made to another adapter or its routes.
 		open = func(ctx context.Context, s *session.ConnSession, gateway netip.Addr) loginResult {
-			return openSystemObserved(ctx, s, gateway, func(a *systemAdapter) error {
+			return openSystemObserved(ctx, s, gateway, nil, func(a *systemAdapter) error {
 				if err := a.health(); err != nil {
 					return err
 				}
