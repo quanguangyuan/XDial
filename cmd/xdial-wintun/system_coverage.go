@@ -58,21 +58,20 @@ func (p systemPlan) explainTarget(input string) string {
 	if err != nil || !addr.Is4() {
 		return "请输入完整的 IPv4 地址，不含域名、端口或掩码。"
 	}
-	c := p.coverage
-	switch {
-	case !addr.IsPrivate():
+	switch p.excludedBy(addr) {
+	case outsidePrivate:
 		return "未接入 · 仅支持私有 IPv4 地址。"
-	case !c.candidate.Contains(addr):
+	case outsideScene:
 		return "未接入 · 当前场景未将此地址分配给该 VPN。"
-	case !c.included.Contains(addr):
+	case outsideInclude:
 		return "未接入 · 网关下发的接入范围不含此地址。"
-	case !c.permitted.Contains(addr):
+	case gatewayExcluded:
 		return "未接入 · 网关明确排除了此地址。"
-	case !c.unclaimed.Contains(addr):
+	case existingRoute:
 		return "未接入 · 保留了本机已有的路由。"
-	case addr == p.local:
+	case tunnelAddress:
 		return "未接入 · 这是本次隧道分配给本机的地址。"
-	case !p.allowed.Contains(addr):
+	case gatewayAddress:
 		return "未接入 · 保留了 VPN 服务器的原有连接路径。"
 	}
 	for _, prefix := range p.routes {

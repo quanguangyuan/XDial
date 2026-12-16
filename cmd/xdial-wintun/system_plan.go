@@ -131,15 +131,24 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 	}
 	plan := systemPlan{coverage: coverage, local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
 	if len(plan.routes) == 0 {
-		return empty, errSystemScope
+		return empty, plan.emptyRouteIssue(gateway)
 	}
 	if len(plan.routes) > 512 {
 		return empty, errSystemPlan
 	}
+	var rejected scopeReason
 	seen := map[netip.Addr]bool{}
 	for _, v := range s.DNS {
-		a, e := netip.ParseAddr(v)
-		if e == nil && a.Is4() && set.Contains(a) && !seen[a] {
+		a, parseErr := netip.ParseAddr(v)
+		if parseErr != nil {
+			rejected |= outsidePrivate
+			continue
+		}
+		if reason := plan.excludedBy(a); reason != 0 {
+			rejected |= reason
+			continue
+		}
+		if !seen[a] {
 			plan.dns = append(plan.dns, a)
 			seen[a] = true
 		}
@@ -148,7 +157,7 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 		}
 	}
 	if len(plan.dns) == 0 {
-		return empty, errSystemDNS
+		return empty, plan.issue(errSystemDNS, rejected)
 	}
 	return plan, nil
 }

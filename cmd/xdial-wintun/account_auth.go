@@ -37,6 +37,7 @@ type webSession struct {
 	close         func()
 }
 type loginResult struct {
+	issue   *systemPlanIssue
 	status  string
 	session *webSession
 }

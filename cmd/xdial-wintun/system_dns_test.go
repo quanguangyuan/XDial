@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestSystemPlanReasons(t *testing.T) {
 	} {
 		s := &session.ConnSession{VPNAddress: "10.0.0.9", MTU: 1399, DNS: []string{"10.0.0.53"}}
 		tc.edit(s)
-		if _, e := planSystem(s, netip.MustParseAddr("127.0.0.1"), []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}); e != tc.want {
+		if _, e := planSystem(s, netip.MustParseAddr("127.0.0.1"), []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}); !errors.Is(e, tc.want) {
 			t.Fatalf("got %v, want %v", e, tc.want)
 		}
 	}

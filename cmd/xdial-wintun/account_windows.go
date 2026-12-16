@@ -483,6 +483,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				ui.enable(formSave, true)
 				user32.NewProc("SetFocus").Call(ui.ctrl(formSave))
 			} else {
+				if d.system != nil && result.issue != nil {
+					d.showPlanIssue(result.issue)
+				}
 				ui.label(formCancel, "关闭")
 				user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))
 			}

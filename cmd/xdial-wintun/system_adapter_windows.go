@@ -133,6 +133,9 @@ func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway net
 	}
 	p, err := planSystemScope(s, gateway, existing, scope)
 	if err != nil {
+		if issue, ok := err.(*systemPlanIssue); ok {
+			return loginResult{status: issue.advice(), issue: issue}
+		}
 		return loginResult{status: err.Error()}
 	}
 	if ctx.Err() != nil {

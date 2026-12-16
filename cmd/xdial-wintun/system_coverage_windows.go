@@ -77,3 +77,16 @@ func (d *loginDialog) updateTarget() {
 	}
 	ui.label(loginTargetResult, plan.explainTarget(input))
 }
+
+// A rejected plan never had an adapter. Reuse the four status rows but
+// keep route lookup and all credential controls unavailable.
+func (d *loginDialog) showPlanIssue(issue *systemPlanIssue) {
+	ui := settingsDialog{hwnd: d.hwnd}
+	d.showSession(true)
+	ui.label(loginHeading, "系统 VPN 未接入")
+	user32.NewProc("ShowWindow").Call(ui.ctrl(formSave), 0)
+	lines := issue.details()
+	for i, id := range []uintptr{loginElapsed, loginTraffic, loginConnections, loginFailures} {
+		ui.label(id, lines[i])
+	}
+}

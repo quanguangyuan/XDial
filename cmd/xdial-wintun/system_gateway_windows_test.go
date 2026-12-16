@@ -166,4 +166,32 @@ func TestSystemGatewayHiddenWindow(t *testing.T) {
 			}
 		}
 	}
+
+	// Exercise the worker timer with two valid, unsignalled wait handles.
+	for _, handle := range []*windows.Handle{&d.system.proc, &d.system.stop} {
+		event, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*handle = event
+		defer windows.CloseHandle(event)
+	}
+	for _, issue := range []*systemPlanIssue{
+		{cause: errSystemDNS, reasons: outsideScene | existingRoute, scoped: true, candidate: 256, permitted: 128, remaining: 64},
+		{cause: errSystemScope, reasons: outsideInclude, scoped: true, candidate: 256},
+	} {
+		d.finished = false
+		d.pending = make(chan loginResult, 1)
+		d.pending <- loginResult{status: issue.advice(), issue: issue}
+		loginProc(h, 0x113, 1, 0)
+		if !d.finished || d.pending != nil || d.web != nil || visible(loginCoverage) || visible(loginUser) || visible(loginPassword) || visible(formSave) {
+			t.Fatal("rejected session still active")
+		}
+		rows := issue.details()
+		for id, want := range map[uintptr]string{loginStatus: issue.advice(), loginHeading: "系统 VPN 未接入", loginElapsed: rows[0], loginTraffic: rows[1], loginConnections: rows[2], loginFailures: rows[3], formCancel: "关闭"} {
+			if got, ok := formText(ui.ctrl(id)); !ok || got != want || !visible(id) {
+				t.Fatal("missing issue field", id)
+			}
+		}
+	}
 }

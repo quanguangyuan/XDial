@@ -46,7 +46,7 @@ func TestWintunLab(t *testing.T) {
 		t.Fatal("driver test requires an elevated runner")
 	}
 	if os.Getenv("XDIAL_LAB_CHILD") == "" {
-		modes := []string{"system-vpn", "system-browser", "system-scene", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
+		modes := []string{"system-vpn", "system-browser", "system-scene", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict", "local-stop", "peer-close", "timed-stop", "tray-stop", "tray-exit", "rule-hit", "rule-miss", "rule-block", "rule-wide-first", "rule-host-first", "rule-default-block", "rule-invert-vpn", "rule-invert-default", "rule-invert-next", "rule-invert-block", "domain-first", "domain-ip-first", "domain-absent", "domain-miss", "scene-reuse", "tray-peer-close", "traffic", "steady", "outage", "uplink-change", "resume", "transient"}
 		modes = append(modes, "shared-ip-aba", "shared-ip-bab")
 		modes = append(modes, streamCases...)
 		modes = append(modes, "default-http-first", "default-tls-first", "default-http-absent", "default-tls-incomplete", "default-tcp-opaque", "default-domain-miss")
@@ -60,7 +60,7 @@ func TestWintunLab(t *testing.T) {
 	baseline := readDefaults(t)
 	t.Cleanup(func() { checkDefaults(t, baseline, "after stop") })
 	switch os.Getenv("XDIAL_LAB_CHILD") {
-	case "system-browser", "system-vpn", "system-scene", "system-peer-close", "system-conflict":
+	case "system-browser", "system-vpn", "system-scene", "system-no-route", "system-no-dns", "system-peer-close", "system-conflict":
 		testSystemVPN(t, baseline)
 		return
 	}
@@ -695,6 +695,16 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 	transport := make(chan net.Conn, 1)
 	include := "10.253.255.241/255.255.255.255"
 	open := systemOpener(openSystem)
+	other := netip.MustParsePrefix("10.253.255.242/32")
+	if mode == "system-no-route" || mode == "system-no-dns" {
+		if !routeAvailable(other) {
+			t.Fatal("existing lab route")
+		}
+		open = systemWithScope([]netip.Prefix{other})
+		if mode == "system-no-dns" {
+			include = "10.253.255.240/255.255.255.248"
+		}
+	}
 	if mode == "system-scene" {
 		include = "10.253.255.240/255.255.255.248"
 		p := scopedFixture()
@@ -722,6 +732,25 @@ func testSystemVPN(t *testing.T, baseline ipv4Defaults) {
 		}
 	}
 	result := connectTunnel(t.Context(), srv.Listener.Addr().String(), "synthetic", "test-password", open)
+	if mode == "system-no-route" || mode == "system-no-dns" {
+		if result.session != nil {
+			result.session.close()
+			t.Fatal("unexpected adapter session")
+		}
+		cause, reason := errSystemScope, outsideInclude
+		if mode == "system-no-dns" {
+			cause, reason = errSystemDNS, outsideScene
+		}
+		if result.issue == nil || result.issue.cause != cause || result.issue.reasons != reason || result.status != result.issue.advice() {
+			t.Fatal("missing plan diagnosis")
+		}
+		if calls.Load() != 3 || !routeAvailable(target) || !routeAvailable(other) {
+			t.Fatal("unexpected login count or residual route")
+		}
+		checkDefaults(t, baseline, "system plan rejected")
+		t.Log("plan rejected before adapter, no extra authentication or residual route", mode)
+		return
+	}
 	w := result.session
 	if w == nil {
 		t.Fatal(result.status)

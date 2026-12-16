@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -74,14 +75,14 @@ func TestSystemSceneIntersection(t *testing.T) {
 		}
 	}
 	s.DNS = s.DNS[:1]
-	if _, e = planSystemScope(s, gateway, existing, scope); e != errSystemDNS {
+	if _, e = planSystemScope(s, gateway, existing, scope); !errors.Is(e, errSystemDNS) {
 		t.Fatal("external DNS fallback", e)
 	}
 	s.SplitInclude = s.SplitInclude[1:]
-	if _, e = planSystemScope(s, gateway, existing, scope); e != errSystemScope {
+	if _, e = planSystemScope(s, gateway, existing, scope); !errors.Is(e, errSystemScope) {
 		t.Fatal("empty intersection broadened", e)
 	}
-	if _, e = planSystemScope(s, gateway, existing, []netip.Prefix{}); e != errSystemScope {
+	if _, e = planSystemScope(s, gateway, existing, []netip.Prefix{}); !errors.Is(e, errSystemScope) {
 		t.Fatal("empty scope broadened", e)
 	}
 }
