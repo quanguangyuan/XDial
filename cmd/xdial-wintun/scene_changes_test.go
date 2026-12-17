@@ -109,3 +109,63 @@ func TestSceneCheckSelectedRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestSceneCheckLineChange(t *testing.T) {
+	c := catalog{lines: []lineRow{{id: "one", name: "Same"}, {id: "unused"}, {id: "two", name: "Same"}}, scenes: []sceneRow{{id: "a", vpnID: "one"}, {id: "b", vpnID: "two"}}}
+	a := scenePreview{id: "a", program: &sceneProgram{prefixes: []netip.Prefix{netip.MustParsePrefix("10.1.0.0/25"), netip.MustParsePrefix("10.1.1.0/24")}}}
+	b := scenePreview{id: "b", program: &sceneProgram{prefixes: []netip.Prefix{netip.MustParsePrefix("10.1.0.0/24"), netip.MustParsePrefix("10.1.1.128/25")}}}
+	diff, err := c.compareSceneVPN(b, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := diff.view("")
+	if v.direction != "F3 #1 → F3 #3" || v.switchedTitle != "换线 · 256 个地址" || v.switched != "10.1.0.0/25\r\n10.1.1.128/25" || v.added != "10.1.0.128/25" || v.removed != "10.1.1.0/25" {
+		t.Fatal(v)
+	}
+	reverse, err := c.compareSceneVPN(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reverse.view(""); r.direction != "F3 #3 → F3 #1" || r.switched != v.switched || r.added != v.removed || r.removed != v.added {
+		t.Fatal(r)
+	}
+	if r := diff.view("10.1.0.0/26，10.1.0.1,10.1.1.255"); r.switchedTitle != "换线 · 65 个地址" || r.switched != "10.1.0.0/26\r\n10.1.1.255/32" || r.direction != v.direction {
+		t.Fatal(r)
+	}
+	if r := diff.view("10.1.1.0/25"); r.switched != "无" || r.direction != "" {
+		t.Fatal(r)
+	}
+	if r := diff.view("10.1.0.0/26,bad"); r.scope == "" || r != (sceneChangeView{scope: r.scope}) {
+		t.Fatal(r)
+	}
+	b.program = a.program
+	equal, err := c.compareSceneVPN(b, a)
+	if err != nil || equal.view("").switchedTitle != "换线 · 384 个地址" || len(equal.added)+len(equal.removed) != 0 {
+		t.Fatal("identical VPN coverage lost change", err)
+	}
+	c.scenes[1].vpnID = "one"
+	same, err := c.compareSceneVPN(b, a)
+	if err != nil || same.view("").switched != "无" || same.direction != "" {
+		t.Fatal("same VPN flagged", err)
+	}
+	c.scenes[1].vpnID = "unknown"
+	if _, err := c.compareSceneVPN(b, a); err != errChanged {
+		t.Fatal("missing line", err)
+	}
+}
+
+func TestSceneCheckCompiledLineChange(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	before := c.systemSelection(false)
+	pair, err := c.settingsSceneCheck(lib, c.settingsRows(settingsScenes)[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := pair.changes.view("10.1.2.3,172.16.0.1,192.168.0.0/24")
+	if v.switchedTitle != "换线 · 257 个地址" || v.direction == "" || v.added != "10.1.2.3/32" || v.removed != "无" {
+		t.Fatal(v)
+	}
+	if pair.changes.view("").switchedTitle != "换线 · 1114112 个地址" || c.systemSelection(false) != before || !c.automatic || c.checkSnapshot(lib) != nil {
+		t.Fatal("unexpected shared VPN scope or selection")
+	}
+}

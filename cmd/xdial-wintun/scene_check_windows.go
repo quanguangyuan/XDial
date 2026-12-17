@@ -148,9 +148,12 @@ func (check *sceneCheckDialog) template() []uint16 {
 		b.item(0x82, 0xffff, 0x80, 309, 10, 147, 14, "VPN 候选变化 · 相对当前场景")
 		b.item(0x82, prefsChangeScope, 0x80, 309, 27, 147, 26, "")
 		b.item(0x82, prefsAddedTitle, 0x80, 309, 56, 147, 14, "")
-		b.item(0x81, prefsAddedRanges, tab|0x00a00844, 309, 72, 147, 85, "")
-		b.item(0x82, prefsRemovedTitle, 0x80, 309, 165, 147, 14, "")
-		b.item(0x81, prefsRemovedRanges, tab|0x00a00844, 309, 181, 147, 85, "")
+		b.item(0x81, prefsAddedRanges, tab|0x00a00844, 309, 72, 147, 46, "")
+		b.item(0x82, prefsRemovedTitle, 0x80, 309, 122, 147, 14, "")
+		b.item(0x81, prefsRemovedRanges, tab|0x00a00844, 309, 138, 147, 46, "")
+		b.item(0x82, prefsSwitchedTitle, 0x80, 309, 188, 147, 14, "")
+		b.item(0x82, prefsSwitchDirection, 0x80, 309, 203, 147, 14, "")
+		b.item(0x81, prefsSwitchedRanges, tab|0x00a00844, 309, 220, 147, 46, "")
 	}
 	if check.settings {
 		b.item(0x81, prefsBindingReport, tab|0x00a00844, 14, 215+extra, width-28, 55, "")
@@ -186,6 +189,9 @@ func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
 		ui.label(prefsAddedRanges, view.added)
 		ui.label(prefsRemovedTitle, view.removedTitle)
 		ui.label(prefsRemovedRanges, view.removed)
+		ui.label(prefsSwitchedTitle, view.switchedTitle)
+		ui.label(prefsSwitchDirection, view.direction)
+		ui.label(prefsSwitchedRanges, view.switched)
 	}
 }
 

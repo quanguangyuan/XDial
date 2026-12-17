@@ -34,6 +34,9 @@ const (
 	prefsAddedRanges
 	prefsRemovedTitle
 	prefsRemovedRanges
+	prefsSwitchedTitle
+	prefsSwitchedRanges
+	prefsSwitchDirection
 	prefsFindScenes
 	prefsVPNTitle
 	prefsDirectTitle

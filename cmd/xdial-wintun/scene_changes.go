@@ -7,9 +7,11 @@ import (
 	"go4.org/netipx"
 )
 
-// Compare address membership, independent of line identity or CIDR boundaries.
 // Compute once from the two compiled snapshots. Never pass a difference to a dial.
-type sceneChanges struct{ added, removed []netip.Prefix }
+type sceneChanges struct {
+	added, removed, switched []netip.Prefix
+	direction                string
+}
 
 func subtractScenePrefixes(from, subtract []netip.Prefix) ([]netip.Prefix, error) {
 	var b netipx.IPSetBuilder
@@ -38,8 +40,32 @@ func compareScenePrefixes(selected, current []netip.Prefix) (*sceneChanges, erro
 	return &sceneChanges{added: added, removed: removed}, nil
 }
 
+// Both previews have passed the single-VPN compiler check. Only shared
+// candidates can move between lines. Compare IDs, never display names.
+func (c catalog) compareSceneVPN(selected, current scenePreview) (*sceneChanges, error) {
+	changes, err := compareScenePrefixes(selected.program.prefixes, current.program.prefixes)
+	if err != nil {
+		return nil, err
+	}
+	from, to := c.scene(current.id).vpnID, c.scene(selected.id).vpnID
+	numbers := c.lineNumbers()
+	if numbers[from] == "" || numbers[to] == "" {
+		return nil, errChanged
+	}
+	if from != to {
+		// selected minus newly added is the intersection of the two VPN sets.
+		changes.switched, err = subtractScenePrefixes(selected.program.prefixes, changes.added)
+		if err != nil {
+			return nil, err
+		}
+		changes.direction = fmt.Sprintf("F3 %s → F3 %s", numbers[from], numbers[to])
+	}
+	return changes, nil
+}
+
 type sceneChangeView struct {
 	scope, addedTitle, added, removedTitle, removed string
+	switchedTitle, switched, direction              string
 }
 
 // Clip both the displayed CIDRs and the address totals to the query.
@@ -103,5 +129,9 @@ func (changes *sceneChanges) view(input string) sceneChangeView {
 	}
 	v.addedTitle, v.added = describeSceneRanges(targets, "新增", changes.added)
 	v.removedTitle, v.removed = describeSceneRanges(targets, "移出", changes.removed)
+	v.switchedTitle, v.switched = describeSceneRanges(targets, "换线", changes.switched)
+	if len(changes.switched) > 0 && (targets.total == 0 || targets.count(changes.switched) > 0) {
+		v.direction = changes.direction
+	}
 	return v
 }

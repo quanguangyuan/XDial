@@ -166,7 +166,7 @@ func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparis
 		} else if err != nil {
 			return sceneComparison{}, err
 		} else {
-			result.changes, err = compareScenePrefixes(selected.program.prefixes, result.current.program.prefixes)
+			result.changes, err = c.compareSceneVPN(selected, result.current)
 			if err != nil {
 				return sceneComparison{}, err
 			}

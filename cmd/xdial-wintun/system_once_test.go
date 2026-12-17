@@ -75,6 +75,10 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if err != nil || pair.changes == nil || pair.changes.view("").added != target.String() || pair.changes.view("").removed != other.String() {
 		t.Fatal("review differs from preview", err)
 	}
+	if diff := pair.changes.view(strings.TrimPrefix(both, "ip=")); diff.switched != "无" || diff.direction != "" || diff.added != target.String() || diff.removed != other.String() {
+		t.Fatal("disjoint VPN candidates marked as switching lines", diff)
+	}
+	t.Log("F10 disjoint VPN candidates verified no line change")
 	report, err := pair.mappingReport(c, lib, input)
 	if err != nil || !strings.Contains(report, "所选 · F2 #2") || !strings.Contains(report, "F6 #1 → F3 #") || !strings.Contains(report, "F8 #2") || !strings.Contains(report, "默认出口（未命中映射）") || strings.Contains(report, endpoint) {
 		t.Fatal("wrong F10 binding report", err)

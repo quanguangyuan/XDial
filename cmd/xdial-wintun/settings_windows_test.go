@@ -144,7 +144,7 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
 		t.Fatal("wrong child or login controls")
 	}
-	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges, loginPrefixes, prefsDirectRanges, prefsBindingReport} {
+	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges, prefsSwitchedRanges, loginPrefixes, prefsDirectRanges, prefsBindingReport} {
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
 		if style&0x800 == 0 {
 			t.Fatal("editable comparison", id)
@@ -185,6 +185,19 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 		ui.label(loginTarget, input)
 		if got, ok := formText(ui.ctrl(prefsBindingReport)); !ok || got != "" || enabled() {
 			t.Fatal("stale binding", input, got)
+		}
+	}
+	for _, tc := range []struct{ input, title, list, arrow string }{
+		{"172.16.0.1,172.16.0.0/24,10.1.2.3", "换线 · 256 个地址", "172.16.0.0/24", pair.changes.direction},
+		{"10.1.2.3", "换线 · 0 个地址", "无", ""},
+		{"192.168.0.1", "换线 · 1 个地址", "192.168.0.1/32", pair.changes.direction},
+		{"192.168.0.1/24", "", "", ""},
+	} {
+		ui.label(loginTarget, tc.input)
+		for id, want := range map[uintptr]string{prefsSwitchedTitle: tc.title, prefsSwitchedRanges: tc.list, prefsSwitchDirection: tc.arrow} {
+			if got, ok := formText(ui.ctrl(id)); !ok || got != want {
+				t.Fatal("wrong switched range", tc.input, id, got)
+			}
 		}
 	}
 	for _, tc := range []struct{ input, title, list string }{
