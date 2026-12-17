@@ -144,10 +144,33 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 	if owner, _, _ := user32.NewProc("GetWindow").Call(h, 4); owner != s.hwnd || s.check.hwnd != h || ui.ctrl(loginPassword) != 0 || ui.ctrl(formSave) != 0 {
 		t.Fatal("wrong child or login controls")
 	}
-	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges, loginPrefixes, prefsDirectRanges} {
+	for _, id := range []uintptr{prefsAddedRanges, prefsRemovedRanges, loginPrefixes, prefsDirectRanges, prefsBindingReport} {
 		style, _, _ := user32.NewProc("GetWindowLongW").Call(ui.ctrl(id), ^uintptr(15))
 		if style&0x800 == 0 {
 			t.Fatal("editable comparison", id)
+		}
+	}
+	enabled := func() bool {
+		v, _, _ := user32.NewProc("IsWindowEnabled").Call(ui.ctrl(prefsInspectMapping))
+		return v != 0
+	}
+	if !enabled() {
+		t.Fatal("missing mapping action")
+	}
+	s.check.inspectMapping(&ui)
+	if got, ok := formText(ui.ctrl(prefsBindingReport)); !ok || !strings.Contains(got, "F8 #2") || !strings.Contains(got, "F8 #1") {
+		t.Fatal("missing binding report", got)
+	}
+	tray.sample += " "
+	s.check.inspectMapping(&ui)
+	if got, ok := formText(ui.ctrl(prefsBindingReport)); !ok || got != errChanged.Error() {
+		t.Fatal("accepted stale library", got)
+	}
+	tray.sample = lib
+	for _, input := range []string{"172.16.0.1", "10.1.2.3/32", "10.1.2.3,10.1.3.1", "invalid"} {
+		ui.label(loginTarget, input)
+		if got, ok := formText(ui.ctrl(prefsBindingReport)); !ok || got != "" || enabled() {
+			t.Fatal("stale binding", input, got)
 		}
 	}
 	for _, tc := range []struct{ input, title, list string }{

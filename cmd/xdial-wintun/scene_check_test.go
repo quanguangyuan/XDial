@@ -193,3 +193,52 @@ func TestSettingsSceneCheckRefusesStale(t *testing.T) {
 		t.Fatal("invalid line accepted")
 	}
 }
+
+func TestSceneMappingReport(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	for i := range c.rules {
+		c.rules[i].label = "Same"
+	}
+	row := c.settingsRows(settingsScenes)[1]
+	pair, err := c.settingsSceneCheck(lib, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		input string
+		parts []string
+	}{
+		{" 10.1.2.3 ", []string{"所选 · F2 #2", "F6 #1 → F3 #", "F8 #2 · Same", "当前 · F2 #1", "F6 #1 → 直连", "F8 #1 · Same", "引用 2 处"}},
+		{"10.1.3.1", []string{"F6 #2 → 直连", "F8 #1 · Same"}},
+	} {
+		got, err := pair.mappingReport(c, lib, tc.input)
+		if err != nil || strings.Contains(got, ".invalid") || strings.Contains(got, strings.TrimSpace(tc.input)) {
+			t.Fatal(got, err)
+		}
+		for _, part := range tc.parts {
+			if !strings.Contains(got, part) {
+				t.Fatal(part, got)
+			}
+		}
+	}
+	for _, input := range []string{"", "invalid", "10.1.2.3/32", "10.1.2.3,10.1.3.1", "172.16.0.1", "203.0.113.1"} {
+		if pair.hasMapping(input) {
+			t.Fatal("unexpected mapping", input)
+		}
+		if got, err := pair.mappingReport(c, lib, input); got != "" || err == nil {
+			t.Fatal(input, got)
+		}
+	}
+	if got, err := pair.mappingReport(c, lib+" ", "10.1.2.3"); got != "" || err != errChanged {
+		t.Fatal("stale library")
+	}
+	stale := pair
+	stale.revision[0] ^= 1
+	if got, err := stale.mappingReport(c, lib, "10.1.2.3"); got != "" || err != errChanged {
+		t.Fatal("stale comparison")
+	}
+	c.mappings[row.id].bindings[0].rule = c.rules[0].id
+	if got, err := pair.mappingReport(c, lib, "10.1.2.3"); got != "" || err != errChanged {
+		t.Fatal("rebound rule")
+	}
+}

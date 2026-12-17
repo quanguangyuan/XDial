@@ -40,6 +40,8 @@ const (
 	prefsDirectRanges
 	prefsGeneral
 	prefsLocateVPN
+	prefsInspectMapping
+	prefsBindingReport
 )
 
 func settingsTemplate() []uint16 {

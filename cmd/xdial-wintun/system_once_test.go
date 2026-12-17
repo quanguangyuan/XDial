@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/kafeifei/xdial/core/config"
@@ -74,6 +75,11 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if err != nil || pair.changes == nil || pair.changes.view("").added != target.String() || pair.changes.view("").removed != other.String() {
 		t.Fatal("review differs from preview", err)
 	}
+	report, err := pair.mappingReport(c, lib, input)
+	if err != nil || !strings.Contains(report, "所选 · F2 #2") || !strings.Contains(report, "F6 #1 → F3 #") || !strings.Contains(report, "F8 #2") || !strings.Contains(report, "默认出口（未命中映射）") || strings.Contains(report, endpoint) {
+		t.Fatal("wrong F10 binding report", err)
+	}
+	t.Log("F10 binding report verified the alternate mapping and saved default")
 	ranges, err := pair.selected.program.ranges()
 	if err != nil {
 		t.Fatal(err)

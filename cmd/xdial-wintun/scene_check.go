@@ -93,12 +93,13 @@ func prefixList(prefixes []netip.Prefix) string {
 // Only labels and compiled intervals outlive the snapshot. This selection is
 // deliberately separate from systemSelection, which can authorize a launch.
 type scenePreview struct {
-	scene, line string
-	program     *sceneProgram
+	id, scene, line string
+	program         *sceneProgram
 }
 
 type sceneComparison struct {
 	selected, current scenePreview
+	revision          [32]byte
 	comparisonIssue   string
 	changes           *sceneChanges
 }
@@ -141,7 +142,7 @@ func (c catalog) previewScene(p *config.Profile, id string) (scenePreview, error
 	if err != nil {
 		return scenePreview{}, err
 	}
-	return scenePreview{scene: c.sceneCard(id).scene, line: line, program: program}, nil
+	return scenePreview{id: id, scene: c.sceneCard(id).scene, line: line, program: program}, nil
 }
 
 func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparison, error) {
@@ -156,7 +157,7 @@ func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparis
 	if err != nil {
 		return sceneComparison{}, err
 	}
-	result := sceneComparison{selected: selected}
+	result := sceneComparison{selected: selected, revision: c.revision}
 	if row.id != c.active {
 		result.current, err = c.previewScene(p, c.active)
 		if err == errSceneUnsupported || err == errSceneLimit {
@@ -172,4 +173,62 @@ func (c catalog) settingsSceneCheck(lib string, row memberChoice) (sceneComparis
 		}
 	}
 	return result, nil
+}
+
+// Resolve the winning ordinal from the original program, even when adjacent
+// intervals were combined into a single candidate prefix.
+func (v scenePreview) binding(input string) (sceneInterval, bool) {
+	if v.program == nil {
+		return sceneInterval{}, false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(input))
+	if err != nil {
+		return sceneInterval{}, false
+	}
+	return v.program.lookup(addr)
+}
+
+func (pair sceneComparison) hasMapping(input string) bool {
+	a, _ := pair.selected.binding(input)
+	b, _ := pair.current.binding(input)
+	return a.mapping > 0 || b.mapping > 0
+}
+
+func (pair sceneComparison) mappingReport(c catalog, lib, input string) (string, error) {
+	if pair.revision != c.revision || c.checkSnapshot(lib) != nil || !pair.hasMapping(input) {
+		return "", errChanged
+	}
+	var lines []string
+	for i, v := range []scenePreview{pair.selected, pair.current} {
+		if v.program == nil {
+			continue
+		}
+		hit, ok := v.binding(input)
+		sc := c.scene(v.id)
+		if !ok || sc.id == "" || (i == 1 && v.id != c.active) {
+			return "", errChanged
+		}
+		title := "所选 · " + v.scene
+		if v.id == c.active {
+			title = "当前 · " + v.scene
+		}
+		if hit.mapping == 0 {
+			lines = append(lines, title+" · 默认出口（未命中映射）")
+			continue
+		}
+		bindings := c.mappings[v.id].bindings
+		if hit.mapping > len(bindings) || hit.rule < 1 || hit.rule > len(c.rules) {
+			return "", errChanged
+		}
+		b, r := bindings[hit.mapping-1], c.rules[hit.rule-1]
+		if b.rule != r.id || (b.line != "direct") != hit.vpn || (hit.vpn && b.line != sc.vpnID) {
+			return "", errChanged
+		}
+		outlet := "直连"
+		if hit.vpn {
+			outlet, _ = c.cardLine(b.line)
+		}
+		lines = append(lines, fmt.Sprintf("%s · F6 #%d → %s\r\nF8 #%d · %s · %s · 引用 %d 处", title, hit.mapping, outlet, hit.rule, previewLabel(r.label), r.summary, r.refs))
+	}
+	return strings.Join(lines, "\r\n"), nil
 }

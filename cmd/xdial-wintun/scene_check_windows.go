@@ -119,7 +119,11 @@ func (check *sceneCheckDialog) template() []uint16 {
 	if check.changes != nil {
 		width = 470
 	}
-	b := newDialogTemplate("XDial · 检查场景网段", width, 245+extra)
+	height := uint16(245) + extra
+	if check.settings {
+		height += 60
+	}
+	b := newDialogTemplate("XDial · 检查场景网段", width, height)
 	b.item(0x82, 0xffff, 0x4080, 14, 10, 272, 14, title)
 	b.item(0x82, 0xffff, 0x4080, 14, 27, 272, 14, check.selected.line)
 	b.item(0x82, 0xffff, 0x80, 14, 51, 69, 14, "IPv4 或网段")
@@ -148,11 +152,19 @@ func (check *sceneCheckDialog) template() []uint16 {
 		b.item(0x82, prefsRemovedTitle, 0x80, 309, 165, 147, 14, "")
 		b.item(0x81, prefsRemovedRanges, tab|0x00a00844, 309, 181, 147, 85, "")
 	}
-	b.item(0x80, formCancel, tab, width-90, 215+extra, 76, 20, back)
+	if check.settings {
+		b.item(0x81, prefsBindingReport, tab|0x00a00844, 14, 215+extra, width-28, 55, "")
+		b.item(0x80, prefsInspectMapping, tab|0x08000000, 14, height-30, 105, 20, "查看命中映射")
+	}
+	b.item(0x80, formCancel, tab, width-90, height-30, 76, 20, back)
 	return b.template()
 }
 
 func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
+	if check.settings {
+		ui.enable(prefsInspectMapping, check.hasMapping(input))
+		ui.label(prefsBindingReport, "")
+	}
 	ui.label(loginTargetResult, check.selected.program.explain(input))
 	view := check.ranges.view(input)
 	ui.label(prefsVPNTitle, view.vpnTitle)
@@ -170,6 +182,31 @@ func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
 		ui.label(prefsRemovedTitle, view.removedTitle)
 		ui.label(prefsRemovedRanges, view.removed)
 	}
+}
+
+func (check *sceneCheckDialog) inspectMapping(ui *settingsDialog) {
+	if !check.settings || check.ranges == nil {
+		return
+	}
+	input, ok := formText(ui.ctrl(loginTarget))
+	if !ok || !check.hasMapping(input) {
+		return
+	}
+	s := settingsWindow
+	if s == nil || s.check != check || !s.current() {
+		ui.label(prefsBindingReport, errChanged.Error())
+		return
+	}
+	lib, err := currentLibrary()
+	if err != nil {
+		ui.label(prefsBindingReport, errLibrary.Error())
+		return
+	}
+	report, err := check.mappingReport(tray.catalog, lib, input)
+	if err != nil {
+		report = err.Error()
+	}
+	ui.label(prefsBindingReport, report)
 }
 
 func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
@@ -213,6 +250,10 @@ func sceneCheckProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 					input = ""
 				}
 				check.explain(&ui, input)
+			}
+		case prefsInspectMapping:
+			if w>>16 == 0 {
+				check.inspectMapping(&ui)
 			}
 		case formCancel:
 			user32.NewProc("EndDialog").Call(hwnd, formCancel)

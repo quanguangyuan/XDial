@@ -26,7 +26,7 @@ func checkHiddenSceneQuery(t *testing.T, d *loginDialog, c catalog, instance win
 			t.Fatal(err)
 		}
 		ui := settingsDialog{hwnd: h}
-		if d.check.hwnd != h || d.hwnd != owner.hwnd || ui.ctrl(loginPassword) != 0 || ui.ctrl(loginUser) != 0 || ui.ctrl(formSave) != 0 || ui.ctrl(loginSystem) != 0 {
+		if d.check.hwnd != h || d.hwnd != owner.hwnd || ui.ctrl(loginPassword) != 0 || ui.ctrl(loginUser) != 0 || ui.ctrl(formSave) != 0 || ui.ctrl(loginSystem) != 0 || ui.ctrl(prefsInspectMapping) != 0 || ui.ctrl(prefsBindingReport) != 0 {
 			t.Fatal("login controls or wrong owner")
 		}
 		if owner.send(loginPassword, 0xd2, 0, 0) == 0 || owner.send(loginReveal, 0xf0, 0, 0) != 0 {
