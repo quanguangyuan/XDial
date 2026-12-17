@@ -53,7 +53,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		sel := c.accountSelection(row, sample || locked || tray.previewLocked)
 		if sel.server != "" {
 			loginIndex = len(actions)
-			actions = append(actions, menuItem{title: "用此线路连接 VPN（仅本次）…"})
+			actions = append(actions, menuItem{title: "设置此线路账号…"})
 		}
 		batchIndex := len(actions)
 		if !locked && l.canStartScene() {

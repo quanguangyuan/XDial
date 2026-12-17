@@ -63,7 +63,7 @@ func settingsTemplate() []uint16 {
 	} {
 		d.item(0x80, b.id, tab, 10, uint16(148+i*21), 84, 18, b.title)
 	}
-	d.item(0x80, prefsLineLogin, tab, 10, 253, 84, 18, "线路系统 VPN…")
+	d.item(0x80, prefsLineLogin, tab, 10, 253, 84, 18, "按线路连接…")
 	d.item(0x80, prefsSceneLogin, tab, 10, 253, 84, 18, "按场景连接…")
 	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
 	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
@@ -74,7 +74,7 @@ func settingsTemplate() []uint16 {
 	d.item(0x80, prefsFindScenes, tab, 390, 32, 78, 18, "查找场景")
 	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
 	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
-	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "本次连接…")
+	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "线路账号…")
 	d.item(0x80, prefsSceneCheck, tab, 312, 218, 75, 20, "检查网段…")
 	d.item(0x80, prefsQuick, tab, 393, 218, 75, 20, "")
 	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")

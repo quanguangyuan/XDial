@@ -5,7 +5,11 @@ SetCompressor /SOLID lzma
 CRCCheck force
 !include "MUI2.nsh"
 !include "x64.nsh"
+!ifdef EDITION
+!define APP "XDial ${EDITION} ${REV}"
+!else
 !define APP "XDial Wintun ${REV}"
+!endif
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XDialWintunLab-${REV}"
 !define GUI "xdial-wintun-tray.exe"
 Name "${APP}"
@@ -20,7 +24,7 @@ ShowInstDetails show
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "从开始菜单打开「${APP}」。面板关闭后，点击任务栏通知区的 XDial 图标可再次打开。$\r$\n$\r$\n首次打开为离线示例。"
+!define MUI_FINISHPAGE_TEXT "从开始菜单打开「${APP}」。面板关闭后，点击任务栏通知区的 XDial 图标可再次打开。$\r$\n$\r$\n打开账号并确认保存，点按拨盘连接。"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "立即打开 XDial Wintun"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchTray

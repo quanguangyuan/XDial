@@ -16,6 +16,7 @@ var shell32 = windows.NewLazySystemDLL("shell32.dll")
 const trayMessage = 0x8001
 
 var tray struct {
+	homeSession bool
 	latencyDemo latencyJobs
 	traffic     trafficMeter
 	diagnostic  diagnostics
@@ -33,6 +34,12 @@ var tray struct {
 
 func previewOnly() bool { return tray.options.dir == "" }
 func trayLabels() (string, string) {
+	if homeMode() {
+		if tray.phase == trayStarting {
+			return "连接中", "正在建立 VPN 隧道"
+		}
+		return tray.labels(time.Now())
+	}
 	if previewOnly() {
 		if tray.phase == trayOnline {
 			return "连接态预览", "未发起网络连接"
@@ -97,7 +104,7 @@ func showTray() {
 }
 func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
 func stopTray() {
-	if tray.phase == trayOnline && tray.session.proc != 0 {
+	if !tray.homeSession && tray.phase == trayOnline && tray.session.proc != 0 {
 		sampleTraffic()
 	}
 	if tray.session.stop != 0 && windows.SetEvent(tray.session.stop) == nil {
@@ -121,7 +128,13 @@ func exitTray() {
 	}
 	user32.NewProc("DestroyWindow").Call(tray.hwnd)
 }
-func toggleConnection() { startOrStop(false) }
+func toggleConnection() {
+	if homeMode() {
+		homeDial()
+		return
+	}
+	startOrStop(false)
+}
 func startOrStop(rules bool) {
 	if rules && (previewOnly() || !tray.canStart()) {
 		return
@@ -195,6 +208,10 @@ func startOrStop(rules bool) {
 	}
 }
 func pollTray() {
+	if tray.homeSession {
+		pollHome()
+		return
+	}
 	s := &tray.session
 	if s.proc == 0 {
 		return
@@ -267,7 +284,11 @@ func trayMenu() {
 	if previewOnly() {
 		add(6, "切换预览")
 	} else if tray.canStart() {
-		add(2, "连接（单目标 VPN）")
+		if homeMode() {
+			add(2, "连接 VPN")
+		} else {
+			add(2, "连接（单目标 VPN）")
+		}
 		if tray.options.target.IsValid() {
 			add(19, "按场景网段连接（直连阻断）")
 		}
@@ -418,7 +439,13 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		} else if accountHit(x, y) {
 			showAccount()
 		} else if x >= 16 && x < 344 && y >= 439 && y < 479 {
-			if tray.phase == trayOnline && !previewOnly() {
+			if homeMode() {
+				if tray.homeSession {
+					tray.session.requestFocus()
+				} else {
+					showSettings()
+				}
+			} else if tray.phase == trayOnline && !previewOnly() {
 				showTraffic()
 			} else {
 				setupTray()

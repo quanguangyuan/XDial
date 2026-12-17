@@ -1356,7 +1356,7 @@ func TestLineBrowserLoginWindows(t *testing.T) {
 				return 8
 			case 3:
 				for i, a := range items {
-					if !strings.Contains(a.title, "用此线路连接 VPN") {
+					if !strings.Contains(a.title, "设置此线路账号") {
 						continue
 					}
 					switch mode {

@@ -44,6 +44,8 @@ const (
 
 // Only the single-host worker returns input to its caller.
 type loginDialog struct {
+	editor          *accountEditor
+	dialSlot        string
 	hwnd, font      uintptr
 	system          *traySession // elevated worker only
 	child           *traySession // standard user only
@@ -77,6 +79,9 @@ var loginWindow *loginDialog
 var loginCallback = windows.NewCallback(loginProc)
 
 func (d *loginDialog) template() []uint16 {
+	if d.editor != nil {
+		return d.editor.template(d.server)
+	}
 	if d.settingsEntry != nil {
 		return d.settingsEntry.template()
 	}
@@ -163,6 +168,10 @@ func showAccount() {
 		message("账号", "请先断开连接或退出连接态预览。", 0x40)
 		return
 	}
+	if homeMode() {
+		showAccountDialog(homeSelection())
+		return
+	}
 	showAccountDialog(tray.catalog.systemSelection(previewOnly()))
 }
 
@@ -188,7 +197,7 @@ func showLineAccount(sel systemSelection) {
 
 // F3 already holds the menu guard. F10 owns its nested dialogs.
 func showAccountDialog(sel systemSelection) {
-	d := loginDialog{server: sel.server, selection: sel, lines: tray.catalog.accountLines(previewOnly()), verify: connectAccount}
+	d := loginDialog{server: sel.server, selection: sel, editor: &accountEditor{}}
 	d.showFromTray()
 }
 
@@ -296,6 +305,10 @@ func (d *loginDialog) submit() {
 		user32.NewProc("EndDialog").Call(d.hwnd, formSave)
 		return
 	}
+	d.beginConnection(server, user, password)
+}
+func (d *loginDialog) beginConnection(server, user, password string) {
+	ui := settingsDialog{hwnd: d.hwnd}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	ch := make(chan loginResult, 1)
@@ -438,6 +451,9 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		return 0
 	}
 	ui := settingsDialog{hwnd: hwnd}
+	if d.editor != nil {
+		return d.editor.handle(d, ui, msg, w, l)
+	}
 	switch msg {
 	case 0x110:
 		d.hwnd = hwnd
@@ -462,6 +478,19 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(22*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 		if d.font != 0 {
 			ui.send(loginHeading, 0x30, d.font, 1)
+		}
+		if d.system != nil && d.dialSlot != "" {
+			a, e := readAccount(d.dialSlot)
+			if e != nil || a.Server != d.server || d.system.stopped() {
+				windows.SetEvent(d.system.failed)
+				user32.NewProc("EndDialog").Call(hwnd, formCancel)
+				return 1
+			}
+			d.showSession(true)
+			ui.label(loginHeading, "正在连接 VPN")
+			user32.NewProc("ShowWindow").Call(ui.ctrl(formSave), 0)
+			d.beginConnection(a.Server, a.User, a.Password)
+			return 1
 		}
 		if d.settingsEntry != nil {
 			user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))

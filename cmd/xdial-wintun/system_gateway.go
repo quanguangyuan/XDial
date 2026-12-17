@@ -80,11 +80,15 @@ func (sel systemSelection) sessionLabel(c catalog, candidates int) string {
 }
 
 // Gateway plus at most 512 newline-delimited IPv4 prefixes and NUL.
-type gatewayRecord [260 + maxScenePrefixes*19]byte
+type gatewayRecord [326 + maxScenePrefixes*19]byte
 
 func encodeGateway(server string) (gatewayRecord, error) {
 	var b gatewayRecord
-	if _, _, err := parseGateway(server); len(server) >= len(b) || err != nil {
+	_, payload, e := unpackDial(server)
+	if e != nil {
+		return b, e
+	}
+	if _, _, err := parseGateway(payload); len(server) >= len(b) || err != nil {
 		return b, errChanged
 	}
 	copy(b[:], server)

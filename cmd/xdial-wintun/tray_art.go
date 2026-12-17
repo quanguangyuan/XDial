@@ -161,8 +161,8 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
 		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
 		{153, 213, 191, 30, 12, 400, 0x536872, target},
-		{71, accountTop + 6, 231, 22, 15, 650, 0x192a30, "账号 · 登录 VPN"},
-		{71, accountTop + 28, 232, 22, 12, 400, 0x536872, "系统 VPN · 专用浏览器"},
+		{71, accountTop + 6, 231, 22, 15, 650, 0x192a30, "账号"},
+		{71, accountTop + 28, 232, 22, 12, 400, 0x536872, "点击设置账号"},
 		{18, 440, 324, 38, 13, 450, 0x3b646b, link},
 	}
 	if !online {

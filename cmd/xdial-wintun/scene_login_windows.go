@@ -77,11 +77,11 @@ func (r *settingsLoginReview) template() []uint16 {
 	if !r.permits(r.selection, scoped) {
 		return nil
 	}
-	title, detail, serverTitle := "按线路连接系统 VPN", "仅本次使用所选线路 · 不更改场景", "VPN 网关 · 网关范围"
+	title, detail, serverTitle := "按线路连接 VPN", "仅本次使用所选线路 · 不更改场景", "VPN 网关 · 网关范围"
 	hint := "不应用场景规则。网关未下发分流时可能接入全部私有 IPv4 网段。请在 Windows 授权后输入账号密码。"
 	action := uint16(loginSystem)
 	if scoped {
-		title, detail, serverTitle = "按当前场景连接系统 VPN", r.scene, fmt.Sprintf("VPN 网关 · %d 个候选私网段", r.count)
+		title, detail, serverTitle = "按当前场景连接 VPN", r.scene, fmt.Sprintf("VPN 网关 · %d 个候选私网段", r.count)
 		hint = "仅接入场景和网关共同允许的私网。请先核对网段，确认 Windows 授权后再输入账号和密码。"
 		if r.once {
 			title = "仅本次按所选场景连接"
@@ -89,7 +89,7 @@ func (r *settingsLoginReview) template() []uint16 {
 		}
 		action = loginSceneVPN
 	}
-	b := newDialogTemplate("XDial · 系统 VPN", 292, 201)
+	b := newDialogTemplate("XDial · VPN", 292, 201)
 	b.item(0x82, loginHeading, 0x80, 14, 10, 264, 20, title)
 	b.item(0x82, loginElapsed, 0x4080, 14, 37, 264, 15, detail)
 	b.item(0x82, loginTraffic, 0x4080, 14, 55, 264, 15, r.line)
@@ -99,7 +99,7 @@ func (r *settingsLoginReview) template() []uint16 {
 	if scoped {
 		b.item(0x80, loginSceneCheck, tab, 14, 168, 78, 20, "检查网段…")
 	}
-	b.item(0x80, loginReturn, tab, 14, 168, 86, 20, "返回系统 VPN")
+	b.item(0x80, loginReturn, tab, 14, 168, 86, 20, "返回连接窗口")
 	b.item(0x80, formCancel, tab|1, 106, 168, 62, 20, "返回设置")
 	b.item(0x80, action, tab, 174, 168, 104, 20, "确认并继续…")
 	return b.template()

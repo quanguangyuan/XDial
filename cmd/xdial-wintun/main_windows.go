@@ -84,6 +84,13 @@ func run() error {
 			return errors.New("preview requires a standard user and no additional flags")
 		}
 		tray.previewLocked = *preview
+		if !*preview {
+			dir, e := prepareHome()
+			if e != nil {
+				return e
+			}
+			return runTray(trayOptions{dir: dir}, false)
+		}
 		return runTray(trayOptions{}, false)
 	}
 	if trayBuild == "1" && !*panel && !child {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"golang.org/x/sys/windows"
 	"math"
+	"os"
 	"strings"
 	"time"
 	"unsafe"
@@ -244,7 +245,29 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	if !previewOnly() {
 		meter = &tray.traffic
 	}
-	labels := append(s.panel(view.phase, title, hint, addr, link, meter, time.Now()), cards...)
+	if homeMode() {
+		meter = nil
+		addr = editionName()
+		link = "打开设置"
+		if tray.homeSession {
+			link = "查看连接详情"
+		}
+	}
+	labels := s.panel(view.phase, title, hint, addr, link, meter, time.Now())
+	if homeMode() {
+		labels[2].label = "VPN"
+		labels[5].label = "账号"
+		if employeeProfile != "" {
+			labels[5].label = "公司 VPN"
+		}
+		labels[6].label = "点击设置账号"
+		if path, err := accountPath(homeSelection().slot()); err == nil {
+			if _, e := os.Stat(path); e == nil {
+				labels[6].label = "账号已保存"
+			}
+		}
+	}
+	labels = append(labels, cards...)
 	s.flush()
 	for _, v := range labels {
 		s.text(v.x, v.y, v.w, v.h, v.size, v.weight, v.color, v.label)
