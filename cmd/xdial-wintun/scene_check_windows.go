@@ -162,7 +162,12 @@ func (check *sceneCheckDialog) template() []uint16 {
 
 func (check *sceneCheckDialog) explain(ui *settingsDialog, input string) {
 	if check.settings {
-		ui.enable(prefsInspectMapping, check.hasMapping(input))
+		label := "查看命中映射"
+		if mappingSummaryQuery(input) {
+			label = "按映射统计"
+		}
+		ui.label(prefsInspectMapping, label)
+		ui.enable(prefsInspectMapping, check.canInspectMappings(input))
 		ui.label(prefsBindingReport, "")
 	}
 	ui.label(loginTargetResult, check.selected.program.explain(input))
@@ -189,7 +194,7 @@ func (check *sceneCheckDialog) inspectMapping(ui *settingsDialog) {
 		return
 	}
 	input, ok := formText(ui.ctrl(loginTarget))
-	if !ok || !check.hasMapping(input) {
+	if !ok || !check.canInspectMappings(input) {
 		return
 	}
 	s := settingsWindow

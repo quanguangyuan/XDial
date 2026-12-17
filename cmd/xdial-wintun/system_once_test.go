@@ -80,6 +80,11 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 		t.Fatal("wrong F10 binding report", err)
 	}
 	t.Log("F10 binding report verified the alternate mapping and saved default")
+	summary, err := pair.mappingReport(c, lib, "10.253.255.240/29,"+input)
+	if err != nil || strings.Count(summary, "共 8 个地址") != 2 || strings.Count(summary, "默认出口 → 直连 · 7 个地址") != 2 || strings.Count(summary, "1 个地址 · F8 #") != 2 {
+		t.Fatal("wrong aggregate mapping totals", err)
+	}
+	t.Log("F10 mapping totals verified one bound and seven default addresses per scene")
 	ranges, err := pair.selected.program.ranges()
 	if err != nil {
 		t.Fatal(err)

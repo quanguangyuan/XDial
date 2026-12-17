@@ -221,8 +221,8 @@ func TestSceneMappingReport(t *testing.T) {
 			}
 		}
 	}
-	for _, input := range []string{"", "invalid", "10.1.2.3/32", "10.1.2.3,10.1.3.1", "172.16.0.1", "203.0.113.1"} {
-		if pair.hasMapping(input) {
+	for _, input := range []string{"", "invalid", "10.1.2.3/24", "10.1.2.3,", "172.16.0.1", "203.0.113.1"} {
+		if pair.canInspectMappings(input) {
 			t.Fatal("unexpected mapping", input)
 		}
 		if got, err := pair.mappingReport(c, lib, input); got != "" || err == nil {
@@ -240,5 +240,63 @@ func TestSceneMappingReport(t *testing.T) {
 	c.mappings[row.id].bindings[0].rule = c.rules[0].id
 	if got, err := pair.mappingReport(c, lib, "10.1.2.3"); got != "" || err != errChanged {
 		t.Fatal("rebound rule")
+	}
+}
+
+func TestSceneMappingSummary(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	pair, err := c.settingsSceneCheck(lib, c.settingsRows(settingsScenes)[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "10.1.2.0/23，10.1.2.3,10.1.2.0/24,172.16.0.1,172.16.0.1"
+	got, err := pair.mappingReport(c, lib, input)
+	if err != nil || !pair.canInspectMappings(input) || strings.Count(got, "共 513 个地址") != 2 || strings.Count(got, "默认出口 → F3 #") != 2 || strings.Contains(got, ".invalid") {
+		t.Fatal(got, err)
+	}
+	parts := strings.Split(got, "当前 · ")
+	if len(parts) != 2 || !strings.Contains(parts[0], "256 个地址 · F8 #2") || !strings.Contains(parts[0], "F6 #2 → 直连 · 256 个地址 · F8 #1") || !strings.Contains(parts[1], "F6 #1 → 直连 · 512 个地址") || strings.Contains(parts[1], "F6 #2") {
+		t.Fatal(got)
+	}
+	simple, err := pair.mappingReport(c, lib, "172.16.0.1,10.1.2.0/23")
+	if err != nil || simple != got {
+		t.Fatal("query order or duplicates affected totals", simple, err)
+	}
+	defaults, err := pair.mappingReport(c, lib, "192.168.0.0/16")
+	if err != nil || strings.Contains(defaults, "F6 #") || strings.Count(defaults, "默认出口 → F3 #") != 2 || strings.Count(defaults, "65536 个地址") != 4 {
+		t.Fatal(defaults, err)
+	}
+	if got, err := pair.mappingReport(c, lib+" ", input); got != "" || err != errChanged {
+		t.Fatal("stale summary")
+	}
+	for _, bad := range []string{"10.1.2.3/24", "10.1.2.3,invalid", strings.Repeat("10.1.2.3,", 16) + "10.1.2.3"} {
+		if got, err := pair.mappingReport(c, lib, bad); got != "" || err == nil || pair.canInspectMappings(bad) {
+			t.Fatal(bad, got)
+		}
+	}
+}
+
+func TestSceneMappingCountsKeepDistinctRules(t *testing.T) {
+	p := scopedFixture()
+	p.RuleSets[0].CIDRs = []string{"10.1.2.0/26", "10.1.2.192/26"}
+	p.Scenarios[0].Bindings[0].LineID = "one"
+	program, err := compileSceneProgram(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := parseSceneTargets("10.1.2.0/23,10.1.2.255")
+	counts, err := program.mappingCounts(q, 2)
+	want := []mappingCount{{1, true, 128}, {2, true, 128}, {0, true, 256}}
+	if err != nil || !slices.Equal(counts, want) || q.count(program.prefixes) != 512 {
+		t.Fatal(counts, err)
+	}
+	p.RuleSets[0].Invert = true
+	program, err = compileSceneProgram(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err = program.mappingCounts(q, 2)
+	if err != nil || counts[0].count != 384 || counts[1].count != 128 || counts[2].count != 0 {
+		t.Fatal(counts, err)
 	}
 }

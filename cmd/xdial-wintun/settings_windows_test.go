@@ -167,7 +167,21 @@ func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.
 		t.Fatal("accepted stale library", got)
 	}
 	tray.sample = lib
-	for _, input := range []string{"172.16.0.1", "10.1.2.3/32", "10.1.2.3,10.1.3.1", "invalid"} {
+	for _, input := range []string{"10.1.2.3/32", "10.1.2.3,10.1.3.1", "10.1.2.0/23,10.1.2.3"} {
+		ui.label(loginTarget, input)
+		if label, ok := formText(ui.ctrl(prefsInspectMapping)); !ok || label != "按映射统计" || !enabled() {
+			t.Fatal("missing summary action", label)
+		}
+		if got, _ := formText(ui.ctrl(prefsBindingReport)); got != "" {
+			t.Fatal("retained prior results")
+		}
+		s.check.inspectMapping(&ui)
+		want, err := pair.mappingReport(c, lib, input)
+		if got, ok := formText(ui.ctrl(prefsBindingReport)); err != nil || !ok || got != want || got == "" {
+			t.Fatal("wrong mapping counts", got, err)
+		}
+	}
+	for _, input := range []string{"172.16.0.1", "10.1.2.3/24", "10.1.2.3,invalid", "invalid"} {
 		ui.label(loginTarget, input)
 		if got, ok := formText(ui.ctrl(prefsBindingReport)); !ok || got != "" || enabled() {
 			t.Fatal("stale binding", input, got)
