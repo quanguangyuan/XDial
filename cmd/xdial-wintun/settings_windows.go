@@ -49,39 +49,39 @@ const (
 
 func settingsTemplate() []uint16 {
 	const tab = 0x10000
-	const list = tab | 0x101 // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
+	const list = tab | 0x151 // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
 	d := newDialogTemplate("XDial 设置", 480, 282)
 	d.item(0x82, 0xffff, 0x80, 12, 12, 80, 11, "配置")
 	d.item(0x83, prefsNav, list, 10, 29, 84, 90, "")
 	d.item(0x82, prefsGeneral, 0x80, 12, 132, 80, 11, "通用")
-	d.item(0x80, prefsLocateVPN, tab, 10, 124, 84, 18, "定位 VPN 线路")
+	d.item(0x80, prefsLocateVPN, tab|11, 10, 124, 84, 18, "定位 VPN 线路")
 	for i, b := range []struct {
 		id    uint16
 		title string
 	}{
 		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"},
 	} {
-		d.item(0x80, b.id, tab, 10, uint16(148+i*21), 84, 18, b.title)
+		d.item(0x80, b.id, tab|11, 10, uint16(148+i*21), 84, 18, b.title)
 	}
-	d.item(0x80, prefsLineLogin, tab, 10, 253, 84, 18, "按线路连接…")
-	d.item(0x80, prefsSceneLogin, tab, 10, 253, 84, 18, "按场景连接…")
+	d.item(0x80, prefsLineLogin, tab|11, 10, 253, 84, 18, "按线路连接…")
+	d.item(0x80, prefsSceneLogin, tab|11, 10, 253, 84, 18, "按场景连接…")
 	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
 	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
 	d.item(0x82, prefsStatus, 0x82, 244, 13, 224, 12, "")
 	d.item(0x82, 0xffff, 0x80, 116, 36, 26, 12, "搜索")
-	d.item(0x81, prefsSearch, tab|0x800080, 143, 32, 192, 18, "")
-	d.item(0x80, prefsClear, tab, 341, 32, 43, 18, "清除")
-	d.item(0x80, prefsFindScenes, tab, 390, 32, 78, 18, "查找场景")
-	d.item(0x83, prefsRows, list|0xa00000, 116, 57, 352, 156, "")
+	d.item(0x81, prefsSearch, tab|0x80, 149, 35, 179, 12, "")
+	d.item(0x80, prefsClear, tab|11, 341, 32, 43, 18, "清除")
+	d.item(0x80, prefsFindScenes, tab|11, 390, 32, 78, 18, "查找场景")
+	d.item(0x83, prefsRows, list|0x200000, 116, 57, 352, 156, "")
 	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
-	d.item(0x80, prefsConnect, tab, 312, 218, 75, 20, "线路账号…")
-	d.item(0x80, prefsSceneCheck, tab, 312, 218, 75, 20, "检查网段…")
-	d.item(0x80, prefsQuick, tab, 393, 218, 75, 20, "")
-	d.item(0x80, prefsMore, tab, 116, 250, 76, 20, "")
-	d.item(0x80, prefsRelated, tab, 198, 250, 66, 20, "")
-	d.item(0x80, prefsAdd, tab, 270, 250, 75, 20, "")
-	d.item(0x80, formSave, tab|1, 351, 250, 63, 20, "打开")
-	d.item(0x80, formCancel, tab, 420, 250, 48, 20, "关闭")
+	d.item(0x80, prefsConnect, tab|11, 312, 218, 75, 20, "线路账号…")
+	d.item(0x80, prefsSceneCheck, tab|11, 312, 218, 75, 20, "检查网段…")
+	d.item(0x80, prefsQuick, tab|11, 393, 218, 75, 20, "")
+	d.item(0x80, prefsMore, tab|11, 116, 250, 76, 20, "")
+	d.item(0x80, prefsRelated, tab|11, 198, 250, 66, 20, "")
+	d.item(0x80, prefsAdd, tab|11, 270, 250, 75, 20, "")
+	d.item(0x80, formSave, tab|11, 351, 250, 63, 20, "打开")
+	d.item(0x80, formCancel, tab|11, 420, 250, 48, 20, "关闭")
 	return d.template()
 }
 
@@ -367,6 +367,23 @@ func (s *settingsDialog) refresh() {
 
 func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	s := settingsWindow
+	if s != nil && hwnd == s.hwnd {
+		switch msg {
+		case 0x2b:
+			return s.paintItem(l)
+		case 0x14:
+			return s.paintBackground(w)
+		case 0x138, 0x136:
+			gdi.NewProc("SetBkMode").Call(w, 1)
+			gdi.NewProc("SetTextColor").Call(w, 0x342921)
+			return settingsBrush(w, 0xf8f7f6)
+		case 0x134:
+			if l == s.ctrl(prefsNav) {
+				return settingsBrush(w, 0xf8f7f6)
+			}
+			return settingsBrush(w, 0xffffff)
+		}
+	}
 	if s == nil || s.busy {
 		return 0
 	}

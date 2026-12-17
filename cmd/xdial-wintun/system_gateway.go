@@ -84,11 +84,11 @@ type gatewayRecord [326 + maxScenePrefixes*19]byte
 
 func encodeGateway(server string) (gatewayRecord, error) {
 	var b gatewayRecord
-	_, payload, e := unpackDial(server)
+	slot, payload, e := unpackDial(server)
 	if e != nil {
 		return b, e
 	}
-	if _, _, err := parseGateway(payload); len(server) >= len(b) || err != nil {
+	if _, _, _, err := dialGateway(slot, payload); len(server) >= len(b) || err != nil {
 		return b, errChanged
 	}
 	copy(b[:], server)

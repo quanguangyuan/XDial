@@ -52,6 +52,9 @@ func planSystem(s *session.ConnSession, gateway netip.Addr, existing []netip.Pre
 }
 
 func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope []netip.Prefix) (systemPlan, error) {
+	return planDial(s, gateway, existing, scope, false)
+}
+func planDial(s *session.ConnSession, gateway netip.Addr, existing, scope []netip.Prefix, internet bool) (systemPlan, error) {
 	var empty systemPlan
 	if s.DynamicSplitTunneling {
 		return empty, errSystemDynamic
@@ -62,7 +65,19 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 	}
 	var b netipx.IPSetBuilder
 	coverage := systemCoverage{scoped: scope != nil}
-	if scope == nil {
+	if internet {
+		if !gateway.Is4() {
+			return empty, errSystemPlan
+		}
+		b.AddSet(dialIPv4)
+		for _, p := range scope {
+			if !dialIPv4.ContainsPrefix(p) {
+				return empty, errSystemPlan
+			}
+			b.RemovePrefix(p)
+		}
+		scope = nil
+	} else if scope == nil {
 		scope = privateRanges
 	}
 	for _, block := range scope {

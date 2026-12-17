@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"golang.org/x/sys/windows"
 	"math"
-	"os"
+
 	"strings"
 	"time"
 	"unsafe"
@@ -172,7 +172,11 @@ func layoutPanel() {
 	tray.dpi = int32(dx)
 	px := func(v int32) int32 { return (v*tray.dpi + 48) / 96 }
 	height := int32(panelHeight)
-	r := positionPanel(anchor, mi.work, px(360), px(height), px(7))
+	if homeMode() {
+		height = int32(home.height(tray.catalog))
+	}
+	width := min(px(360), (mi.work.bottom-mi.work.top)*360/height)
+	r := positionPanel(anchor, mi.work, width, width*height/360, px(7))
 	if overflow { // Leave the notification icon clickable while keeping the panel at the taskbar edge.
 		width := r.right - r.left
 		x := anchor.left - px(7) - width
@@ -245,29 +249,12 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 	if !previewOnly() {
 		meter = &tray.traffic
 	}
+	var labels []panelText
 	if homeMode() {
-		meter = nil
-		addr = editionName()
-		link = "打开设置"
-		if tray.homeSession {
-			link = "查看连接详情"
-		}
+		labels = s.drawHome(view, title, hint, status)
+	} else {
+		labels = append(s.panel(view.phase, title, hint, addr, link, meter, time.Now()), cards...)
 	}
-	labels := s.panel(view.phase, title, hint, addr, link, meter, time.Now())
-	if homeMode() {
-		labels[2].label = "VPN"
-		labels[5].label = "账号"
-		if employeeProfile != "" {
-			labels[5].label = "公司 VPN"
-		}
-		labels[6].label = "点击设置账号"
-		if path, err := accountPath(homeSelection().slot()); err == nil {
-			if _, e := os.Stat(path); e == nil {
-				labels[6].label = "账号已保存"
-			}
-		}
-	}
-	labels = append(labels, cards...)
 	s.flush()
 	for _, v := range labels {
 		s.text(v.x, v.y, v.w, v.h, v.size, v.weight, v.color, v.label)

@@ -66,7 +66,13 @@ Double-click the GUI as a standard user. Public and Employee keep separate local
 
 Open 账号 or press F1, enter the account, then choose 确认. This saves the exact password using current-user Windows DPAPI and does not dial. Changing a manual gateway clears the draft. 退出账号 deletes the account for the displayed line after confirmation. A line or gateway change never redirects that saved password. Uninstalling the executable leaves local data intact.
 
-Click the dial to request one connection with the saved account. Review the gateway, scope and Windows authorization prompt. Private IPv4 scenes use their compiled range. If a preset uses unsupported rules, the explicit confirmation instead describes gateway routing without scenario filtering. Decline if that scope is unsuitable. A manual gateway uses gateway routing. Click again to stop. No login at startup or automatic retries.
+Open 上网方式 to choose a scenario in place. Scroll for additional entries. The automatic switch enables Wi-Fi matching only with consent while disconnected and visible. Manual selection turns it off. Disconnect before switching.
+
+The home dial starts one saved-account connection after confirmation and Windows authorization. The worker runs without a separate account window. Click again to stop. The tray shows elapsed time and samples the current temporary adapter for download and upload rates. Expand the footer for counters, the configured scenario and actual route coverage. No login at startup or automatic retry.
+
+When the selected VPN is the scenario default, the confirmation covers public and private IPv4. The adapter uses gateway includes when supplied, respects gateway exclusions, excludes manual direct CIDRs in binding order, preserves existing non-default routes and the gateway endpoint, and skips special-use addresses. With no include list this may carry most public IPv4 traffic. No default route is written. The same set gates both packet directions. A public route does not establish reachability or egress permission. Domain and remote rule sets are not applied in this mode. Domestic sites may also use the VPN. IPv6 uses the system network. Decline if the scope is unsuitable.
+
+For direct-default scenes with VPN bindings, private IPv4 rules use the existing compiled range where supported. Unsupported rules require confirmation of gateway-only private routing. Manual gateway connections remain private-only. A fully direct employee scene needs no tunnel.
 
 ### Local paired packaging
 

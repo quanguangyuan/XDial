@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+	"net/netip"
+	"sslcon/session"
+	"time"
+)
+
+func homeAlias(id string) string { return fmt.Sprintf("XDial-%x", sha256.Sum256([]byte(id)))[:24] }
+
+// The dial has no modal window. Parent exit and explicit stop both cancel
+// the handshake and the running session, then wait for adapter cleanup.
+func runHomeWorker(s *traySession, id, slot, payload string) error {
+	host, scope, internet, err := dialGateway(slot, payload)
+	if err != nil {
+		return errCancelled
+	}
+	a, err := readAccount(slot)
+	if err != nil || a.Server != host || s.stopped() {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchDone := make(chan struct{})
+	defer func() { cancel(); <-watchDone }()
+	go func() {
+		defer close(watchDone)
+		for ctx.Err() == nil {
+			r, e := windows.WaitForMultipleObjects([]windows.Handle{s.proc, s.stop}, false, 150)
+			if e != nil || r != uint32(windows.WAIT_TIMEOUT) {
+				cancel()
+				return
+			}
+		}
+	}()
+	windows.SetEvent(s.starting)
+	result := connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
+		return openDialAdapter(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health)
+	})
+	a = savedAccount{}
+	w := result.session
+	if w == nil {
+		if !s.stopped() {
+			windows.SetEvent(s.failed)
+		}
+		if result.status == systemCleanupWarning {
+			return errCleanup
+		}
+	} else {
+		if internet && w.systemPlan != nil {
+			for _, r := range w.systemPlan.routes {
+				if dialPublic.OverlapsPrefix(r) {
+					windows.SetEvent(s.checking)
+					break
+				}
+			}
+		}
+		if ctx.Err() == nil && windows.SetEvent(s.ready) == nil {
+			select {
+			case <-ctx.Done():
+			case <-w.done:
+				if !s.stopped() {
+					windows.SetEvent(s.failed)
+				}
+			}
+		}
+		windows.SetEvent(s.stopping)
+		cancel()
+		w.close()
+		if w.cleanupFailed != nil && w.cleanupFailed() {
+			return errCleanup
+		}
+	}
+	return windows.SetEvent(s.cleaned)
+}
+
+func sampleHome(now time.Time) {
+	if now.Sub(home.lastSample) < time.Second {
+		return
+	}
+	home.lastSample = now
+	var sample trafficSample
+	rows, err := winipcfg.GetIfTable2Ex(0)
+	if err == nil {
+		for _, n := range rows {
+			if n.Alias() == home.alias && n.OperStatus == winipcfg.IfOperStatusUp && n.InterfaceGUID != (windows.GUID{}) {
+				sample = trafficSample{id: n.InterfaceGUID.String(), down: n.InOctets, up: n.OutOctets}
+				break
+			}
+		}
+	}
+	tray.traffic.observe(now, sample)
+}

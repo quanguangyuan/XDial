@@ -20,6 +20,7 @@ func TestHomeEdition(t *testing.T) {
 			t.Fatal("public preset")
 		}
 	} else {
+		checkEmployeeDial(t, lib, c)
 		t.Logf("employee scenes %d, active VPN %t", len(c.scenes), c.accountServer(false) != "")
 		if c.accountServer(false) == "" {
 			t.Fatal("missing initial VPN")

@@ -430,7 +430,25 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			trayMenu()
 		}
 		return 0
+	case 0x20a:
+		if homeMode() && home.expanded && len(tray.catalog.scenes) > 4 {
+			n := len(tray.catalog.scenes)
+			delta := 1
+			if int16(w>>16) > 0 {
+				delta = -1
+			}
+			home.offset = (home.offset + n + delta) % n
+			refreshTray()
+			return 0
+		}
 	case 0x202:
+		if homeMode() {
+			var bounds paintRect
+			user32.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&bounds)))
+			width := max(1, int(bounds.right))
+			homeClick(int(int16(l))*360/width, int(int16(l>>16))*360/width)
+			return 0
+		}
 		x, y := int(int16(l))*96/int(max(tray.dpi, 96)), int(int16(l>>16))*96/int(max(tray.dpi, 96))
 		if x >= 16 && x < 344 && y >= 247 && y < 303 {
 			catalogMenu(false)
@@ -439,13 +457,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		} else if accountHit(x, y) {
 			showAccount()
 		} else if x >= 16 && x < 344 && y >= 439 && y < 479 {
-			if homeMode() {
-				if tray.homeSession {
-					tray.session.requestFocus()
-				} else {
-					showSettings()
-				}
-			} else if tray.phase == trayOnline && !previewOnly() {
+			if tray.phase == trayOnline && !previewOnly() {
 				showTraffic()
 			} else {
 				setupTray()

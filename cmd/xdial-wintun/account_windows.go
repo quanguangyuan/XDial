@@ -44,8 +44,8 @@ const (
 
 // Only the single-host worker returns input to its caller.
 type loginDialog struct {
-	editor          *accountEditor
-	dialSlot        string
+	editor *accountEditor
+
 	hwnd, font      uintptr
 	system          *traySession // elevated worker only
 	child           *traySession // standard user only
@@ -478,19 +478,6 @@ func loginProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		d.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(22*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 		if d.font != 0 {
 			ui.send(loginHeading, 0x30, d.font, 1)
-		}
-		if d.system != nil && d.dialSlot != "" {
-			a, e := readAccount(d.dialSlot)
-			if e != nil || a.Server != d.server || d.system.stopped() {
-				windows.SetEvent(d.system.failed)
-				user32.NewProc("EndDialog").Call(hwnd, formCancel)
-				return 1
-			}
-			d.showSession(true)
-			ui.label(loginHeading, "正在连接 VPN")
-			user32.NewProc("ShowWindow").Call(ui.ctrl(formSave), 0)
-			d.beginConnection(a.Server, a.User, a.Password)
-			return 1
 		}
 		if d.settingsEntry != nil {
 			user32.NewProc("SetFocus").Call(ui.ctrl(formCancel))

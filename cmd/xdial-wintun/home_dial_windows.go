@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
+	"github.com/kafeifei/xdial/core/config"
 	"golang.org/x/sys/windows"
 	"os"
 	"time"
@@ -37,6 +38,10 @@ func homeDial() {
 		return
 	}
 	sel := homeSelection()
+	if employeeProfile != "" && tray.catalog.scene(tray.catalog.active).vpnID == "" {
+		message("当前场景", "此场景全部直连，无需连接 VPN。", 0x40)
+		return
+	}
 	if sel.temporary || (sel.server == "" && (employeeProfile != "" || tray.catalog.scene(tray.catalog.active).vpnID != "")) {
 		message("XDial", "当前场景没有可用的 VPN 线路，请先选择场景。", 0x40)
 		return
@@ -55,7 +60,25 @@ func homeDial() {
 	}
 	payload := server
 	scopeText := "使用网关允许的私网范围，未下发范围时使用私有 IPv4 网段。"
-	if sel.server != "" {
+	internet := sel.server != "" && tray.catalog.scene(sel.scene).defaultID == sel.line
+	if internet {
+		raw, e := config.ProfileLibraryRuntime(lib)
+		if e != nil {
+			showError(errLibrary)
+			return
+		}
+		profile, e := config.ParseProfile([]byte(raw))
+		if e != nil {
+			showError(errLibrary)
+			return
+		}
+		payload, e = internetPayload(profile, sel)
+		if e != nil {
+			showError(e)
+			return
+		}
+		scopeText = "本场景默认走 VPN。将接入网关允许的公网和私网 IPv4，保留本地路由与手动直连网段。域名和远程规则未生效，部分国内流量也可能走 VPN。IPv6 仍由系统处理。"
+	} else if sel.server != "" {
 		scope, err := sel.sceneScope(tray.catalog, lib)
 		switch err {
 		case nil:
@@ -92,6 +115,14 @@ func homeDial() {
 	}
 	tray.start()
 	tray.homeSession = true
+	tray.traffic = trafficMeter{}
+	home.alias = homeAlias(id)
+	home.internet = internet
+	home.routed = false
+	home.lastSample = time.Time{}
+	home.expanded = false
+	home.details = false
+	layoutPanel()
 	refreshTray()
 	if e = s.launchWorker(tray.hwnd, exe, systemSignalID(id, payload), args); e != nil {
 		s.close()
@@ -132,6 +163,7 @@ func pollHome() {
 			tray.finish(exitCleanup)
 		case failed == windows.WAIT_OBJECT_0:
 			tray.finish(exitLost)
+			tray.detail = "请检查账号、网关和接入范围"
 		default:
 			tray.finish(exitCancelled)
 			tray.detail = "已断开"
@@ -148,9 +180,13 @@ func pollHome() {
 	switch s.systemNotice(tray.phase == trayStopping) {
 	case noticeOnline:
 		tray.ready(time.Now())
+		if on, e := windows.WaitForSingleObject(s.checking, 0); e == nil {
+			home.routed = on == windows.WAIT_OBJECT_0
+		}
+		sampleHome(time.Now())
 	case noticeFailed, noticeEnded:
 		tray.phase = trayStopping
-		tray.detail = "请查看连接详情"
+		tray.detail = "正在清理连接"
 	case noticeStopping:
 		tray.stopping()
 	}

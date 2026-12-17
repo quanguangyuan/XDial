@@ -23,7 +23,7 @@ const (
 func (p systemPlan) excludedBy(addr netip.Addr) scopeReason {
 	c := p.coverage
 	switch {
-	case !addr.Is4() || !addr.IsPrivate():
+	case !addr.Is4() || (!addr.IsPrivate() && !c.candidate.Contains(addr)):
 		return outsidePrivate
 	case !c.candidate.Contains(addr):
 		return outsideScene

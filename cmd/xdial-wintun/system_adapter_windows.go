@@ -122,6 +122,9 @@ func systemWithScope(scope []netip.Prefix) systemOpener {
 }
 
 func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, check func(*systemAdapter) error) loginResult {
+	return openDialAdapter(ctx, s, gateway, scope, false, "", check)
+}
+func openDialAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error) loginResult {
 	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
@@ -131,7 +134,7 @@ func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway net
 	for _, row := range rows {
 		existing = append(existing, row.DestinationPrefix.Prefix())
 	}
-	p, err := planSystemScope(s, gateway, existing, scope)
+	p, err := planDial(s, gateway, existing, scope, internet)
 	if err != nil {
 		if issue, ok := err.(*systemPlanIssue); ok {
 			return loginResult{status: issue.advice(), issue: issue}
@@ -141,7 +144,10 @@ func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway net
 	if ctx.Err() != nil {
 		return failed
 	}
-	name := "XDial-" + rand.Text()[:18]
+	name := alias
+	if name == "" {
+		name = "XDial-" + rand.Text()[:18]
+	}
 	before, err := winipcfg.GetIfTable2Ex(0)
 	if err != nil {
 		return failed

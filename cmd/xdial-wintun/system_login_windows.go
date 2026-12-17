@@ -29,6 +29,9 @@ func runSystemWorker(id string, selected bool) error {
 	if err != nil {
 		return errCancelled
 	}
+	if slot != "" {
+		return runHomeWorker(&s, id, slot, payload)
+	}
 	server := payload
 	open := systemOpener(openSystem)
 	if selected {
@@ -41,7 +44,7 @@ func runSystemWorker(id string, selected bool) error {
 			open = systemWithScope(scope)
 		}
 	}
-	d := loginDialog{dialSlot: slot, system: &s, server: server, scoped: server != payload, verify: func(ctx context.Context, server, user, password string) loginResult {
+	d := loginDialog{system: &s, server: server, scoped: server != payload, verify: func(ctx context.Context, server, user, password string) loginResult {
 		if s.stopped() {
 			return loginResult{status: loginUnavailable}
 		}
