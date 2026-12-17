@@ -46,3 +46,32 @@ func TestCatalogResourceFormWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogSingleDestinationWindows(t *testing.T) {
+	old := tray
+	defer func() { tray = old }()
+	tray.catalog = catalog{sources: []sourceRow{{ID: "sub", Remote: true}, {ID: "local"}}}
+	tray.options = trayOptions{}
+	tray.phase = trayIdle
+	tray.quitting = false
+	tray.previewLocked = false
+	saved := false
+	showVPNForm(lineRow{}, 0, func(_ uintptr, title, hint string, fields []formField) bool {
+		if len(fields) != 3 || !fields[2].Toggle || hint != "" || fields[1].Cue == "" || formTemplate(title, hint, fields) == nil {
+			t.Fatal("unexpected create form")
+		}
+		fields[0].Value = "Test"
+		fields[1].Value = "example.invalid"
+		fields[2].Selected = 1
+		return true
+	}, func(e catalogEdit) error {
+		saved = true
+		if e.enabled || e.targetSourceID != "local" || e.index != 1 {
+			t.Fatal("wrong destination or state")
+		}
+		return nil
+	})
+	if !saved {
+		t.Fatal("missing save")
+	}
+}

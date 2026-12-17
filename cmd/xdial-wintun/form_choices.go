@@ -8,6 +8,8 @@ import (
 
 type formField struct {
 	Secret    bool
+	Cue       string
+	Toggle    bool // Two choices, with index zero meaning on.
 	Label     string
 	Value     string
 	Choices   []string

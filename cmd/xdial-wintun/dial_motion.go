@@ -119,30 +119,62 @@ func (m *dialMotion) tick(now time.Time, phase trayPhase, reduced bool) bool {
 	}
 	return work || m.angle > 0 || m.light != target
 }
+
+// The ring and holes use the Mac dark-surface accent and success tints.
+// Keep the glow inside the rounded header, including at fractional DPI.
+func dialBackdrop(x, y float64, m dialMotion) uint32 {
+	t := m.light * m.light * (3 - 2*m.light)
+	base := blend(0x304e57, 0x1b2932, (x-16+(y-50)*.36)/384)
+	glow := .10 + .20*t
+	if m.working {
+		glow = .20
+	}
+	d := (x-264)*(x-264) + (y-129)*(y-129)
+	return blend(base, blend(0xa2b3bc, 0x91ad98, t), glow*math.Exp(-d/4300))
+}
 func (s *surface) rotary(m dialMotion) {
 	t := m.light * m.light * (3 - 2*m.light)
-	ring := blend(0x60757c, 0xa6c39d, t)
-	disc := blend(0x4b626b, 0x92ae90, t)
-	s.arc(264, 129, 61, 0, 360, 1.7, ring)
-	if m.working {
-		a := float64(m.last.UnixMilli()%1600) * 360 / 1600
-		s.arc(264, 129, 61, a, a+86, 2.3, 0xf4d596)
-	}
-	s.circle(264, 129, 54, disc)
+	const white = 0xffffff
+	const success = 0x91ad98
+	const accent = 0xa2b3bc
+	ring := blend(0x657780, success, t)
+	// Evaluate coverage against the circle rather than a polygon. Fade the
+	// moving highlight along the same track so it never leaves a seam.
+	angle := float64(m.last.UnixMilli()%1600) * 360 / 1600
+	s.shape(201, 66, 126, 126, func(x, y float64) float64 {
+		return math.Abs(math.Hypot(x-264, y-129)-61) - 1.15
+	}, func(x, y float64) uint32 {
+		if !m.working {
+			return ring
+		}
+		offset := math.Mod(math.Atan2(y-129, x-264)*180/math.Pi-angle+720, 360)
+		if offset >= 96 {
+			return ring
+		}
+		return blend(ring, accent, min(offset/86, (96-offset)/10))
+	})
+	disc := blend(0x41555f, 0x86a590, t)
+	s.circle(264, 129, 55, blend(0x71828a, 0xb6cbbd, t))
+	s.round(210, 75, 108, 108, 54, func(x, y float64) uint32 { return blend(disc, white, .095*(1-(y-75)/108)) })
 	for i := 0; i < 6; i++ {
 		x, y := holePoint(i, m.angle)
-		color := blend(0x304752, 0xfffce5, t)
-		if i == m.hole && (m.down || m.working) {
-			color = 0xf9e5b3
+		pressed := i == m.hole && (m.down || m.working)
+		dark, lit := uint32(0x30424b), uint32(0xf9fbfa)
+		if pressed {
+			dark = accent
+			lit = blend(lit, success, .55)
 		}
 		if t > 0 {
-			s.circle(x, y, 11, blend(disc, 0xb5c699, t))
+			s.round(x-14, y-14, 28, 28, 14, func(a, b float64) uint32 {
+				d := max(0., math.Hypot(a-x, b-y)-8.6)
+				return blend(blend(disc, white, .095*(1-(b-75)/108)), white, .24*t*math.Exp(-d*d/10))
+			})
 		}
-		s.circle(x, y, 8.6, color)
+		s.round(x-8.6, y-8.6, 17.2, 17.2, 8.6, func(_, b float64) uint32 { return blend(blend(dark, 0x111d24, .28*max(0., 1-(b-y+8.6)/4)), lit, t) })
 	}
-	s.circle(264, 129, 18.5, blend(0x8c9ca0, 0xcddbb8, t))
-	s.circle(264, 129, 17.5, blend(0x60757d, 0x78967a, t))
-	s.arc(264, 129, 7, -45, 225, 1.9, 0xf7faf9)
-	s.line(264, 121, 264, 128, 1.9, 0xf7faf9)
-	s.line(286.4, 154.1, 294.2, 163.2, 10, blend(0x93a2a7, 0xf4f8f5, t))
+	s.circle(264, 129, 18.5, blend(disc, white, .32+.18*t))
+	s.circle(264, 129, 17.3, blend(disc, white, .09))
+	s.arc(264, 129, 7, -45, 225, 1.9, white)
+	s.line(264, 121, 264, 128, 1.9, white)
+	s.line(286.4, 154.1, 294.2, 163.2, 10, blend(0xa2b0b7, 0xf3f7f5, t))
 }

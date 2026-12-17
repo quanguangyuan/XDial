@@ -207,9 +207,9 @@ func catalogMenu(lines bool) {
 }
 func showVPNForm(l lineRow, ordinal int, form func(uintptr, string, string, []formField) bool, save func(catalogEdit) error) {
 	title := "编辑 VPN 线路"
-	hint := "仅支持主机名或 IPv4，可附端口。每次登录手动输入账号。"
+	hint := ""
 	if l.id == "" {
-		title = "新增 VPN 线路"
+		title = "添加 AnyConnect"
 	} else {
 		if l.kind != "vpn" || l.remote || ordinal < 1 || ordinal > len(tray.catalog.lines) || tray.catalog.lines[ordinal-1] != l {
 			return
@@ -243,11 +243,11 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 		return
 	}
 	title := "编辑场景 · " + c.sceneLabel(sc)
-	hint := "保留规则绑定。更换默认线路时，保存前会预览单目标 VPN。"
+	hint := "更换默认线路会保留原有规则。"
 	selected := sc.defaultID
 	if sc.id == "" {
 		title = "新建场景"
-		hint = "保存前可查看新场景的单目标 VPN。选中新场景会关闭自动选择。"
+		hint = "选用新场景会关闭自动选择。"
 		if selected == "" {
 			selected = c.selected().id
 		} else if !c.line(selected).canStartScene() {

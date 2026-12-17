@@ -45,16 +45,18 @@ const (
 	prefsLocateVPN
 	prefsInspectMapping
 	prefsBindingReport
+	prefsActions
+	prefsConfig
 )
 
 func settingsTemplate() []uint16 {
 	const tab = 0x10000
 	const list = tab | 0x151 // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
 	d := newDialogTemplate("XDial 设置", 480, 282)
-	d.item(0x82, 0xffff, 0x80, 12, 12, 80, 11, "配置")
+	d.item(0x82, prefsConfig, 0x80, 12, 12, 80, 11, "配置")
 	d.item(0x83, prefsNav, list, 10, 29, 84, 90, "")
 	d.item(0x82, prefsGeneral, 0x80, 12, 132, 80, 11, "通用")
-	d.item(0x80, prefsLocateVPN, tab|11, 10, 124, 84, 18, "定位 VPN 线路")
+
 	for i, b := range []struct {
 		id    uint16
 		title string
@@ -63,25 +65,27 @@ func settingsTemplate() []uint16 {
 	} {
 		d.item(0x80, b.id, tab|11, 10, uint16(148+i*21), 84, 18, b.title)
 	}
-	d.item(0x80, prefsLineLogin, tab|11, 10, 253, 84, 18, "按线路连接…")
-	d.item(0x80, prefsSceneLogin, tab|11, 10, 253, 84, 18, "按场景连接…")
-	d.item(0x82, 0xffff, 0x11, 103, 0, 1, 282, "") // SS_ETCHEDVERT
-	d.item(0x82, prefsHeading, 0x80, 116, 8, 130, 20, "")
-	d.item(0x82, prefsStatus, 0x82, 244, 13, 224, 12, "")
-	d.item(0x82, 0xffff, 0x80, 116, 36, 26, 12, "搜索")
-	d.item(0x81, prefsSearch, tab|0x80, 149, 35, 179, 12, "")
-	d.item(0x80, prefsClear, tab|11, 341, 32, 43, 18, "清除")
-	d.item(0x80, prefsFindScenes, tab|11, 390, 32, 78, 18, "查找场景")
-	d.item(0x83, prefsRows, list|0x200000, 116, 57, 352, 156, "")
-	d.item(0x82, prefsCount, 0x4080, 116, 224, 190, 12, "")
-	d.item(0x80, prefsConnect, tab|11, 312, 218, 75, 20, "线路账号…")
-	d.item(0x80, prefsSceneCheck, tab|11, 312, 218, 75, 20, "检查网段…")
-	d.item(0x80, prefsQuick, tab|11, 393, 218, 75, 20, "")
-	d.item(0x80, prefsMore, tab|11, 116, 250, 76, 20, "")
-	d.item(0x80, prefsRelated, tab|11, 198, 250, 66, 20, "")
-	d.item(0x80, prefsAdd, tab|11, 382, 250, 86, 20, "")
-	d.item(0x80, formSave, tab|11, 268, 250, 61, 20, "打开")
-	d.item(0x80, formCancel, tab|11, 333, 250, 45, 20, "关闭")
+	d.item(0x82, prefsHeading, 0x80, 118, 10, 128, 20, "")
+	d.item(0x82, prefsStatus, 0x82, 246, 14, 220, 12, "")
+	d.item(0x81, prefsSearch, tab|0x80, 126, 38, 287, 12, "")
+	d.item(0x80, prefsClear, tab|11, 427, 34, 39, 20, "清除")
+	d.item(0x83, prefsRows, list|0x200000, 116, 60, 352, 178, "")
+	d.item(0x82, prefsCount, 0x4080, 118, 253, 126, 13, "")
+	d.item(0x80, prefsActions, tab|11, 246, 248, 55, 22, "更多 ⋯")
+	d.item(0x80, formSave, tab|11, 307, 248, 67, 22, "打开")
+	d.item(0x80, prefsAdd, tab|11, 380, 248, 88, 22, "")
+	// Keep command labels and enabled states available to the native menu.
+	for _, cmd := range []struct {
+		id    uint16
+		label string
+	}{
+		{prefsLocateVPN, "定位 VPN 线路"}, {prefsFindScenes, "查找场景"},
+		{prefsLineLogin, "按线路连接…"}, {prefsSceneLogin, "按场景连接…"},
+		{prefsConnect, "线路账号…"}, {prefsSceneCheck, "检查网段…"},
+		{prefsQuick, ""}, {prefsMore, ""}, {prefsRelated, ""},
+	} {
+		d.item(0x80, cmd.id, 0, 0, 0, 0, 0, cmd.label)
+	}
 	return d.template()
 }
 
@@ -94,6 +98,7 @@ type settingsDialog struct {
 	hwnd, headingFont uintptr
 	page              settingsPage
 	rows              []memberChoice
+	cards             []settingsSummary
 	queries, selected [len(settingsPages)]string
 	revision          [32]byte
 	dir               string
@@ -194,8 +199,11 @@ func (s *settingsDialog) init() bool {
 			return false
 		}
 	}
+	for _, id := range []uintptr{prefsRelated, prefsQuick, prefsConnect, prefsLineLogin, prefsSceneLogin, prefsSceneCheck, prefsMore, prefsLocateVPN, prefsFindScenes} {
+		user32.NewProc("ShowWindow").Call(s.ctrl(id), 0)
+	}
 	s.send(prefsNav, 0x1a0, 0, 32*dpi/96) // LB_SETITEMHEIGHT
-	s.send(prefsRows, 0x1a0, 0, 38*dpi/96)
+	s.send(prefsRows, 0x1a0, 0, 46*dpi/96)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
 	s.refresh()
@@ -223,15 +231,7 @@ func (s *settingsDialog) buttons() {
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
 	s.enable(prefsRelated, ok)
-	var connectVisible, checkVisible uintptr
-	if s.page == settingsLines {
-		connectVisible = 5
-	} else if s.page == settingsScenes {
-		checkVisible = 5
-	}
-	var locate, general uintptr = 0, 5
 	if s.page == settingsScenes {
-		locate, general = 5, 0
 		line, found := tray.catalog.settingsSceneVPN(sel.row)
 		label := "定位 VPN 线路"
 		if found {
@@ -240,28 +240,19 @@ func (s *settingsDialog) buttons() {
 		s.label(prefsLocateVPN, label)
 		s.enable(prefsLocateVPN, ok && found)
 	} else if s.page == settingsLines && s.visit != nil {
-		locate, general = 5, 0
 		s.label(prefsLocateVPN, fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal))
 		s.enable(prefsLocateVPN, true)
 	}
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsGeneral), general)
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsLocateVPN), locate)
-	var findVisible uintptr
+
 	if s.page == settingsLines {
-		findVisible = 5
 		s.label(prefsFindScenes, "查找场景")
 		_, usable := tray.catalog.sceneLine(sel.row)
 		s.enable(prefsFindScenes, ok && usable)
 	} else if s.page == settingsScenes && s.search.line.id != "" {
-		findVisible = 5
 		s.label(prefsFindScenes, "全部线路")
 		s.enable(prefsFindScenes, true)
 	}
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsFindScenes), findVisible)
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneCheck), checkVisible)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsSceneLogin), checkVisible)
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsLineLogin), connectVisible)
 	canLogin := ok && s.canOpenSettingsLogin(sel)
 	if ok && sel.page == settingsScenes && sel.row.id != tray.catalog.active {
 		s.label(prefsSceneLogin, "仅本次连接…")
@@ -270,14 +261,8 @@ func (s *settingsDialog) buttons() {
 	}
 	s.enable(prefsSceneLogin, canLogin && sel.page == settingsScenes)
 	s.enable(prefsLineLogin, canLogin && sel.page == settingsLines)
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsConnect), connectVisible)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
 	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
-	visible := uintptr(0)
-	if s.page == settingsLines || s.page == settingsScenes {
-		visible = 5
-	}
-	user32.NewProc("ShowWindow").Call(s.ctrl(prefsQuick), visible)
 	if quick.label == "" {
 		quick.label = "无可用操作"
 	}
@@ -306,12 +291,15 @@ func (s *settingsDialog) refresh() {
 		title = fmt.Sprintf("场景 · F3 #%d", s.search.line.ordinal)
 	}
 	s.label(prefsHeading, title)
-	mode := "本机配置库"
+	mode := ""
 	if previewOnly() {
 		mode = "离线示例 · 退出后丢弃"
 	}
 	if !tray.canStart() {
-		mode += " · 连接期间只读"
+		if mode != "" {
+			mode += " · "
+		}
+		mode += "连接期间只读"
 	}
 	s.label(prefsStatus, mode)
 	s.enable(prefsLibrary, tray.canStart() && !tray.previewLocked)
@@ -320,7 +308,16 @@ func (s *settingsDialog) refresh() {
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, "＋ "+p.add)
 	s.enable(prefsAdd, tray.canStart())
-	s.enable(prefsClear, s.queries[s.page] != "")
+	cue := "搜索" + p.title
+	if s.page == settingsScenes {
+		cue += "（名称或 ip=…）"
+	}
+	user32.NewProc("SendMessageW").Call(s.ctrl(prefsSearch), 0x1501, 1, uintptr(unsafe.Pointer(wide(cue))))
+	clearState := uintptr(0)
+	if s.queries[s.page] != "" {
+		clearState = 5
+	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsClear), clearState)
 	all := tray.catalog.settingsRows(s.page)
 	var rows []memberChoice
 	var hint string
@@ -345,19 +342,37 @@ func (s *settingsDialog) refresh() {
 		}
 	}
 	s.rows = rows
+	s.cards = make([]settingsSummary, len(rows))
+	names := make(map[string]int, len(rows))
+	for i, row := range rows {
+		v, ok := tray.catalog.compactRow(s.page, row, tray.canStart())
+		if !ok {
+			continue
+		}
+		if s.page == settingsScenes && (s.sceneTarget != "" || s.search.line.id != "") {
+			v.sceneCoverage(row.label)
+		}
+		s.cards[i] = v
+		names[v.name]++
+	}
+	for i, v := range s.cards {
+		if names[v.name] > 1 {
+			s.cards[i].name = fmt.Sprintf("#%d  %s", rows[i].ordinal, v.name)
+		}
+	}
 	if len(rows) > 0 {
 		s.send(prefsRows, 0x186, uintptr(index), 0)
 	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
-	count := fmt.Sprintf("显示 %d / %d 项　·　双击打开，#编号查找", len(rows), len(all))
-	if s.page == settingsScenes {
-		count = fmt.Sprintf("显示 %d/%d · #编号 或 ip=10.1.2.3", len(rows), len(all))
+	count := fmt.Sprintf("共 %d 项", len(all))
+	if len(rows) != len(all) {
+		count = fmt.Sprintf("%d / %d 项", len(rows), len(all))
 	}
 	if hint != "" {
 		count = hint
 	} else if len(rows) == 0 {
-		count = "没有匹配的" + p.title + "，请调整搜索条件。"
+		count = "没有匹配的" + p.title
 		if len(all) == 0 {
 			count = "暂无" + p.title
 		}
@@ -376,12 +391,21 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			return s.paintBackground(w)
 		case 0x138, 0x136:
 			gdi.NewProc("SetBkMode").Call(w, 1)
-			gdi.NewProc("SetTextColor").Call(w, 0x342921)
-			return settingsBrush(w, 0xf8f7f6)
+			if l == s.ctrl(prefsHeading) {
+				gdi.NewProc("SetTextColor").Call(w, settingsInk)
+			} else {
+				gdi.NewProc("SetTextColor").Call(w, settingsMuted)
+			}
+			if l == s.ctrl(prefsConfig) || l == s.ctrl(prefsGeneral) {
+				return settingsBrush(w, settingsRail)
+			}
+			return settingsBrush(w, settingsCanvas)
 		case 0x134:
 			if l == s.ctrl(prefsNav) {
-				return settingsBrush(w, 0xf8f7f6)
+				return settingsBrush(w, settingsRail)
 			}
+			return settingsBrush(w, settingsCanvas)
+		case 0x133:
 			return settingsBrush(w, 0xffffff)
 		}
 	}
@@ -432,6 +456,10 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				s.queries[s.page] = q
 				s.refresh()
 			}
+		}
+	case prefsActions:
+		if notification == 0 {
+			s.actionMenu()
 		}
 	case prefsLocateVPN:
 		if notification == 0 {
@@ -671,4 +699,43 @@ func (s settingsSelection) open(c catalog, related bool) {
 		}
 	}
 	message(settingsPages[s.page].title+"详情", s.row.label, 0x40)
+}
+
+func (s *settingsDialog) actionIDs() []uintptr {
+	ids := []uintptr{prefsRelated}
+	switch s.page {
+	case settingsLines:
+		ids = append(ids, prefsQuick, prefsConnect, prefsLineLogin, prefsFindScenes)
+		if s.visit != nil {
+			ids = append(ids, prefsLocateVPN)
+		}
+	case settingsScenes:
+		ids = append(ids, prefsQuick, prefsSceneCheck, prefsSceneLogin, prefsLocateVPN)
+		if s.search.line.id != "" {
+			ids = append(ids, prefsFindScenes)
+		}
+	}
+	return append(ids, prefsMore)
+}
+func (s *settingsDialog) actionMenu() {
+	ids := s.actionIDs()
+	items := make([]menuItem, len(ids))
+	for i, id := range ids {
+		ctrl := s.ctrl(id)
+		label, _ := formText(ctrl)
+		enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(ctrl)
+		items[i] = menuItem{title: label, disabled: enabled == 0}
+	}
+	n := pickForWindow(s.hwnd, items)
+	if n < 0 || !s.current() {
+		return
+	}
+	switch id := ids[n]; id {
+	case prefsFindScenes:
+		s.findLineScenes()
+	case prefsLocateVPN:
+		s.locateSceneVPN()
+	default:
+		s.run(id)
+	}
 }

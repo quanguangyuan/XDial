@@ -338,3 +338,39 @@ func TestSettingsLocateSceneVPN(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsCompactRows(t *testing.T) {
+	c, err := projectLibrary(routeFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range settingsPages {
+		page := settingsPage(i)
+		for _, row := range c.settingsRows(page) {
+			v, ok := c.compactRow(page, row, true)
+			if !ok || v.name == "" || v.detail == "" || strings.Contains(v.name+v.detail+v.state, ".invalid") || strings.Contains(v.name+v.detail+v.state, "SENSITIVE") {
+				t.Fatalf("unsafe or incomplete card %d #%d", i, row.ordinal)
+			}
+			if page == settingsScenes && v.active != (row.id == c.active) {
+				t.Fatal("wrong active scene")
+			}
+			if v.canToggle != (page == settingsLines && c.settingsQuick(page, row, true).op != "") {
+				t.Fatal("unavailable switch")
+			}
+			if locked, _ := c.compactRow(page, row, false); locked.canToggle {
+				t.Fatal("read-only switch")
+			}
+			row.id = "stale"
+			if _, ok := c.compactRow(page, row, true); ok {
+				t.Fatal("stale card")
+			}
+		}
+	}
+	for input, want := range map[string]string{"部分覆盖 · VPN 候选 1/2 · Name": "1/2 覆盖", "VPN 候选 1/1 · Name": "1/1 覆盖", "3 个候选网段 · Name": "3 个候选网段"} {
+		v := settingsSummary{}
+		v.sceneCoverage(input)
+		if v.detail != want {
+			t.Fatal(v.detail)
+		}
+	}
+}

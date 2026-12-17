@@ -86,9 +86,13 @@ While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to
 
 ### Advanced settings
 
-For ordinary browsers, open a local library in the tray GUI and go to F10 → 线路. Select a usable VPN and choose 按线路连接 on the left. Compare the original F3 number and read-only gateway, then choose 确认并继续 to review the network changes. This uses the gateway range for one session, even for the active scene’s VPN. Without split routes it can include the private IPv4 ranges. To apply scene rules, use F10 → 场景 → 按场景连接 instead. Neither opening nor cancelling the review changes the active scene or automatic selection. Only enter credentials in the authorized system VPN window. 本次连接 still offers the dedicated Edge option.
+F10 opens 线路, 线路组, 规则 and 场景. Double-click a row to open it. Use 更多 for contextual commands, including reference lookups, scope checks and connection reviews. The original keyboard shortcuts and search by #number still work. The row switch appears only when the line can change state. The active scene has a checkmark. Selecting a row does not activate a scene.
 
-F3 → 设置此线路账号 and F10 → 线路 → 线路账号 edit the saved account for that specific line. Choose a scene using that line before dialing.
+Choose 添加线路 → AnyConnect, enter a name and server, and set 启用线路. A single local destination is selected automatically. With multiple local destinations, 保存到 also sets the editing source. Saving does not connect. Existing account and reference protections still apply.
+
+For ordinary browsers, open a local library in the tray GUI and go to F10 → 线路. Select a usable VPN and choose 更多 → 按线路连接. Compare the original F3 number and read-only gateway, then choose 确认并继续 to review the network changes. This uses the gateway range for one session, even for the active scene’s VPN. Without split routes it can include the private IPv4 ranges. To apply scene rules, use F10 → 场景 → 更多 → 按场景连接 instead. Neither opening nor cancelling the review changes the active scene or automatic selection. Only enter credentials in the authorized system VPN window. 本次连接 still offers the dedicated Edge option.
+
+F3 → 设置此线路账号 and F10 → 线路 → 更多 → 线路账号 edit the saved account for that specific line. Choose a scene using that line before dialing.
 
 After Windows authorization, the status window and the tray’s right-click menu keep the original F3 number for this session. 仅本次 marks a temporary line. Gateway mode uses no scene rules. Manual entry has no line number. Scene mode also shows the original F2 number and the number of candidate private ranges. For the actual ranges after gateway filtering, choose 返回系统 VPN and open 接入范围 once connected. The status summary omits names and server addresses.
 
@@ -104,7 +108,7 @@ In F10 → 场景, search for ip=10.1.2.3 or 目标=10.1.2.0/24 to find scenes w
 
 To check multiple destinations in F10 → 场景, enter up to 16 private IPv4 addresses or CIDRs, for example ip=10.1.2.0/24,172.16.0.1 or ip=10.1.2.0/24 目标=172.16.0.1. Full matches appear before partial matches. Add 覆盖=全部 to keep only scenes covering every requested address. Overlapping ranges and repeated addresses count once. A malformed entry clears the results. Original F2 and F3 numbers and any selected line restriction still apply. 检查网段 carries the list into the comparisons. F10 also accept comma-separated targets directly in that window. The query does not change the scope reviewed for connection.
 
-In F10 → 场景 → 检查网段, enter one private IPv4 address and choose 查看命中映射. The read-only report shows the original F2 scene, winning F6 binding, F8 rule, reference count and destination for each available side. A default outlet has no binding number. For a single address the button is disabled when neither side matches a binding. Changing the query clears the report. Reopen the check after a library change. The search and active scene stay unchanged.
+In F10 → 场景 → 更多 → 检查网段, enter one private IPv4 address and choose 查看命中映射. The read-only report shows the original F2 scene, winning F6 binding, F8 rule, reference count and destination for each available side. A default outlet has no binding number. For a single address the button is disabled when neither side matches a binding. Changing the query clears the report. Reopen the check after a library change. The search and active scene stay unchanged.
 
 For a CIDR or a list such as 10.1.2.0/23,10.1.2.3, choose 按映射统计 in the same window. Each scene counts the union of the requested addresses once. Counts follow the first winning F6 binding in scene order, even when several rules share an outlet. The default outlet appears last if used. The totals describe the configuration before gateway and local route exclusions.
 

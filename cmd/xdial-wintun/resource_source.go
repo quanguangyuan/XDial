@@ -3,7 +3,7 @@ package main
 import "fmt"
 
 func (c catalog) localSourceField() (formField, []memberChoice) {
-	f := formField{Label: "保存并设为编辑来源（仅本地）"}
+	f := formField{Label: "保存到（设为编辑来源）"}
 	var rows []memberChoice
 	for i, s := range c.sources {
 		if s.Remote || s.ID == "" {

@@ -40,7 +40,7 @@ func routingMenu(groups bool) {
 }
 func groupName(l lineRow) {
 	fields := []formField{{Label: "组名称", Value: l.name}}
-	if editForm(tray.hwnd, "线路组设置", "用 F5 添加成员和选择出口。VPN 和 Tailscale 请直接绑定到场景。", fields) {
+	if editForm(tray.hwnd, "线路组设置", "VPN 和 Tailscale 请直接绑定到场景。", fields) {
 		changeOnce(catalogEdit{op: "group", id: l.id, name: fields[0].Value})
 	}
 }

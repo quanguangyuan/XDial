@@ -6,8 +6,8 @@ import (
 )
 
 func (l lineRow) vpnFields(ordinal int, uses []lineUse) []formField {
-	status := formField{Label: "状态", Choices: []string{"启用", "停用"}}
-	server := formField{Label: "服务器", Value: l.server, ReadOnly: l.protected}
+	status := formField{Label: "启用线路", Toggle: l.refs == 0, Choices: []string{"启用", "停用"}}
+	server := formField{Label: "服务器", Cue: "主机名或 IPv4，可附端口", Value: l.server, ReadOnly: l.protected}
 	if l.id != "" && !l.enabled {
 		status.Selected = 1
 	}

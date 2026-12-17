@@ -85,7 +85,7 @@ func manualForm(e catalogEdit, refs int) {
 		title = "新建手动规则"
 	}
 	fields := manualFields(e, refs)
-	hint := "每行一项或用逗号分隔。保存后用 F6 绑定场景，F7 预览。"
+	hint := "每行一项，或用逗号分隔。"
 	if refs > 0 {
 		hint = fmt.Sprintf("已有 %d 处引用，修改会影响相关场景。每行一项或用逗号分隔。", refs)
 	}

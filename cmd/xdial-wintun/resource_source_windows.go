@@ -15,8 +15,12 @@ func resourceForm(e catalogEdit, title, hint string, fields []formField, read fu
 			report(errors.New("请先在配置来源中新建空白本地来源"))
 			return
 		}
-		choices = rows
-		fields = append(fields, field)
+		if len(rows) == 1 {
+			e.targetSourceID, e.index = rows[0].id, rows[0].ordinal-1
+		} else {
+			choices = rows
+			fields = append(fields, field)
+		}
 	}
 	for current() && form(tray.hwnd, title, hint, fields) {
 		if !current() || !read(&e, fields) {

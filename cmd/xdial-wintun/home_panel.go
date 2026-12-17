@@ -88,7 +88,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	}
 	h := p.height(c)
 	s.round(0, 209, 360, float64(h-209), 0, solid(0xf0f3f4))
-	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return blend(0x275f65, 0x142935, (x-16+y*.3)/383) })
+	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return dialBackdrop(x, y, p.wheel) })
 	s.rotary(p.wheel)
 	if v.phase == trayOnline {
 		s.round(88, 13, 84, 24, 12, solid(0xdde7e2))

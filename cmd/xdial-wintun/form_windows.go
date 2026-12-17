@@ -57,8 +57,8 @@ func formTemplate(title, hint string, fields []formField) []uint16 {
 }
 func actionTemplate(title, hint string, fields []formField, action string) []uint16 {
 	const (
-		width  = 280
-		margin = 10
+		width  = 258
+		margin = 14
 		inner  = width - 2*margin
 		tab    = 0x00010000 // WS_TABSTOP
 	)
@@ -70,42 +70,61 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 		y += 24
 	}
 	for i, f := range fields {
-		item(0x82, 0xffff, 0x4080, margin, y, inner, 10, f.Label) // SS_ENDELLIPSIS | SS_NOPREFIX
-		y += 12
 		id := uint16(formFirst + i)
+		if f.Toggle {
+			if len(f.Choices) != 2 || f.Selected < 0 || f.Selected > 1 || f.ReadOnly {
+				return nil
+			}
+			item(0x82, 0xffff, 0x4080, margin, y+4, inner-46, 12, f.Label)
+			item(0x80, id, tab|11, width-margin-42, y, 42, 19, f.Label+" · "+f.Choices[f.Selected])
+			y += 27
+			continue
+		}
+		item(0x82, 0xffff, 0x4080, margin, y, inner, 12, f.Label)
+		y += 16
 		if len(f.Choices) == 0 {
-			style := uint32(0x00800080 | tab) // WS_BORDER | ES_AUTOHSCROLL
+			style := uint32(0x80 | tab) // ES_AUTOHSCROLL, frame drawn by the parent
 			if f.Secret {
 				style |= 0x20
 			}
-			height := uint16(15)
+			height := uint16(12)
 			if f.Multiline {
-				style = 0x00a01044 | tab // WS_BORDER | WS_VSCROLL | ES_WANTRETURN | ES_AUTOVSCROLL | ES_MULTILINE
+				style = 0x00201044 | tab
 				height = 42
 			}
 			if f.ReadOnly {
-				style = style&^tab | 0x800 // ES_READONLY, skip in tab order
+				style = style&^tab | 0x800
 			}
-			item(0x81, id, style, margin, y, inner, height, f.Value)
-			y += height - 15
+			item(0x81, id, style, margin+7, y+1, inner-14, height, f.Value)
+			y += height + 14
 		} else {
-			style := uint32(0x00200003 | tab) // WS_VSCROLL | CBS_DROPDOWNLIST
+			style := uint32(0x00200003 | tab)
 			if f.ReadOnly {
-				style |= 0x08000000 // WS_DISABLED
+				style |= 0x08000000
 			}
-			item(0x85, id, style, margin, y, inner, 90, "")
+			item(0x85, id, style, margin, y-2, inner, 90, "")
+			y += 24
 		}
-		y += 23
 	}
-	item(0x80, formSave, tab|1, width-margin-110, y, 52, 16, action) // BS_DEFPUSHBUTTON
-	item(0x80, formCancel, tab, width-margin-52, y, 52, 16, "取消")
-	dialog.data[8] = y + 16 + margin
+	item(0x80, formCancel, tab|11, width-margin-117, y, 55, 21, "取消")
+	item(0x80, formSave, tab|11, width-margin-55, y, 55, 21, action)
+	dialog.data[8] = y + 21 + margin
 	return dialog.template()
 }
 
 func initFormChoices(hwnd uintptr) bool {
 	send := user32.NewProc("SendDlgItemMessageW")
 	for i, f := range formDraft {
+		if len(f.Choices) > 0 && !f.Toggle {
+			ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, uintptr(formFirst+i))
+			lineListControls.NewProc("SetWindowSubclass").Call(ctrl, formChoiceCallback, 1, 0)
+		}
+		if f.Toggle {
+			continue
+		}
+		if f.Cue != "" {
+			send.Call(hwnd, uintptr(formFirst+i), 0x1501, 1, uintptr(unsafe.Pointer(wide(f.Cue))))
+		}
 		if f.FilterNext {
 			if i+1 >= len(formDraft) || len(formDraft[i+1].Choices) == 0 || !refreshFilteredChoices(hwnd, i) {
 				return false
@@ -143,7 +162,7 @@ func formText(ctrl uintptr) (string, bool) {
 func readForm(hwnd uintptr) bool {
 	for i := range formDraft {
 		f := &formDraft[i]
-		if f.ReadOnly {
+		if f.ReadOnly || f.Toggle {
 			continue
 		}
 		ctrl, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, uintptr(formFirst+i))
@@ -173,6 +192,19 @@ func readForm(hwnd uintptr) bool {
 func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	result := uintptr(formCancel)
 	switch message {
+	case 0x14:
+		return paintFormBackground(hwnd, w)
+	case 0x2b:
+		return paintFormButton(l)
+	case 0x138, 0x133, 0x136:
+		gdi.NewProc("SetBkMode").Call(w, 1)
+		id, _, _ := user32.NewProc("GetDlgCtrlID").Call(l)
+		if id >= formFirst && id < formFirst+uintptr(len(formDraft)) {
+			gdi.NewProc("SetTextColor").Call(w, settingsInk)
+			return settingsBrush(w, 0xffffff)
+		}
+		gdi.NewProc("SetTextColor").Call(w, settingsMuted)
+		return settingsBrush(w, settingsCanvas)
 	case 0x110: // WM_INITDIALOG
 		if initFormChoices(hwnd) {
 			return 1 // focus the first tab stop
@@ -181,6 +213,13 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		i := int(w&0xffff) - formFirst
 		if i >= 0 && i < len(formDraft) {
 			switch {
+			case w>>16 == 0 && l != 0 && formDraft[i].Toggle:
+				f := &formDraft[i]
+				f.Selected = 1 - f.Selected
+				user32.NewProc("SetDlgItemTextW").Call(hwnd, uintptr(formFirst+i), uintptr(unsafe.Pointer(wide(f.Label+" · "+f.Choices[f.Selected]))))
+				user32.NewProc("InvalidateRect").Call(l, 0, 1)
+			case w>>16 == 0x100 || w>>16 == 0x200:
+				user32.NewProc("InvalidateRect").Call(hwnd, 0, 1)
 			case w>>16 == 0x300 && formDraft[i].FilterNext: // EN_CHANGE
 				if !refreshFilteredChoices(hwnd, i) {
 					user32.NewProc("EndDialog").Call(hwnd, formCancel)

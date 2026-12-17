@@ -59,7 +59,7 @@ func endpointForm(k config.LineType, id string, cloud bool) {
 	if id != "" {
 		title = "编辑 " + protocolTitle(k)
 	}
-	hint := "保存到本地加密配置库。添加后请在场景中指定使用这条线路的规则。"
+	hint := ""
 	if k == config.LineTypeTailscale {
 		hint = "仅保存出口与 DNS 设置。此版本尚不支持 Tailscale 注册和接入。"
 	}

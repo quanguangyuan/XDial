@@ -44,6 +44,14 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	for i := range settingsPages {
 		s.page = settingsPage(i)
 		s.refresh()
+		if len(s.cards) != len(s.rows) {
+			t.Fatal("missing card", i)
+		}
+		for _, id := range s.actionIDs() {
+			if label, ok := formText(s.ctrl(id)); !ok || label == "" {
+				t.Fatal("missing action", i, id)
+			}
+		}
 		if s.send(prefsRows, 0x18b, 0, 0) != len(c.settingsRows(s.page)) {
 			t.Fatal("native row count", i)
 		}
