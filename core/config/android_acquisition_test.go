@@ -102,6 +102,14 @@ func TestAppleResourceAcquisitionKeepsOSUnderlayRouting(t *testing.T) {
 }
 
 func TestAppleColdRuleAcquisitionIsolatesProtocolAndDNS(t *testing.T) {
+	testColdRuleAcquisition(t, GenerateAppleColdRuleAcquisition, false)
+}
+
+func TestAndroidColdRuleAcquisitionIsolatesProtocolAndDNS(t *testing.T) {
+	testColdRuleAcquisition(t, GenerateAndroidColdRuleAcquisition, true)
+}
+
+func testColdRuleAcquisition(t *testing.T, generate func(*Profile, string, string, []string) ([]byte, error), autoDetect bool) {
 	profile := &Profile{Lines: []Line{
 		{ID: "vpn", Type: LineTypeVPN, Enabled: true, VPNServer: "vpn.invalid"},
 		{ID: "tail", Type: LineTypeTailscale, Enabled: true, TailscaleExitNode: "100.64.0.42", TailscaleAuthKey: "unused-registration-key"},
@@ -110,10 +118,14 @@ func TestAppleColdRuleAcquisitionIsolatesProtocolAndDNS(t *testing.T) {
 		t.Run(lineID, func(t *testing.T) {
 			dir := t.TempDir()
 			servers := []string{"192.0.2.53"}
-			if _, err := GenerateAppleResourceAcquisition(profile, lineID, dir, servers); !errors.Is(err, ErrAndroidAcquisitionProtocolNeedsLease) {
+			source := GenerateAppleResourceAcquisition
+			if autoDetect {
+				source = GenerateAndroidAcquisition
+			}
+			if _, err := source(profile, lineID, dir, servers); !errors.Is(err, ErrAndroidAcquisitionProtocolNeedsLease) {
 				t.Fatalf("parallel source acquisition accepted protocol: %v", err)
 			}
-			data, err := GenerateAppleColdRuleAcquisition(profile, lineID, dir, servers)
+			data, err := generate(profile, lineID, dir, servers)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,10 +136,16 @@ func TestAppleColdRuleAcquisitionIsolatesProtocolAndDNS(t *testing.T) {
 					Final   string
 					Servers []map[string]any
 				}
-				Route struct{ Final string }
+				Route struct {
+					Final string
+					Auto  bool `json:"auto_detect_interface"`
+				}
 			}
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
+			}
+			if doc.Route.Auto != autoDetect {
+				t.Fatal("wrong socket ownership")
 			}
 			if doc.Inbounds != nil || doc.Experimental != nil || doc.Route.Final == "direct" {
 				t.Fatal("cold fetch leaked into user traffic")
@@ -156,7 +174,7 @@ func TestAppleColdRuleAcquisitionIsolatesProtocolAndDNS(t *testing.T) {
 		})
 	}
 	profile.Lines[1].TailscaleExitNode = ""
-	if _, err := GenerateAppleColdRuleAcquisition(profile, "tail", t.TempDir(), []string{"192.0.2.53"}); err == nil {
+	if _, err := generate(profile, "tail", t.TempDir(), []string{"192.0.2.53"}); err == nil {
 		t.Fatal("cold Tailscale fetch accepted a missing exit node")
 	}
 }

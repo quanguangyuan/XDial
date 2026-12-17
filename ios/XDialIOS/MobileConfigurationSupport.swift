@@ -574,6 +574,25 @@ enum MobileDiagnosticsService {
         }
         return values
     }
+    static func systemOnDemandStatusText(
+        state: SystemOnDemandState,
+        tunnelActiveOrBusy: Bool,
+        isChinese: Bool
+    ) -> String {
+        switch state {
+        case .disabled:
+            return isChinese ? "未启用" : "Disabled"
+        case .pending:
+            if tunnelActiveOrBusy {
+                return isChinese ? "等待系统接管" : "Waiting for system reconnect"
+            }
+            return isChinese ? "已开启（连接后生效）" : "On (active once connected)"
+        case .active:
+            return isChinese ? "系统已启用" : "Enabled by system"
+        case .failed(let message):
+            return systemOnDemandFailureText(message, isChinese: isChinese)
+        }
+    }
 }
 
 /// Translate app-owned prefixes at display time so changing language also updates existing errors.

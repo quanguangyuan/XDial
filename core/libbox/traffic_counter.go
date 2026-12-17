@@ -96,7 +96,22 @@ func (c *trafficCounter) snapshot() trafficTotals {
 // TrafficTotals 返回本进程自创建以来经 Router 转发的累计上下行字节数（JSON）。
 // 只单调递增；调用方按两次采样的差值计算速率。不含任何目标、线路或凭据信息。
 func (l *Libbox) TrafficTotals() string {
-	data, err := stdjson.Marshal(l.traffic.snapshot())
+	totals := struct {
+		trafficTotals
+		Health string `json:"health,omitempty"`
+	}{trafficTotals: l.traffic.snapshot()}
+	l.mu.Lock()
+	line := l.anyConnectLine
+	l.mu.Unlock()
+	if line != nil {
+		line.mu.RLock()
+		totals.Health = line.health.state
+		if line.bridge == nil && totals.Health != "waiting" {
+			totals.Health = "recovering"
+		}
+		line.mu.RUnlock()
+	}
+	data, err := stdjson.Marshal(totals)
 	if err != nil {
 		return `{"upload_bytes":0,"download_bytes":0}`
 	}

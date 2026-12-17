@@ -430,12 +430,17 @@ enum DataPathProbe {
         }
     }
 
+    /// Direct 的 1.0.0.1 探针主要用于触发 sing-box 路由计数；国内网络下直连
+    /// 1.0.0.1 常出现 TLS 阻断，限制在 3 秒内失败即可及时转入 223.5.5.5 复核。
+    static let directProbeTimeout: TimeInterval = 3
+    static let defaultProbeTimeout: TimeInterval = 12
+
     static func run(
         directLineEgressIP: String?,
         anyConnectLineEgressIP: String?,
         includeSplitTarget: Bool = true
     ) async -> Result {
-        async let directTrace = trace(directURL)
+        async let directTrace = trace(directURL, timeout: directProbeTimeout)
         async let hostnameOK = httpsCheck(probeRequest(hostnameURL))
         let anyConnect = includeSplitTarget
             ? await trace(currentURL)
@@ -460,12 +465,12 @@ enum DataPathProbe {
         var check: CheckRecord = .notRun
     }
 
-    private static func trace(_ url: URL) async -> TraceResult {
-        let session = URLSession(configuration: probeConfiguration())
+    private static func trace(_ url: URL, timeout: TimeInterval = defaultProbeTimeout) async -> TraceResult {
+        let session = URLSession(configuration: probeConfiguration(timeout: timeout))
         defer { session.invalidateAndCancel() }
         let startedAt = ProcessInfo.processInfo.systemUptime
         do {
-            let (data, response) = try await session.data(for: probeRequest(url))
+            let (data, response) = try await session.data(for: probeRequest(url, timeout: timeout))
             let http = response as? HTTPURLResponse
             let address = http.flatMap { (200..<300).contains($0.statusCode) ? parseTraceIPAddress(data) : nil }
             let check = CheckRecord(result: address == nil ? .http : .ok,
@@ -494,14 +499,17 @@ enum DataPathProbe {
     // A HEAD response (including 404) proves TLS reached this independent IP.
     // Only the router counters can say which Line carried the request.
     static func alternateHTTPSCheck() async -> CheckRecord {
-        var request = probeRequest(URL(string: "https://223.5.5.5/")!)
+        var request = probeRequest(URL(string: "https://223.5.5.5/")!, timeout: directProbeTimeout)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 3
-        return await httpsCheck(request, requireOriginalTarget: true)
+        return await httpsCheck(request, timeout: directProbeTimeout, requireOriginalTarget: true)
     }
 
-    private static func httpsCheck(_ request: URLRequest, requireOriginalTarget: Bool = false) async -> CheckRecord {
-        let session = URLSession(configuration: probeConfiguration())
+    private static func httpsCheck(
+        _ request: URLRequest,
+        timeout: TimeInterval = defaultProbeTimeout,
+        requireOriginalTarget: Bool = false
+    ) async -> CheckRecord {
+        let session = URLSession(configuration: probeConfiguration(timeout: timeout))
         defer { session.invalidateAndCancel() }
         let startedAt = ProcessInfo.processInfo.systemUptime
         do {
@@ -516,18 +524,18 @@ enum DataPathProbe {
         }
     }
 
-    private static func probeConfiguration() -> URLSessionConfiguration {
+    static func probeConfiguration(timeout: TimeInterval = defaultProbeTimeout) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = 12
-        configuration.timeoutIntervalForResource = 15
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout < defaultProbeTimeout ? timeout : 15
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         return configuration
     }
 
-    private static func probeRequest(_ url: URL) -> URLRequest {
+    static func probeRequest(_ url: URL, timeout: TimeInterval = defaultProbeTimeout) -> URLRequest {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 12
+        request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         return request
     }
@@ -667,10 +675,12 @@ struct ConfiguredDataPathResult: Sendable {
 struct TrafficTotals: Decodable, Sendable, Equatable {
     let uploadBytes: Int64
     let downloadBytes: Int64
+    var health: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case uploadBytes = "upload_bytes"
         case downloadBytes = "download_bytes"
+        case health
     }
 }
 
@@ -984,6 +994,9 @@ enum TunnelDiagnosticFormatter {
                     parts.append("dns_ac=\(queries)/e\(errors)/t\(timeouts)/a\(auxErrors)")
                 }
             }
+            if let health = EngineRuntimeDiagnosticFormatter.healthSummary(from: engine) {
+                parts.append(health)
+            }
             if let refresh = engine["rule_set_refresh"] as? [String: Any] {
                 let ok = number(refresh["succeeded"])
                 let fail = number(refresh["failed"])
@@ -1151,6 +1164,11 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     var currentWiFiSSID: @Sendable () async -> String? = { await NetworkProbe.currentSSID() }
     /// 本次手动连接开始时读到的 Wi-Fi，和生成配置同时进行。
     private var startWiFiProbe: (operationID: UUID, task: Task<String?, Never>)?
+    /// 「允许从系统设置连接」。关闭时撤销系统设置启动包，之后也不再保存。
+    private(set) var systemSettingsStartAllowed = true
+    /// 本次在 App 里发起的连接对应的启动包，绑定这次连接的 attemptID；连接被接受
+    /// （自检通过或保留连接）后写进钥匙串，供「设置 › VPN」开关使用。
+    private var pendingSystemSettingsStart = PendingSystemSettingsStart()
     #endif
     private var systemOnDemandSuspendedForSetup = false
     private var restoreOnDemandAfterSetup = false
@@ -1326,6 +1344,20 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         }
     }
 
+    /// 连接中临时态（正在检测、切后台暂停、等待登录继续验收）离开 connected 后失去意义；
+    /// 真实自检结论或失败原因仍保留给诊断报告。
+    nonisolated static func isTransientDataPathSummary(_ summary: String?) -> Bool {
+        guard let text = summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return false }
+        let body = text.hasPrefix(dataPathDegradedPrefix)
+            ? String(text.dropFirst(dataPathDegradedPrefix.count))
+            : text
+        return body.hasPrefix("正在检测")
+            || body.contains("自检暂停；回到前台会自动重新检测")
+            || body.contains("正在重新执行完整连接验收")
+            || body.contains("隧道保持运行，登录后将自动重新验收")
+    }
+
     /// 连接离开 connected 时，补测状态随之作废；下次连上会做完整验收。
     private func resetDegradedRecheck() {
         engine?.lineProbeReadings = []
@@ -1336,6 +1368,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         dataPathRecheckTask?.cancel()
         dataPathRecheckTask = nil
         engine?.dataPathRechecking = false
+        if Self.isTransientDataPathSummary(engine?.dataPathSummary) {
+            engine?.dataPathSummary = nil
+        }
     }
 
     /// 验收没通过（或到点、或因进后台暂停）但保留隧道：首页显示已连接并提示自检未通过，
@@ -1351,6 +1386,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         startWatchdogTask?.cancel()
         startWatchdogTask = nil
         armSystemOnDemandIfReady()
+        #if os(iOS)
+        retainSystemSettingsStartIfReady()
+        #endif
         engine?.applySystemStatus("connected", connectedAt: connection.connectedDate)
         if let summary {
             engine?.dataPathSummary = recheckPolicy.shouldDeferProbe ? summary : dataPathDegradedPrefix + summary
@@ -1399,6 +1437,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 self.manager = mine
                 self.isProfileInstalled = (mine != nil)
                 self.applyLoadedSystemOnDemandState(mine?.isOnDemandEnabled == true)
+                #if os(iOS)
+                self.restoreAcceptancePlanFromSystemSettingsStartIfNeeded(status: mine?.connection.status)
+                #endif
                 let envelopeStatus = self.restoreAcceptancePlanIfNeeded(
                     from: mine?.protocolConfiguration as? NETunnelProviderProtocol,
                     secureEnvelope: OnDemandStartEnvelopeStore.load()
@@ -1439,6 +1480,11 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         systemOnDemandActive = false
         systemOnDemandState = systemOnDemandRequested ? .pending : .disabled
         _ = OnDemandStartEnvelopeStore.clear()
+        #if os(iOS)
+        // 删除 VPN 配置后系统开关也随之消失，保留的账号和场景目录一并删除。
+        pendingSystemSettingsStart.clear()
+        revokeSystemSettingsStart(reason: "profile_removed", clearingCatalog: !isTunnelActiveOrStarting)
+        #endif
         clearPendingAppUpdateRecovery()
         guard let manager else {
             isProfileInstalled = false
@@ -1489,6 +1535,120 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     }
 
     #if os(iOS)
+    // MARK: - 系统设置开关（iOS「设置 › VPN」）
+
+    /// 设置项「允许从系统设置连接」。关掉时立即撤销已保存的包；打开时若正连着且连接已被接受，
+    /// 马上保存，不用等下次连接。
+    func setSystemSettingsStartAllowed(_ allowed: Bool) {
+        systemSettingsStartAllowed = allowed
+        UserDefaults(suiteName: kAppGroupIdentifier)?.set(
+            allowed, forKey: SystemSettingsStartPolicy.allowedPreferenceKey
+        )
+        if !allowed {
+            revokeSystemSettingsStart(reason: "disabled", clearingCatalog: !isTunnelActiveOrStarting)
+        } else if dataPathVerified || recheckPolicy.isDegraded {
+            retainSystemSettingsStartIfReady()
+        }
+    }
+
+    /// 隧道没在运行、也没有手动连接在进行时，系统设置开关会用到保存的包，App 要让它跟上当前配置。
+    var holdsSystemSettingsStartPackage: Bool {
+        guard systemSettingsStartAllowed, !startOperationState.hasPendingOperation,
+              manager?.connection.status == .disconnected,
+              case .available = OnDemandStartEnvelopeStore.load(.systemSettings) else { return false }
+        return true
+    }
+
+    private var isTunnelActiveOrStarting: Bool {
+        switch manager?.connection.status {
+        case .connected?, .connecting?, .reasserting?, .disconnecting?: true
+        default: false
+        }
+    }
+
+    /// App 里发起的这次连接已被接受（自检通过，或没通过但保留连接）：保存为系统设置启动包。
+    /// 只在正在运行的隧道正是这次连接拉起时保存（按扩展记录的 attemptID 对照）：用户随后从
+    /// 系统开关断开、改了配置、再从系统开关连上，App 进程里留着的旧包不能覆盖断开期间刷新过的包。
+    private func retainSystemSettingsStartIfReady() {
+        guard systemSettingsStartAllowed, manager?.connection.status == .connected,
+              let envelope = pendingSystemSettingsStart.envelope(
+                  forRunningAppAttempt: SystemSettingsStartPolicy.runningAppStartAttemptID(
+                      defaults: UserDefaults(suiteName: kAppGroupIdentifier)
+                  )
+              ) else { return }
+        if case .available(let stored) = OnDemandStartEnvelopeStore.load(.systemSettings), stored == envelope {
+            return
+        }
+        let status = OnDemandStartEnvelopeStore.save(envelope, to: .systemSettings)
+        recordTimeline("system_settings_start.saved", result: status == errSecSuccess ? .ok : .failed,
+                       detail: status == errSecSuccess ? nil : "keychain=\(status)")
+    }
+
+    /// 撤销系统设置启动包。clearingCatalog 时一并删除场景目录：隧道没在运行、
+    /// 系统接管也没开时，目录只是给系统设置开关准备的。
+    func revokeSystemSettingsStart(reason: String, clearingCatalog: Bool = false) {
+        let hadPackage: Bool
+        if case .missing = OnDemandStartEnvelopeStore.load(.systemSettings) {
+            hadPackage = false
+        } else {
+            hadPackage = true
+        }
+        _ = OnDemandStartEnvelopeStore.clear(.systemSettings)
+        if clearingCatalog, !systemOnDemandActive, onDemandSaveID == nil {
+            scenarioCatalogBuildState.clear()
+            ScenarioSwitchCatalogStore.clear()
+            completeCatalogRevision = nil
+        }
+        if hadPackage { recordTimeline("system_settings_start.revoked", detail: reason) }
+    }
+
+    /// 隧道没在运行时，把系统设置启动包换成按当前配置生成的包。AnyConnect 账号变了时改为撤销。
+    private func refreshSystemSettingsStart(with candidate: OnDemandStartEnvelope) -> Bool {
+        guard case .available(let stored) = OnDemandStartEnvelopeStore.load(.systemSettings) else { return false }
+        guard SystemSettingsStartPolicy.mayRefresh(stored: stored, with: candidate) else {
+            revokeSystemSettingsStart(reason: "account_changed", clearingCatalog: true)
+            return false
+        }
+        guard stored != candidate else { return true }
+        return OnDemandStartEnvelopeStore.save(candidate, to: .systemSettings) == errSecSuccess
+    }
+
+    /// 手动断开前调用：系统设置启动包正是这次 App 连接保存的当前场景的包，场景目录也是这次连接
+    /// 按完整配置建好、之后没换过的。配置没改时两者断开后仍对应当前配置，原样留给系统开关冷启动，
+    /// 不必再重建一遍。
+    func systemSettingsStartMatchesRunningCatalog(activeScenarioID: String) -> Bool {
+        guard systemSettingsStartAllowed, manager?.connection.status == .connected,
+              case .available(let stored) = OnDemandStartEnvelopeStore.load(.systemSettings),
+              stored.parameters[ScenarioStartParameter.scenarioID] == activeScenarioID,
+              let session = pendingSystemSettingsStart.envelope(
+                  forRunningAppAttempt: SystemSettingsStartPolicy.runningAppStartAttemptID(
+                      defaults: UserDefaults(suiteName: kAppGroupIdentifier)
+                  )
+              ), session == stored,
+              let completeCatalogRevision,
+              case .available(let catalog) = ScenarioSwitchCatalogStore.load(),
+              catalog.revision == completeCatalogRevision else { return false }
+        return true
+    }
+
+    /// 没有开启系统接管时，系统设置开关用的是这份包：隧道没在运行，或最近一次正是从它启动的，
+    /// 自检计划就以它为准；其余情况仍按原顺序取系统配置或按需启动包里的计划。
+    private func restoreAcceptancePlanFromSystemSettingsStartIfNeeded(status: NEVPNStatus?) {
+        guard activeAcceptancePlan == nil, !systemOnDemandActive else { return }
+        let running: Bool
+        switch status {
+        case .connected?, .connecting?, .reasserting?, .disconnecting?: running = true
+        default: running = false
+        }
+        if running, SystemSettingsStartPolicy.lastStartSource(
+            defaults: UserDefaults(suiteName: kAppGroupIdentifier)
+        ) != .systemSettings {
+            return
+        }
+        guard case .available(let envelope) = OnDemandStartEnvelopeStore.load(.systemSettings) else { return }
+        _ = restoreAcceptancePlanFromSecureEnvelopeIfNeeded(.available(envelope))
+    }
+
     func foregroundReconnectScheduled() {
         providerFailureNotice?.foregroundWillRetry = true
         guard let sessionID = ConnectionNotice.pendingReconnectSession(defaults: noticeDefaults) else { return }
@@ -2192,6 +2352,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 self.startWatchdogTask?.cancel()
                 self.startWatchdogTask = nil
                 self.armSystemOnDemandIfReady()
+                #if os(iOS)
+                self.retainSystemSettingsStartIfReady()
+                #endif
                 self.engine?.applySystemStatus("connected", connectedAt: connection.connectedDate)
                 appLog("DataPathProbe: passed \(outcome.logSummary)")
                 self.recordTimeline("check.passed", result: .ok,
@@ -3114,6 +3277,20 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         let parameters: [String: String]
     }
 
+    #if os(iOS)
+    /// 把完整配置收窄成场景冷启动的准备配置（见 Profile.coldStartPreparationProfile）。解不开时返回 nil，
+    /// 调用方不能退回完整配置。
+    nonisolated static func coldStartPreparationProfileJSON(_ profileJSON: String, scenarioID: String) -> String? {
+        guard let data = profileJSON.data(using: .utf8),
+              let profile = try? JSONDecoder().decode(Profile.self, from: data),
+              let scoped = profile.coldStartPreparationProfile(
+                  for: scenarioID.isEmpty ? profile.activeScenarioID : scenarioID
+              ),
+              let encoded = try? JSONEncoder().encode(scoped) else { return nil }
+        return String(data: encoded, encoding: .utf8)
+    }
+    #endif
+
     /// 生成启动配置。iOS 另外取回线路运行身份，连接中的场景切换据此借用已连上的线路。
     nonisolated static func generateStartSession(
         profileJSON: String,
@@ -3136,8 +3313,13 @@ final class TunnelManager: ObservableObject, TunnelManaging {
             : LibboxGenerateNESessionResult(profileJSON, server, basePath)!
         if !result.message.isEmpty {
             if result.retryable && (!cachedOnly || deferCacheMiss) {
+                // 准备配置随启动包存进共享钥匙串：只留这个场景冷启动要用的线路和订阅的连接信息。
+                guard let preparationProfile = coldStartPreparationProfileJSON(profileJSON, scenarioID: scenarioID) else {
+                    return .failure(NSError(domain: "XDial", code: -5,
+                        userInfo: [NSLocalizedDescriptionKey: "连接配置无效"]))
+                }
                 return .success(StartSession(configJSON: "{}", parameters: [
-                    "preparation_profile": profileJSON,
+                    "preparation_profile": preparationProfile,
                     ScenarioStartParameter.scenarioID: scenarioID,
                     ScenarioStartParameter.scenarioName: scenarioName,
                 ]))
@@ -3245,8 +3427,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
 
         clearLegacyStartOptions()
         _ = OnDemandStartEnvelopeStore.clear()
-        if allowSystemOnDemand,
-           let activeAcceptancePlan,
+        var startEnvelope: OnDemandStartEnvelope?
+        if let activeAcceptancePlan,
            let planData = try? JSONEncoder().encode(activeAcceptancePlan),
            let planJSON = String(data: planData, encoding: .utf8) {
             var parameters = [
@@ -3259,14 +3441,17 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 parameters["password"] = anyConnect.password
             }
             parameters.merge(switchParameters) { current, _ in current }
-            pendingOnDemandEnvelope = OnDemandStartEnvelope(
+            startEnvelope = OnDemandStartEnvelope(
                 transport: anyConnect == nil ? "standalone" : "anyconnect",
                 parameters: parameters,
                 configJSON: configJSON
             )
-        } else {
-            pendingOnDemandEnvelope = nil
         }
+        pendingOnDemandEnvelope = allowSystemOnDemand ? startEnvelope : nil
+        #if os(iOS)
+        // 发出连接时绑定 attemptID，这次连接被接受后才写进钥匙串（见 retainSystemSettingsStartIfReady）。
+        pendingSystemSettingsStart.prepare(startEnvelope)
+        #endif
 
         ensureConfigured(
             serverAddress: anyConnect?.server ?? "XDial",
@@ -3320,6 +3505,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                         self.dataPathProbeID = nil
                         self.startWatchdogTask?.cancel()
                         self.activeStartAttemptID = attemptID
+                        #if os(iOS)
+                        self.pendingSystemSettingsStart.bind(attemptID: attemptID)
+                        #endif
                         TunnelDiagnosticFormatter.recordLaunchRequested(attemptID: attemptID)
                         var startOptions = options
                         startOptions["attemptID"] = attemptID as NSString
@@ -3330,6 +3518,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                             guard !Task.isCancelled, let self,
                                   self.activeStartAttemptID == attemptID else { return }
                             self.activeStartAttemptID = nil
+                            #if os(iOS)
+                            self.pendingSystemSettingsStart.clear()
+                            #endif
                             self.cancelActiveDataPathProbe()
                             self.dataPathProbeTask = nil
                             self.dataPathProbeID = nil
@@ -3381,6 +3572,9 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                             _ = OnDemandStartEnvelopeStore.clear()
                         }
                         self.activeStartAttemptID = nil
+                        #if os(iOS)
+                        self.pendingSystemSettingsStart.clear()
+                        #endif
                         self.startWatchdogTask?.cancel()
                         self.startWatchdogTask = nil
                         self.engine?.applySystemStatus("disconnected")
@@ -3419,6 +3613,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     // MARK: - 场景目录与隧道内切换（iOS）
 
     private var scenarioCatalogBuildState = ScenarioCatalogBuildState()
+    /// 最近一次每个输入场景都生成了现成条目的目录修订号；之后目录只换了一部分或被清掉时为 nil。
+    private var completeCatalogRevision: String?
 
     func rebuildScenarioCatalog(
         inputs: [ScenarioCatalogInput],
@@ -3435,6 +3631,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         var startupEnvelope: OnDemandStartEnvelope?
         /// 有场景这次没生成、之后可能成功（缓存里缺资源、网络暂时不通）。
         var retryLater = false
+        /// 只靠系统设置启动包待命时，当前场景的 AnyConnect 账号与启动包不一致：目录没写，启动包要撤销。
+        var settingsAccountChanged = false
     }
 
     /// 系统冷启动可以在接管流量前补资源。运行中的隧道只接受能立即使用的场景。
@@ -3456,6 +3654,35 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 return
             }
             entries[scenarioID] = data
+        }
+
+        struct Admission: Equatable {
+            let entries: [String: Data]
+            let deferredStarts: [String: Data]
+            /// 被凭据规则拦下、这次不写入的场景数。
+            let withheld: Int
+            /// 有场景缺资源这次没生成现成条目、之后可能成功，待命刷新不能记为已备齐。
+            let retryLater: Bool
+        }
+
+        /// 只靠系统设置启动包待命时按凭据规则筛掉不能写入的条目（credentials 为 nil 时原样写入）。
+        /// 被拦下的场景要等用户在 App 里连接后才补得上，重试也没用，不算「下次再补」：
+        /// 包括缺规则缓存、先放进仅供冷启动条目的场景。其余没生成现成条目的场景
+        /// （缺缓存延后准备、当前场景待准备、生成失败）仍要下次再试。
+        func admitted(by credentials: SystemSettingsCatalogCredentials?, inputCount: Int) -> Admission {
+            guard let credentials else {
+                return Admission(entries: entries, deferredStarts: deferredStarts, withheld: 0,
+                                 retryLater: entries.count != inputCount)
+            }
+            let ready = entries.filter { credentials.admits(entry: $0.value, scenarioID: $0.key) }
+            let deferred = deferredStarts.filter { credentials.admits(entry: $0.value, scenarioID: $0.key) }
+            let withheldDeferred = deferredStarts.count - deferred.count
+            return Admission(
+                entries: ready,
+                deferredStarts: deferred,
+                withheld: entries.count - ready.count + withheldDeferred,
+                retryLater: entries.count + withheldDeferred != inputCount
+            )
         }
     }
 
@@ -3483,13 +3710,40 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         return session
     }
 
+    /// 目录里一个场景的启动包（也是系统冷启动用的主启动包）；生成不出时为 nil。
+    /// 缺资源时启动包只带收窄后的准备配置（见 generateStartSession）。
+    nonisolated static func catalogEnvelope(
+        for input: ScenarioCatalogInput,
+        basePath: String,
+        preparingUncached: Bool,
+        deferCacheMiss: Bool
+    ) -> OnDemandStartEnvelope? {
+        guard let session = catalogStartSession(
+            for: input, basePath: basePath, preparingUncached: preparingUncached, deferCacheMiss: deferCacheMiss
+        ) else { return nil }
+        var parameters = session.parameters
+        parameters["acceptance_plan"] = input.acceptancePlanJSON
+        parameters["allow_insecure"] = input.allowInsecure ? "true" : "false"
+        if let anyConnect = input.anyConnect {
+            parameters["server"] = anyConnect.server
+            parameters["username"] = anyConnect.username
+            parameters["password"] = anyConnect.password
+        }
+        return OnDemandStartEnvelope(
+            transport: input.anyConnect == nil ? "standalone" : "anyconnect",
+            parameters: parameters,
+            configJSON: session.configJSON
+        )
+    }
+
     private func buildScenarioCatalog(
         inputs: [ScenarioCatalogInput],
         policy: ScenarioAutoPolicy,
         keepingOthers: Bool,
         preparingUncached: Bool,
         deferCacheMiss: Bool = false,
-        heldScenarioID: String? = nil
+        heldScenarioID: String? = nil,
+        settingsCredentials: SystemSettingsCatalogCredentials? = nil
     ) async -> ScenarioCatalogBuild {
         let basePath = XDialIdentity.sharedWritableContainerURL(appGroup: kAppGroupIdentifier)?.path ?? ""
         guard !basePath.isEmpty, !inputs.isEmpty else { return ScenarioCatalogBuild() }
@@ -3506,26 +3760,13 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                             appLog("scenario catalog: build cancelled")
                             break
                         }
-                        guard let session = Self.catalogStartSession(
+                        guard let envelope = Self.catalogEnvelope(
                             for: input, basePath: basePath, preparingUncached: preparingUncached,
                             deferCacheMiss: deferCacheMiss
                         ) else {
                             appLog("scenario catalog: skipped \(input.scenarioID), session unavailable")
                             continue
                         }
-                        var parameters = session.parameters
-                        parameters["acceptance_plan"] = input.acceptancePlanJSON
-                        parameters["allow_insecure"] = input.allowInsecure ? "true" : "false"
-                        if let anyConnect = input.anyConnect {
-                            parameters["server"] = anyConnect.server
-                            parameters["username"] = anyConnect.username
-                            parameters["password"] = anyConnect.password
-                        }
-                        let envelope = OnDemandStartEnvelope(
-                            transport: input.anyConnect == nil ? "standalone" : "anyconnect",
-                            parameters: parameters,
-                            configJSON: session.configJSON
-                        )
                         result.include(envelope, scenarioID: input.scenarioID, heldScenarioID: heldScenarioID)
                     }
                     continuation.resume(returning: result)
@@ -3534,12 +3775,24 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         } onCancel: {
             cancellation.cancel()
         }
-        let entries = generated.entries
+        // 写进共享钥匙串之前核对账号：其他场景没验证过的账号不写（见 ScenarioCatalogGeneration.admitted）。
+        let admission = generated.admitted(by: settingsCredentials, inputCount: inputs.count)
+        let entries = admission.entries
+        let deferredStarts = admission.deferredStarts
         // 缺少任一输入对应的启动包时，待命刷新不能把整个目录记为已备齐。
-        var build = ScenarioCatalogBuild(retryLater: entries.count != inputs.count)
+        var build = ScenarioCatalogBuild(retryLater: admission.retryLater)
         guard let policy = scenarioCatalogBuildState.policyForCompletion(buildID, cancelled: Task.isCancelled),
-              heldScenarioID == nil || holdsSystemStartPackage,
-              !entries.isEmpty || generated.startupEnvelope != nil else { return build }
+              heldScenarioID == nil || holdsSystemStartPackage || holdsSystemSettingsStartPackage,
+              !generated.entries.isEmpty || generated.startupEnvelope != nil else { return build }
+        // 当前场景的账号变了：整份不写，撤销启动包。
+        if let settingsCredentials, let startup = generated.startupEnvelope,
+           !settingsCredentials.admitsHeldScenario(startup) {
+            build.settingsAccountChanged = true
+            return build
+        }
+        if admission.withheld > 0 {
+            appLog("scenario catalog: withheld \(admission.withheld) unverified AnyConnect scenario(s)")
+        }
         var merged = entries
         if keepingOthers, case .available(let existing) = ScenarioSwitchCatalogStore.load() {
             for (scenarioID, entry) in existing.entries
@@ -3549,12 +3802,15 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 merged[scenarioID] = entry
             }
         }
-        let catalog = ScenarioSwitchCatalog(policy: policy, entries: merged, deferredStarts: generated.deferredStarts)
+        let catalog = ScenarioSwitchCatalog(policy: policy, entries: merged, deferredStarts: deferredStarts)
         let status = ScenarioSwitchCatalogStore.save(catalog)
         guard status == errSecSuccess else {
             appLog("scenario catalog: save failed status=\(status)")
+            completeCatalogRevision = nil
             return build
         }
+        completeCatalogRevision = !keepingOthers && entries.count == inputs.count && deferredStarts.isEmpty
+            ? catalog.revision : nil
         appLog("scenario catalog: saved \(entries.count) scenario(s)")
         build.revision = catalog.revision
         build.startupEnvelope = generated.startupEnvelope
@@ -3564,6 +3820,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     /// 系统接管、隧道没在运行（等网络恢复，或在不需要 VPN 的 Wi-Fi 上待命）时，按最新配置重建场景目录，
     /// 再把系统冷启动要用的启动包换成当前场景的新包。期间系统开始连接、用户断开或发起了连接就作罢。
     /// 有场景缺资源这次没生成时仍换上能生成的部分，但返回 false，下次再补。
+    /// 保留了系统设置启动包（iOS「设置 › VPN」开关）时同样处理，让系统开关按当前线路和场景连接，
+    /// 扩展也能按场景目录先选场景；这份包只替换已有的，AnyConnect 账号变了则撤销。
     func refreshHeldStartPackages(
         inputs: [ScenarioCatalogInput],
         activeScenarioID: String,
@@ -3571,22 +3829,45 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         preparingUncached: Bool,
         deferCacheMiss: Bool
     ) async -> Bool {
-        guard holdsSystemStartPackage else { return false }
+        guard holdsSystemStartPackage || holdsSystemSettingsStartPackage else { return false }
         let build = await buildScenarioCatalog(
             inputs: inputs, policy: policy, keepingOthers: false, preparingUncached: preparingUncached,
-            deferCacheMiss: deferCacheMiss, heldScenarioID: activeScenarioID
+            deferCacheMiss: deferCacheMiss, heldScenarioID: activeScenarioID,
+            settingsCredentials: systemSettingsCatalogCredentials()
         )
-        guard !Task.isCancelled, build.revision != nil, holdsSystemStartPackage,
-              let envelope = build.startupEnvelope,
-              OnDemandStartEnvelopeStore.save(envelope) == errSecSuccess else { return false }
-        pendingOnDemandEnvelope = envelope
+        if build.settingsAccountChanged, !Task.isCancelled, holdsSystemSettingsStartPackage {
+            revokeSystemSettingsStart(reason: "account_changed", clearingCatalog: true)
+            return false
+        }
+        guard !Task.isCancelled, build.revision != nil, let envelope = build.startupEnvelope else { return false }
+        let onDemand = holdsSystemStartPackage
+        if onDemand {
+            guard OnDemandStartEnvelopeStore.save(envelope) == errSecSuccess else { return false }
+            pendingOnDemandEnvelope = envelope
+        }
+        let systemSettings = holdsSystemSettingsStartPackage && refreshSystemSettingsStart(with: envelope)
+        guard onDemand || systemSettings else { return false }
         if let rawPlan = envelope.parameters["acceptance_plan"],
            let plan = try? JSONDecoder().decode(TunnelAcceptancePlan.self, from: Data(rawPlan.utf8)) {
             activeAcceptancePlan = plan
         }
-        recordTimeline("on_demand.start_package_refreshed", detail: build.retryLater ? "partial" : nil)
-        appLog("TunnelManager.onDemand: start package refreshed\(build.retryLater ? " (partial)" : "")")
+        recordTimeline(onDemand ? "on_demand.start_package_refreshed" : "system_settings_start.refreshed",
+                       detail: build.retryLater ? "partial" : nil)
+        appLog("TunnelManager.onDemand: start package refreshed\(build.retryLater ? " (partial)" : "")"
+               + (systemSettings ? " system-settings" : ""))
         return !build.retryLater
+    }
+
+    /// 只有系统设置启动包在用（没有按需重连）时，目录里的 AnyConnect 账号按它核对。
+    /// 按需重连在用时沿用原规则：目录随按需启动包按当前配置生成。
+    private func systemSettingsCatalogCredentials() -> SystemSettingsCatalogCredentials? {
+        guard !holdsSystemStartPackage, holdsSystemSettingsStartPackage,
+              case .available(let stored) = OnDemandStartEnvelopeStore.load(.systemSettings) else { return nil }
+        var existing: [String: Data] = [:]
+        if case .available(let catalog) = ScenarioSwitchCatalogStore.load() {
+            existing = catalog.entries.merging(catalog.deferredStarts ?? [:]) { ready, _ in ready }
+        }
+        return SystemSettingsCatalogCredentials(stored: stored, existingEntries: existing)
     }
 
     /// 系统接管中、隧道没在运行，也没有手动连接在进行。
@@ -3715,6 +3996,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         if pendingOnDemandEnvelope != nil {
             pendingOnDemandEnvelope = envelope
         }
+        // 系统设置启动包同理（仍绑定同一次连接）；钥匙串里那份已由扩展在切换成功时替换。
+        pendingSystemSettingsStart.replaceEnvelope(envelope)
         guard plan != activeAcceptancePlan else {
             if dataPathVerified { engine?.dataPathDidPass.send() }
             return
@@ -3750,9 +4033,22 @@ final class TunnelManager: ObservableObject, TunnelManaging {
         let connection = manager?.connection
         #if os(iOS)
         startWiFiProbe = nil
-        // 用户断开后不再有扩展使用场景目录；下次连接会重建。
+        // 用户断开后正在运行的扩展不再使用场景目录；下次连接会重建。
+        // 手动断开只停掉按需重连，不撤销系统设置启动包。保留着这份包时目录也留着：断开后马上从
+        // 系统开关冷启动仍能按 Wi-Fi、地点选场景；配置改过时 App 再按当前配置刷新两者
+        // （见 refreshHeldStartPackages），没改过就不重建。
+        let keepsCatalog: Bool
+        if systemSettingsStartAllowed, case .available = OnDemandStartEnvelopeStore.load(.systemSettings) {
+            keepsCatalog = true
+        } else {
+            keepsCatalog = false
+        }
+        pendingSystemSettingsStart.clear()
         scenarioCatalogBuildState.clear()
-        ScenarioSwitchCatalogStore.clear()
+        if !keepsCatalog {
+            ScenarioSwitchCatalogStore.clear()
+            completeCatalogRevision = nil
+        }
         #endif
         stopAfterSuspendingOnDemand { [weak self] in
             connection?.stopVPNTunnel()

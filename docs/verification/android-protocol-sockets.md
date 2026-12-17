@@ -10,7 +10,7 @@
 | 认证 TLS / CSTP | `auth.InitAuth` 的 net.Dialer 没有 Control | Android Libbox 为 VPNClient 提供平台保护回调；TLS 在 connect 前执行；CSTP 复用同一 TLS 连接 |
 | DTLS | `dtls.Dial` 内部直接 ListenUDP | 使用带 Control 的 ListenConfig，再把未连接 PacketConn 交给 dtls.Client；创建失败关闭 fd |
 | 延迟 DTLS / 重连 | 运行时配置为进程全局，旧会话不能读取新会话钩子 | ConnSession 在建立时捕获 SocketControl；已有能力的重连继续使用其 VPNClient |
-| 服务端 DNS | Android TUN 存续时默认 Go resolver 会进入自身隧道 | 共享 StartAndroidSession 选择活动 VPN Line；独立无 ingress 的 sing-box Direct DNS Box 使用捕获的系统 DNS 和同一保护回调；返回数字 IPv4，保留原主机名作 TLS SNI |
+| 服务端 DNS | Android TUN 存续时默认 Go resolver 会进入自身隧道 | 共享 StartAndroidSession 选择活动 VPN Line；由绑定同一非 VPN Network 的系统解析器查询，Go 选择 IPv4，保留原主机名作 TLS SNI |
 | Android 接口发现 | sslcon CLI 的接口探测依赖 Android 沙箱不允许的系统访问 | Android 使用宿主已提供的网络事实，不再执行 sslcon 的 GetLocalInterface |
 
 Apple 的 AnyConnect 保持原 provider/Underlay socket 行为，不因 Android 适配增加接口绑定。
@@ -20,7 +20,23 @@ Apple 的 AnyConnect 保持原 provider/Underlay socket 行为，不因 Android 
 
 验证：TLS 保护拒绝保留错误；DTLS 保护拒绝时本地 UDP 接收端未收到包；允许保护后
 接收到真实 DTLS 握手数据报。以上是本地协议边界测试，不是企业 VPN 登录成功。
-bootstrap DNS 的保护拒绝与错误脱敏经过 Go race 测试。现有 AnyConnect/核心测试通过。
+VPN 服务器解析的 Go race 测试覆盖无绑定拒绝、IPv4 选择、超时取消、迟到回调和错误脱敏。
+Android API 36 模拟器用独立测试应用调用实际 AAR 与 `VpnServerResolver`，验证了 IPv4
+字面量跳过查询、域名查询成功和 NXDOMAIN。测试刻意用无效数据面配置在解析后停止，
+未建立真实 VPN，未覆盖蜂窝切 Wi-Fi 时的链路本地 DNS。
+
+### VPN 服务器域名解析真机复测
+
+用户使用 `bf4aeed` 的 Android ARM64 Debug 包，在原故障网络和原手机上复测，
+确认以下三项均通过。
+
+| 场景 | 结果 |
+|---|---|
+| 仅开启 Wi-Fi，连续拨号 | 通过 |
+| 先连接蜂窝网络，再接入 Wi-Fi，随后拨号 | 通过 |
+| 在蜂窝网络上拨号成功后切换到 Wi-Fi，观察连接自动恢复 | 通过 |
+
+复测确认了拨号与切网恢复行为。未采集逐次 DNS 查询记录，无法确定系统最终选用了哪台 DNS 服务器。
 
 ## Tailscale
 

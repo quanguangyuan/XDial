@@ -171,12 +171,12 @@ func (l *Libbox) CancelPreparation() {
 // PrepareAndroidConfig materializes validated offline caches before starting the
 // sole data-plane reader. Unbound GenerateAndroidConfig is deliberately cache-only.
 // Explicit acquisition never silently falls back to Direct. Protocol-owned
-// sessions still require a separate identity lease; native proxies are isolated.
-func (l *Libbox) PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath string) (string, error) {
-	return l.prepareAndroidConfigContext(context.Background(), profileJSON, systemDNSJSON, basePath)
+// sessions are isolated from the traffic runtime and released before startup.
+func (l *Libbox) PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath string, resolver AndroidServerResolver) (string, error) {
+	return l.prepareAndroidConfigContext(context.Background(), profileJSON, systemDNSJSON, basePath, &androidRuleSession{resolver: resolver})
 }
 
-func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, profileJSON, systemDNSJSON, basePath string) (string, error) {
+func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, profileJSON, systemDNSJSON, basePath string, host *androidRuleSession) (string, error) {
 	l.mu.Lock()
 	if l.running || l.startPreparing || l.cleaning {
 		l.mu.Unlock()
@@ -220,25 +220,21 @@ func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, prof
 	if err != nil {
 		return "", err
 	}
-	_, err = materializeNERuleSetsWithFetchForRule(profile, basePath, func(rule *config.RuleSet) neRuleSetFetcher {
-		if rule.EffectiveFetchLineID() != "direct" {
-			return func(rawURL string, limit int64) ([]byte, error) {
-				resource, err := l.newAndroidAcquisition(parent, profile, rule.EffectiveFetchLineID(), systemDNSJSON, basePath)
-				if err != nil {
-					return nil, err
-				}
-				defer resource.instance.Close()
-				return resource.fetch(rawURL, limit)
-			}
-		}
-		return fetch
-	}, nil)
-	if err != nil {
-		return "", err
-	}
 	var servers []string
 	if json.Unmarshal([]byte(systemDNSJSON), &servers) != nil {
 		return "", fmt.Errorf("invalid system DNS snapshot")
+	}
+	_, err = materializeNERuleSetsWithFetchForRule(profile, basePath, func(rule *config.RuleSet) neRuleSetFetcher {
+		lineID := rule.EffectiveFetchLineID()
+		if lineID == "direct" {
+			return fetch
+		}
+		return func(rawURL string, limit int64) ([]byte, error) {
+			return l.fetchAndroidRule(parent, host, profile, lineID, basePath, servers, rawURL, limit)
+		}
+	}, nil)
+	if err != nil {
+		return "", err
 	}
 	data, err := config.GenerateSingBoxAndroid(profile, basePath, servers)
 	if err != nil {
@@ -257,6 +253,50 @@ func (l *Libbox) prepareAndroidConfigContext(parentContext context.Context, prof
 	return string(data), nil
 }
 
-func (l *Libbox) PrepareAndroidConfigResult(profileJSON, systemDNSJSON, basePath string) *StartupResult {
-	return startupResult(l.PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath))
+func (l *Libbox) PrepareAndroidConfigResult(profileJSON, systemDNSJSON, basePath string, resolver AndroidServerResolver) *StartupResult {
+	return androidStartupResult(l.PrepareAndroidConfig(profileJSON, systemDNSJSON, basePath, resolver))
+}
+
+type androidRuleSession struct {
+	resolver    AndroidServerResolver
+	activeVPN   *anyConnectRuntimeCapability
+	vpnIdentity string
+}
+
+// Each resource Box owns its network monitor and a snapshot of the captured
+// Underlay. A cold acquisition never installs a second packet ingress.
+func (l *Libbox) fetchAndroidRule(ctx context.Context, host *androidRuleSession, profile *config.Profile, lineID, basePath string, servers []string, rawURL string, limit int64) ([]byte, error) {
+	data, err := config.GenerateAndroidColdRuleAcquisition(profile, lineID, basePath, servers)
+	if err != nil {
+		return nil, err
+	}
+	platform := l.platform.lineRuntimeCapability()
+	if platform.socketProtector == nil {
+		return nil, fmt.Errorf("protected network unavailable")
+	}
+	var borrowed *anyConnectLineRuntime
+	line := profile.FindLine(lineID)
+	if line != nil {
+		switch line.Type {
+		case config.LineTypeTailscale:
+			if platform.secureStateStore == nil {
+				return nil, fmt.Errorf("secure identity storage unavailable")
+			}
+		case config.LineTypeVPN:
+			if host.activeVPN != nil {
+				identity, err := lineRuntimeIdentity(profile, line)
+				if err != nil || identity == "" || identity != host.vpnIdentity || !host.activeVPN.available() {
+					return nil, config.ErrAndroidAcquisitionProtocolNeedsLease
+				}
+				borrowed = host.activeVPN.line
+			}
+		}
+	}
+	parent := service.ContextWith[adapter.PlatformInterface](boxContext(ctx), platform)
+	return fetchColdRule(parent, data, line, rawURL, limit, borrowed, func(ctx context.Context, owner *Libbox, server string) (string, error) {
+		if err := owner.SetSocketProtector(platform.socketProtector); err != nil {
+			return "", err
+		}
+		return resolveAndroidServerContext(ctx, server, host.resolver)
+	})
 }

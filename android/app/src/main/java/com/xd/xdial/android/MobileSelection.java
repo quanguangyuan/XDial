@@ -14,17 +14,12 @@ final class MobileSelection {
  private final ScenarioController controller;
  private final String fullProfile,scenariosJSON,regionsJSON;
  private long modeRevision;
- private boolean wifiRules;
- boolean hasWifiRules(){return wifiRules;}
+
  private MobileSelection(Context context) throws Exception {
   this.context=context.getApplicationContext();
   fullProfile=new ProfileStore(context).load();
   String profile=fullProfile;
   org.json.JSONArray scenarios=new JSONObject(profile).getJSONArray("scenarios");
-  for(int index=0;index<scenarios.length();index++){
-   org.json.JSONArray names=scenarios.getJSONObject(index).optJSONArray("match_ssids");
-   for(int pos=0;names!=null&&pos<names.length();pos++)if(!names.optString(pos).trim().isEmpty())wifiRules=true;
-  }
   JSONObject regions=new JSONObject(profile).optJSONObject("region_scenarios");
   scenariosJSON=scenarios.toString();regionsJSON=regions==null?"{}":regions.toString();
   controller=Libbox.newScenarioController(profile,regionsJSON,
@@ -98,17 +93,19 @@ final class MobileSelection {
  /** The observed Wi-Fi name; "" when unknown. Wi-Fi and country priority are
   * decided by the Go controller. */
  synchronized String surveyKey(String ssid){return ssid==null?"":ssid.trim();}
- synchronized long proposeSurvey(long ticket,String key,String country)throws Exception {
-  JSONObject result=new JSONObject(controller.completeSurvey(ticket,key,country,SystemClock.elapsedRealtime()));
+ synchronized long proposeSurvey(long ticket,String key,String country,String path)throws Exception {
+  JSONObject result=new JSONObject(controller.completeNetworkSurvey(ticket,key,country,path,SystemClock.elapsedRealtime()));
   JSONObject pending=result.optJSONObject("pending");return pending==null||!pending.optBoolean("automatic")?0:pending.getLong("token");
  }
- /** Why automatic mode keeps the selected scenario: "wifi", "region:XX" or
-  * "unknown"; "" when automatic is off. Uses the core's stateless picker. */
+ /** Explain an observation using the same picker as the controller. */
  synchronized String observation(String key,String country){
   try{
    JSONObject state=snapshot();if(!state.getBoolean("automatic"))return "";
    JSONObject pick=new JSONObject("{\"pick\":"+Libbox.pickScenario(scenariosJSON,regionsJSON,key,country)+"}").optJSONObject("pick");
-   if(pick==null||!pick.optString("scenario_id").equals(state.optString("selected")))return "unknown";
+   if(pick==null)return needsCountry(key)&&country.isEmpty()?"country_failed":country.isEmpty()?"unknown":"no_region";
+   if(!pick.optString("scenario_id").equals(state.optString("selected"))){
+    return "suggest:"+HomeCard.byId(state.getJSONArray("choices"),pick.getString("scenario_id")).optString("name");
+   }
    return "country".equals(pick.optString("reason"))?"region:"+country.toUpperCase(java.util.Locale.ROOT):pick.optString("reason");
   }catch(Exception unavailable){return "unknown";}
  }

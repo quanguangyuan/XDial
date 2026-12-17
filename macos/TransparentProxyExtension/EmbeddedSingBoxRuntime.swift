@@ -3074,7 +3074,21 @@ private final class EngineCallback: NSObject, LibboxCallbackProtocol {
                 )
                 currentReporter.note(
                     code: "anyconnect-line-reconnected",
-                    message: "AnyConnect 线路已恢复，其他线路未重启",
+                    message: "AnyConnect 已完成重新握手，其他线路未重启",
+                    taskID: currentTaskID
+                )
+            case .health:
+                let message: String
+                switch lineStatus.health {
+                case "ok": message = "AnyConnect 线路复核通过"
+                case "waiting": message = "等待网络恢复"
+                case "slow": message = "AnyConnect 线路响应较慢"
+                case "unavailable": message = "AnyConnect 线路暂不可用"
+                default: return
+                }
+                currentReporter.note(
+                    code: "anyconnect-line-health",
+                    message: message,
                     taskID: currentTaskID
                 )
             case .waiting:

@@ -194,6 +194,17 @@ for path, expected in [
 ]:
     value = plistlib.loads((pathlib.Path("macos") / path).read_bytes()).get("CFBundleDisplayName")
     assert value == expected, f"macos/{path} CFBundleDisplayName is {value!r}, expected {expected!r}"
+
+# Both the standalone and Store macOS hosts rely on UTType(exportedAs:) for
+# Settings list drag-and-drop reordering; an undeclared type breaks drops and
+# leaves the dragged row hidden at opacity 0.
+for path in ("Info.plist", "Store/Host-Info.plist"):
+    declarations = plistlib.loads((pathlib.Path("macos") / path).read_bytes()).get("UTExportedTypeDeclarations") or []
+    assert any(
+        entry.get("UTTypeIdentifier") == "$(XDIAL_SETTINGS_ENTRY_IDENTIFIER)"
+        and "public.data" in (entry.get("UTTypeConformsTo") or [])
+        for entry in declarations
+    ), f"macos/{path} missing UTExportedTypeDeclarations for $(XDIAL_SETTINGS_ENTRY_IDENTIFIER)"
 PYTHON
 
 # No configuration defines the retired third identity's condition any more, so

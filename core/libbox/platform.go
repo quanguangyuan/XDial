@@ -2,6 +2,7 @@ package libbox
 
 import (
 	stdjson "encoding/json"
+	"fmt"
 	"net"
 	"net/netip"
 	"runtime"
@@ -738,4 +739,42 @@ func (p *xdPlatformInterface) diagnostics() platformDiagnostics {
 		result.TunName = monitor.MyInterface()
 	}
 	return result
+}
+
+func (p *xdPlatformInterface) underlay() lineNetworkUnderlay {
+	p.mu.Lock()
+	defaultInterface := cloneInterface(p.defaultInterface)
+	networkInterfaces := cloneNetworkInterfaces(p.networkInterfaces)
+	p.mu.Unlock()
+	if defaultInterface == nil || defaultInterface.Name == "" || defaultInterface.Index <= 0 {
+		return lineNetworkUnderlay{}
+	}
+	var interfaces map[string]bool
+	if len(networkInterfaces) > 0 {
+		interfaces = make(map[string]bool, len(networkInterfaces))
+		for _, iface := range networkInterfaces {
+			if iface.Name == "" || iface.Index <= 0 {
+				return lineNetworkUnderlay{}
+			}
+			interfaces[lineNetworkInterfaceKey(iface.Index, iface.Name)] = true
+		}
+	}
+	return lineNetworkUnderlay{
+		defaultInterface: lineNetworkInterfaceKey(defaultInterface.Index, defaultInterface.Name),
+		interfaces:       interfaces,
+	}
+}
+
+// The default interface can retain its index through a new address lease.
+// This in-memory identity never appears in a diagnostic snapshot.
+func (p *xdPlatformInterface) healthNetwork() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.defaultInterface == nil {
+		return ""
+	}
+	return fmt.Sprint(p.defaultInterface.Index, ":", p.defaultInterface.Name, ":", p.defaultInterface.Addresses)
 }

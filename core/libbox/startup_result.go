@@ -13,12 +13,17 @@ type StartupResult struct {
 	Value     string
 	Message   string
 	Retryable bool
+	// Detail is the full sanitized cause chain, for the owner of the device.
+	Detail string
+	// Only Android startup sets this hint. The gomobile accessor is Android-only.
+	retryOnNetworkChange bool
 }
 
 func startupResult(value string, err error) *StartupResult {
 	r := &StartupResult{Value: value}
 	if err != nil {
 		r.Message = err.Error()
+		r.Detail = failureDetail(err)
 		r.Retryable = recovery.IsTransient(err)
 	}
 	return r

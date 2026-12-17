@@ -510,4 +510,26 @@ final class DataPathProbeTests: XCTestCase {
         }
         XCTAssertEqual(result, "cancelled")
     }
+
+    func testDirectProbeConfigurationCapsStalledDirectRequestsAtThreeSeconds() {
+        let directConfig = DataPathProbe.probeConfiguration(timeout: DataPathProbe.directProbeTimeout)
+        XCTAssertEqual(directConfig.timeoutIntervalForRequest, 3)
+        XCTAssertEqual(directConfig.timeoutIntervalForResource, 3)
+
+        let defaultConfig = DataPathProbe.probeConfiguration()
+        XCTAssertEqual(defaultConfig.timeoutIntervalForRequest, 12)
+        XCTAssertEqual(defaultConfig.timeoutIntervalForResource, 15)
+    }
+
+    func testTransientDataPathSummariesClearOnDisconnectWhileVerdictsRemain() {
+        XCTAssertTrue(TunnelManager.isTransientDataPathSummary("App 切到了后台，自检暂停；回到前台会自动重新检测"))
+        XCTAssertTrue(TunnelManager.isTransientDataPathSummary("App 在后台，自检暂停；回到前台会自动重新检测"))
+        XCTAssertTrue(TunnelManager.isTransientDataPathSummary("正在检测 Direct、AnyConnect 与分流规则"))
+        XCTAssertTrue(TunnelManager.isTransientDataPathSummary("自检未通过：App 切到了后台，自检暂停；回到前台会自动重新检测"))
+        XCTAssertTrue(TunnelManager.isTransientDataPathSummary("Tailscale 需要登录；隧道保持运行，登录后将自动重新验收"))
+
+        XCTAssertFalse(TunnelManager.isTransientDataPathSummary(nil))
+        XCTAssertFalse(TunnelManager.isTransientDataPathSummary("线路探测：Direct 198.51.100.1 · AnyConnect 203.0.113.2"))
+        XCTAssertFalse(TunnelManager.isTransientDataPathSummary("自检未通过：连接验收超时（停在：等待线路试拨）"))
+    }
 }

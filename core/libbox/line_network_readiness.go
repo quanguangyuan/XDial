@@ -185,8 +185,15 @@ func (l *Libbox) decodeNetworkSession(sessionJSON, contextJSON string) (*transpa
 	if err := stdjson.Unmarshal([]byte(sessionJSON), &envelope); err != nil {
 		return nil, nil, g, err
 	}
+	if err := g.loadRequirements(&envelope); err != nil {
+		return nil, nil, g, err
+	}
+	return &envelope, &network, g, nil
+}
+
+func (g *lineNetworkGeneration) loadRequirements(envelope *transparentProxySession) error {
 	if envelope.Plan == nil || envelope.ConfigJSON == "" {
-		return nil, nil, g, fmt.Errorf("session envelope is incomplete")
+		return fmt.Errorf("session envelope is incomplete")
 	}
 	seen := make(map[string]bool)
 	for _, task := range envelope.Plan.Tasks {
@@ -196,14 +203,14 @@ func (l *Libbox) decodeNetworkSession(sessionJSON, contextJSON string) (*transpa
 		id := task.ResourceID
 		identity, tag := envelope.LineRuntimeIdentities[id], envelope.LineOutbounds[id]
 		if id == "" || identity == "" || tag == "" || seen[id] {
-			return nil, nil, g, fmt.Errorf("session Line requirement is incomplete or duplicated")
+			return fmt.Errorf("session Line requirement is incomplete or duplicated")
 		}
 		seen[id] = true
 		requirement := lineNetworkRequirement{id: id, identity: identity, kind: task.ResourceType, tags: []string{tag}}
 		g.requirements = append(g.requirements, requirement)
 	}
 	if len(seen) != len(envelope.LineOutbounds) || len(seen) != len(envelope.LineRuntimeIdentities) {
-		return nil, nil, g, fmt.Errorf("session Line requirement closure does not match the plan")
+		return fmt.Errorf("session Line requirement closure does not match the plan")
 	}
 	subscriptions := make(map[string]bool)
 	for _, task := range envelope.Plan.Tasks {
@@ -213,20 +220,20 @@ func (l *Libbox) decodeNetworkSession(sessionJSON, contextJSON string) (*transpa
 		id := task.ResourceID
 		tags := envelope.SubscriptionOutbounds[id]
 		if id == "" || len(tags) == 0 || subscriptions[id] {
-			return nil, nil, g, fmt.Errorf("subscription readiness closure is incomplete")
+			return fmt.Errorf("subscription readiness closure is incomplete")
 		}
 		subscriptions[id] = true
 		identity, err := subscriptionNetworkIdentity(envelope.ConfigJSON, tags)
 		if err != nil {
-			return nil, nil, g, err
+			return err
 		}
 		g.requirements = append(g.requirements, lineNetworkRequirement{id: id, identity: identity, kind: "subscription", tags: append([]string(nil), tags...)})
 	}
 	if len(subscriptions) != len(envelope.SubscriptionOutbounds) || len(g.requirements) == 0 {
-		return nil, nil, g, fmt.Errorf("session readiness closure does not match the plan")
+		return fmt.Errorf("session readiness closure does not match the plan")
 	}
 	sort.Slice(g.requirements, func(i, j int) bool { return g.requirements[i].id < g.requirements[j].id })
-	return &envelope, &network, g, nil
+	return nil
 }
 
 func containsLineTag(tags []string, tag string) bool {
@@ -557,8 +564,11 @@ func (l *Libbox) probeNetworkOutbound(ctx context.Context, g *lineNetworkGenerat
 		}
 	}
 	code := lineTLSReadinessFailureCode(requirement, value)
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
+	// A sibling address family can consume the remaining probe budget
+	// after a supported family authenticated. Cancellation still invalidates
+	// both results, as do the epoch and runtime checks below.
+	if ctxErr := ctx.Err(); err == nil && ctxErr != nil && (ctxErr != context.DeadlineExceeded || code != "") {
+		err = ctxErr
 	}
 	if err == nil {
 		err = g.checkEpoch()

@@ -65,6 +65,11 @@ targets:
         XDialBuildFlavor: store
         # 与 App Store Connect 填写的隐私政策一致；数据使用说明和设置里链接到这里。
         XDialPrivacyPolicyURL: https://xindong.github.io/XDial/privacy/
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: "$(XDIAL_SETTINGS_ENTRY_IDENTIFIER)"
+            UTTypeConformsTo:
+              - public.data
+            UTTypeDescription: XDial Settings Reorder Item
     settings:
       base:
         PRODUCT_NAME: XDial

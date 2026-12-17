@@ -38,15 +38,15 @@ MAX_DISPATCH_ATTEMPTS = 3
 RETRYABLE_ACTIONS = frozenset(
     {
         "needs_ci_approval",
-        "needs_dash_ci_approval",
+        "needs_maintainer_ci_approval",
         "needs_review",
         "ready_to_merge",
         "needs_post_approval_finalize",
-        "needs_dash",
+        "needs_maintainer",
     }
 )
 
-DASH_WAITING_ACTIONS = frozenset({"needs_dash", "needs_dash_ci_approval"})
+MAINTAINER_WAITING_ACTIONS = frozenset({"needs_maintainer", "needs_maintainer_ci_approval"})
 
 
 def parse_iso8601(value: str | None) -> datetime | None:
@@ -140,7 +140,7 @@ def run_external_handler(ops_dir: Path, number: int, head_sha: str, mode: str) -
 def _build_snapshot_summary(
     item: dict[str, Any],
     *,
-    other_waiting_dash: list[dict[str, Any]] | None = None,
+    other_waiting_maintainer: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     checks = item.get("checks") or {}
     return {
@@ -173,12 +173,13 @@ def _build_snapshot_summary(
             "ci_wait_since": checks.get("ci_wait_since"),
         },
         "marker": item["marker"],
-        "dash_approved_on_head": item["dash_approved_on_head"],
+        "author_decision_at": item.get("author_decision_at"),
+        "maintainer_approved_on_head": item["maintainer_approved_on_head"],
         "action_required_runs": item["action_required_runs"],
         "fork_ci_safe": item["fork_ci_safe"],
         "fork_ci_block_reasons": item["fork_ci_block_reasons"],
         "merge_eligibility": item["merge_eligibility"],
-        "other_waiting_dash": other_waiting_dash or [],
+        "other_waiting_maintainer": other_waiting_maintainer or [],
     }
 
 
@@ -189,14 +190,14 @@ def build_dispatch_prompt(
     attempt: int = 1,
     max_attempts: int = MAX_DISPATCH_ATTEMPTS,
     escalate: bool = False,
-    other_waiting_dash: list[dict[str, Any]] | None = None,
+    other_waiting_maintainer: list[dict[str, Any]] | None = None,
     unsent_alerts: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build an untrusted-input-safe prompt referencing only verified metadata."""
     number = item["number"]
     url = item["url"]
     head_sha = item["head_sha"]
-    summary = _build_snapshot_summary(item, other_waiting_dash=other_waiting_dash)
+    summary = _build_snapshot_summary(item, other_waiting_maintainer=other_waiting_maintainer)
     summary["sla_alerts"] = unsent_alerts or []
     sla_instructions = ""
     if unsent_alerts:
@@ -211,12 +212,19 @@ def build_dispatch_prompt(
         preamble = (
             f"【异常升级】本 PR 在状态 `{item['action']}` 下已连续派发 {max_attempts} 次仍未推进状态"
             f"（可能因审核/合入报错、权限受限或外部异常）。请先核查实时 GitHub 状态与失败原因，"
-            f"如可立即安全补齐则处理；若仍无法自动推进，请在本会话明确通知 Dash 人工介入，避免静默卡死。\n\n"
+            f"如可立即安全补齐则处理；若仍无法自动推进，请在本会话明确通知仓库管理员人工介入，避免静默卡死。\n\n"
         )
     elif attempt > 1:
         preamble = (
             f"【重试派发 {attempt}/{max_attempts}】上一轮派发后 PR 状态仍停留在 `{item['action']}`，"
             f"请先核对实时 GitHub 状态避免重复留评，再补齐尚未完成的步骤。\n\n"
+        )
+
+    if item.get("author_decision_at") and item["action"] == "ready_to_merge":
+        return (
+            f"{preamble}仓库管理员已本人确认自己的 PR {url}。仅调用 "
+            f"`python3 {ops_dir}/scripts/pr-review/scan.py merge {number} {head_sha}` 实时复核并正常合入。"
+            "若未通过则停止，不得代签、追加批准或绕过保护。"
         )
 
     return (
@@ -229,28 +237,29 @@ def build_dispatch_prompt(
         f"本次扫描快照（操作前请核对实时 head SHA 仍一致）：\n"
         f"```json\n{json.dumps(summary, ensure_ascii=False, indent=2)}\n```\n\n"
         f"通用约束：\n"
+        f"- 只有作者本人能主动提交自批决定。严禁代签或自动生成作者决定标记。\n"
         f"- 如本会话尚未展示该 PR 卡片，用 `cindy-github` 的 `pr_card` 仅传 `repo` 和 `pr` 展示 {url}；"
         f"**严禁开启 `/pr` 自动跟进心跳、严禁传 `claim_follow=true` 或创建额外 PR 定时任务**（外部 PR 审核统一由本扫描器单写者驱动）。\n"
         f"- 本会话由 `sessions.dispatch` 派发，无绑定的 schedule run，**不要调用 `schedule_notify_current_run` 或 `schedule_silence_current_run`**。\n"
         f"- 提交 GitHub Review 与同步 `review:*` 标签时，统一使用 "
-        f"`python3 {ops_dir}/scripts/pr-review/scan.py post-review {number} {head_sha} --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|product> --verdict <pass|changes_requested|needs_dash> --body-file - --sync-labels`"
-        f"（`product` 类通过时必须先获 Dash 明确确认再加 `--dash-confirmed`），避免换行转义或 marker 格式出错。\n\n"
+        f"`python3 {ops_dir}/scripts/pr-review/scan.py post-review {number} {head_sha} --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|product> --verdict <pass|changes_requested|needs_maintainer> --body-file - --sync-labels`"
+        f"（`product` 类通过时必须先获仓库管理员在 GitHub 当前提交上单独批准再加 `--maintainer-confirmed`），避免换行转义或 marker 格式出错。\n\n"
         f"依据 `action` 与手册执行对应步骤：\n"
         f"- `needs_ci_approval`：调用 `python3 {ops_dir}/scripts/pr-review/scan.py approve-fork-ci {number} {head_sha}` 放行安全 fork CI。\n"
-        f"- `needs_dash_ci_approval`：不放行 CI，打 `review:needs-dash` 标签，只读预览 diff，按手册 §5 的人话优先 4 段式决策简报向 Dash 汇报"
+        f"- `needs_maintainer_ci_approval`：不放行 CI，打 `review:needs-maintainer` 标签，只读预览 diff，按手册 §5 的人话优先 4 段式决策简报向仓库管理员汇报"
         f"（先说清作者是谁、人话版他在干嘛、现在只问「要不要允许跑 CI」及编号选项，再说明触发限制原因、安全/公开仓卫生风险与初步分类）。\n"
         f"- `needs_review`（最终审核）：先实时确认 CI 全绿、机器人审查已结束或已到手册第 5 节等待上限、review 线程清零且无冲突。任一不成立则不留评、不打标，直接结束本轮。随后只读审查 diff 与仓库规范，严格判定 `bug` 或 `product`（拿不准按 `product`）：\n"
         f"  - 明确 `bug`、目标为 `main` 且无 P0/P1 阻断问题：`--event APPROVE --kind bug --verdict pass`，正文写明认可点与后续建议；门禁仍满足时立即运行 `python3 {ops_dir}/scripts/pr-review/scan.py merge {number} {head_sha}` 合入 `main`（合并不发版）。\n"
-        f"  - 其他情况（`product` / 边界变更 / 目标非 `main` / 发现 P0/P1 / 拿不准）：不要直接退回作者。用 `--event COMMENT --kind <bug|product> --verdict needs_dash` 告知作者已完成最终审核并转交 Dash，按实际分类选 `--kind`，立即按手册 §5 汇报**人话优先的 4 段式决策简报**：\n"
-        f"    1. **一句话先说清**：作者是谁（优先用 `author_display` 中的中文称呼；若无别名且为组织成员可查通讯录核对）+ 人话版他在干嘛（含与同作者前序 PR 的上下集关系、合完能干嘛/还不能干嘛、体量与未触碰范围/是否改 CI 与脚本）+ 现在只请 Dash 拍这一个板（给编号选项与推荐项）；\n"
+        f"  - 其他情况（`product` / 边界变更 / 目标非 `main` / 发现 P0/P1 / 拿不准）：不要直接退回作者。用 `--event COMMENT --kind <bug|product> --verdict needs_maintainer` 告知作者已完成最终审核并转交仓库管理员，按实际分类选 `--kind`，立即按手册 §5 汇报**人话优先的 4 段式决策简报**：\n"
+        f"    1. **一句话先说清**：作者是谁（优先用 `author_display` 中的中文称呼；若无别名且为组织成员可查通讯录核对）+ 人话版他在干嘛（含与同作者前序 PR 的上下集关系、合完能干嘛/还不能干嘛、体量与未触碰范围/是否改 CI 与脚本）+ 现在只请仓库管理员拍这一个板（给编号选项与推荐项）；\n"
         f"    2. **核心取舍点（1–3 点）**：产品/架构/路线/维护成本决策及改前 → 改后行为或文案对比；\n"
         f"    3. **安全边界、验证盲区与公开仓卫生核查**：权限/注入/监听边界、未覆盖的真机或实网验证盲区、公开仓卫生扫查（内部域名/私有痕迹/异常测试数据）、Bot 审查与 CI 实况；\n"
-        f"    4. **结论、给作者的反馈要点与同批待拍板 PR**：推荐结论、区分阻塞与非阻塞体验建议，并顺手列出 `other_waiting_dash` 里仍在等 Dash 拍板的其他 PR（如有）。\n"
-        f"- `ready_to_merge` / `needs_post_approval_finalize`：核对 `head_sha` 未变；若当前标记为 `needs_dash`，必须实时确认 Dash 对当前 head 的有效批准严格晚于该标记，否则不要补写 `verdict=pass` 或合入。若尚未提交 `APPROVE`（`verdict=pass`），用 `scan.py post-review --sync-labels` 补齐（产品类加 `--dash-confirmed`，正文写明认可点与后续建议），再调用 `scan.py merge {number} {head_sha}` 合入并留收尾说明。\n"
-        f"- `needs_dash` 期间 Dash 决定退回作者：用 `--event REQUEST_CHANGES --verdict changes_requested` 提交 Review，只写 Dash 认可的修改项与修法。\n"
+        f"    4. **结论、给作者的反馈要点与同批待拍板 PR**：推荐结论、区分阻塞与非阻塞体验建议，并顺手列出 `other_waiting_maintainer` 里仍在等仓库管理员拍板的其他 PR（如有）。\n"
+        f"- `ready_to_merge` / `needs_post_approval_finalize`：核对 `head_sha` 未变；若当前标记为 `needs_maintainer`，必须实时确认仓库管理员对当前 head 的有效批准严格晚于该标记，否则不要补写 `verdict=pass` 或合入。若尚未提交 `APPROVE`（`verdict=pass`），用 `scan.py post-review --sync-labels` 补齐（产品类加 `--maintainer-confirmed`，正文写明认可点与后续建议），再调用 `scan.py merge {number} {head_sha}` 合入并留收尾说明。\n"
+        f"- `needs_maintainer` 期间仓库管理员决定退回作者：用 `--event REQUEST_CHANGES --verdict changes_requested` 提交 Review，只写仓库管理员认可的修改项与修法。\n"
         f"- 冲突、CI 失败、未解决 review 线程、CI 或机器人未完成：不留评、不打标；仅在 `sla_alerts` 出现时按手册第 8 节处理。\n"
-        f"- `blocked_merge_gate`：检查 `merge_eligibility.blockers`，在会话中向 Dash 说明被合入门禁拦截的具体原因。\n"
-        f"- 纯 `bug` 类已顺利放行/合入且无需 Dash 处理时保持简洁收尾；需 Dash 确认或遇异常时明确提示需要 Dash 做的决定。"
+        f"- `blocked_merge_gate`：检查 `merge_eligibility.blockers`，在会话中向仓库管理员说明被合入门禁拦截的具体原因。\n"
+        f"- 纯 `bug` 类已顺利放行/合入且无需仓库管理员处理时保持简洁收尾；需仓库管理员确认或遇异常时明确提示需要仓库管理员做的决定。"
         f"{sla_instructions}"
     )
 
@@ -260,7 +269,7 @@ def build_sla_reminder_prompt(
     ops_dir: Path,
     *,
     unsent_alerts: list[dict[str, Any]],
-    other_waiting_dash: list[dict[str, Any]] | None = None,
+    other_waiting_maintainer: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build a lightweight prompt for one-time SLA reminders without redundant full re-review."""
     number = item["number"]
@@ -281,7 +290,7 @@ def build_sla_reminder_prompt(
         "failed_checks": (item.get("checks") or {}).get("failed_checks") or [],
         "unresolved_threads": item["unresolved_threads"],
         "sla_alerts": unsent_alerts,
-        "other_waiting_dash": other_waiting_dash or [],
+        "other_waiting_maintainer": other_waiting_maintainer or [],
     }
 
     return (
@@ -297,11 +306,11 @@ def build_sla_reminder_prompt(
 
 def build_sla_instructions(kinds: list[str], ops_dir: Path, number: int, head_sha: str) -> str:
     instructions: list[str] = []
-    if "dash_sla_48h" in kinds:
+    if "maintainer_sla_48h" in kinds:
         instructions.append(
-            "- `dash_sla_48h`：无需创建 worktree、无需重读全量 diff、无需重复提交 Review；"
-            "仅核对 PR 仍为 open 且 head 未变后，用 3–5 句简明人话在本会话提醒 Dash 拍板"
-            "（写清作者是谁、要拍什么板、编号选项，并顺手附上 `other_waiting_dash` 里的同批待确认 PR）。"
+            "- `maintainer_sla_48h`：无需创建 worktree、无需重读全量 diff、无需重复提交 Review；"
+            "仅核对 PR 仍为 open 且 head 未变后，用 3–5 句简明人话在本会话提醒仓库管理员拍板"
+            "（写清作者是谁、要拍什么板、编号选项，并顺手附上 `other_waiting_maintainer` 里的同批待确认 PR）。"
         )
     if "author_sla_7d" in kinds:
         instructions.append(
@@ -309,12 +318,12 @@ def build_sla_instructions(kinds: list[str], ops_dir: Path, number: int, head_sh
         )
     if "author_sla_14d" in kinds:
         instructions.append(
-            "- `author_sla_14d`：核对 PR 仍无作者回应后，直接在本会话用简明人话请 Dash 决定继续等待还是关闭（不要擅自关闭）。"
+            "- `author_sla_14d`：核对 PR 仍无作者回应后，直接在本会话用简明人话请仓库管理员决定继续等待还是关闭（不要擅自关闭）。"
         )
     if "ci_pending_stale" in kinds or "ci_action_required_stale" in kinds:
         instructions.append(
             f"- `ci_*_stale`：核查 CI 滞留原因；若是安全 fork 的 `action_required` 且符合放行条件则调用 "
-            f"`python3 {ops_dir}/scripts/pr-review/scan.py approve-fork-ci {number} {head_sha}`，否则简明汇报 Dash。"
+            f"`python3 {ops_dir}/scripts/pr-review/scan.py approve-fork-ci {number} {head_sha}`，否则简明汇报仓库管理员。"
         )
     if not instructions:
         instructions.append("- 按手册第 8 节处理上述一次性 SLA 告警，避免重复刷屏。")
@@ -360,7 +369,7 @@ def _get_sent_sla_kinds(db: sqlite3.Connection, number: int, head_sha: str) -> s
         "SELECT sla_kind FROM sent_sla_alerts WHERE number = ? AND head_sha = ?",
         (number, head_sha.lower()),
     ).fetchall()
-    return {str(r[0]) for r in rows}
+    return {"maintainer_sla_48h" if r[0] == "dash_sla_48h" else str(r[0]) for r in rows}
 
 
 def _record_sent_sla_kinds(
@@ -403,7 +412,7 @@ def process_report(
     now_dt = parse_iso8601(now_iso) or datetime.now(timezone.utc)
 
     all_items = list(report.get("prs") or [])
-    waiting_dash_index = [
+    waiting_maintainer_index = [
         {
             "number": int(p["number"]),
             "url": p["url"],
@@ -412,7 +421,7 @@ def process_report(
             "action": str(p.get("action") or ""),
         }
         for p in all_items
-        if str(p.get("action") or "") in DASH_WAITING_ACTIONS
+        if str(p.get("action") or "") in MAINTAINER_WAITING_ACTIONS
     ]
 
     for item in all_items:
@@ -461,12 +470,12 @@ def process_report(
         sla_alerts = list(item.get("sla_alerts") or [])
         base_needs_agent = bool(item.get("base_needs_agent", not bool(sla_alerts)))
         existing_session = row[0] if row else None
-        other_waiting_dash = [p for p in waiting_dash_index if p["number"] != number]
+        other_waiting_maintainer = [p for p in waiting_maintainer_index if p["number"] != number]
         sent_kinds = _get_sent_sla_kinds(db, number, head_sha) if sla_alerts else set()
         unsent_alerts = [alert for alert in sla_alerts if alert.get("kind") and alert["kind"] not in sent_kinds]
         unsent_kinds = sorted({str(alert["kind"]) for alert in unsent_alerts})
 
-        # One-time SLA-only reminder path (e.g. needs_dash + dash_sla_48h):
+        # One-time SLA-only reminder path (e.g. needs_maintainer + maintainer_sla_48h):
         # persisted in sent_sla_alerts by (number, head_sha, sla_kind) so
         # transient PR metadata changes can never re-send the same alert.
         if not base_needs_agent and sla_alerts:
@@ -478,7 +487,7 @@ def process_report(
                 item,
                 ops_dir,
                 unsent_alerts=unsent_alerts,
-                other_waiting_dash=other_waiting_dash,
+                other_waiting_maintainer=other_waiting_maintainer,
             )
             receipt = client.sessions_dispatch(
                 message=prompt,
@@ -537,7 +546,7 @@ def process_report(
             attempt=next_attempts,
             max_attempts=max_dispatch_attempts,
             escalate=is_escalation,
-            other_waiting_dash=other_waiting_dash,
+            other_waiting_maintainer=other_waiting_maintainer,
             unsent_alerts=unsent_alerts,
         )
         receipt = client.sessions_dispatch(

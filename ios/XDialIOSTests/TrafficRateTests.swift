@@ -4,6 +4,36 @@ import XCTest
 final class TrafficRateTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000)
 
+    func testTrafficSnapshotCarriesOptionalLineHealth() throws {
+        let old = Data(#"{"upload_bytes":1,"download_bytes":2}"#.utf8)
+        let new = Data(#"{"upload_bytes":1,"download_bytes":2,"health":"recovering"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(TrafficTotals.self, from: old).health)
+        let sample = try JSONDecoder().decode(TrafficTotals.self, from: new)
+        let health = try XCTUnwrap(sample.health.flatMap(LineHealth.init(rawValue:)))
+        XCTAssertEqual(health.title(isChinese: true), "正在恢复线路…")
+        XCTAssertEqual(health.title(isChinese: false), "Restoring connection…")
+        XCTAssertNil(LineHealth(rawValue: "future"))
+    }
+
+    func testHealthReportOnlyIncludesCountersAndKnownCodes() throws {
+        let counts: [String: Any] = ["queries": 8, "ok": 6, "timeouts": 2, "latency": [1, 2, 2, 1]]
+        let engine: [String: Any] = ["line_health": [
+            "state": "unavailable", "minute": counts, "servers": [counts],
+            "reason": "dns-timeout", "result": "failed", "recovery_ms": 1250,
+            "server": "internal.example",
+        ]]
+        let summary = try XCTUnwrap(EngineRuntimeDiagnosticFormatter.healthSummary(from: engine))
+        XCTAssertTrue(summary.contains("health=unavailable"))
+        XCTAssertTrue(summary.contains("ac_dns_60s=6/8(75%)"))
+        XCTAssertTrue(summary.contains("dns#1=6/8(75%)"))
+        XCTAssertTrue(summary.contains("1/2/2/1"))
+        XCTAssertTrue(summary.contains("repair=dns-timeout failed 1250ms"))
+        XCTAssertFalse(summary.contains("internal.example"))
+        XCTAssertNil(EngineRuntimeDiagnosticFormatter.healthSummary(from: [
+            "line_health": ["state": "internal.example", "reason": "internal.example"],
+        ]))
+    }
+
     func testFirstSampleShowsZeroThenDifferencesTotals() {
         var estimator = TrafficRateEstimator()
         XCTAssertEqual(

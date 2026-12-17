@@ -1,41 +1,36 @@
 diff --git a/auth/auth.go b/auth/auth.go
-index 26cac72..b4ca97d 100644
 --- a/auth/auth.go
 +++ b/auth/auth.go
-@@ -35,6 +35,8 @@ const DefaultHandshakeBudget = 25 * time.Second
- 
- // Profile 模板变量字段必须导出，虽然全局，但每次连接都被重置
- type Profile struct {
-+	StrictLogin bool `json:"-"`
-+	plan        loginPlan
- 	// SocketControl is captured for each TLS/CSTP and DTLS session, never serialized.
- 	SocketControl func(string, string, syscall.RawConn) error `json:"-"`
- 	Host          string                                      `json:"host"`
-@@ -107,6 +109,7 @@ func Dial() error {
- 
- // InitAuth 确定用户组和服务端认证地址 AuthPath
- func InitAuth() error {
+@@ -38,2 +38,5 @@
+-type Profile struct {
+-	// SocketControl is captured for each TLS/CSTP and DTLS session, never serialized.
++type Profile struct {
++	StrictLogin  bool `json:"-"`
++	plan         loginPlan
++	loginContext context.Context
++	// SocketControl is captured for each TLS/CSTP and DTLS session, never serialized.
+@@ -125,2 +128,4 @@
+-func DialContextForAuth(ctx context.Context) error {
+-	WebVpnCookie = ""
++func DialContextForAuth(ctx context.Context) error {
 +	Prof.plan = loginPlan{}
- 	WebVpnCookie = ""
- 	session.Sess.SessionToken = ""
- 	if err := Dial(); err != nil {
-@@ -138,6 +141,12 @@ func InitAuth() error {
- 		return fmt.Errorf("available user groups are: %s", strings.Join(dtd.Auth.Form.Groups, " "))
- 	}
- 
++	Prof.loginContext = ctx
++	WebVpnCookie = ""
+@@ -155,2 +160,8 @@
+-
+-	return nil
++
 +	if Prof.StrictLogin {
 +		if err := Prof.startLogin(dtd); err != nil {
 +			AbortHandshake()
 +			return err
 +		}
 +	}
- 	return nil
- }
- 
-@@ -183,6 +192,14 @@ func AbortHandshake() {
- 
- // PasswordAuth 认证成功后，服务端新建 ConnSession，并生成 SessionToken 或者通过 Header 返回 WebVpnCookie
- func PasswordAuth() error {
++	return nil
+@@ -200,2 +211,10 @@
+-func PasswordAuth() error {
+-	dtd := new(proto.DTD)
++func PasswordAuth() error {
 +	if Prof.StrictLogin {
 +		err := Prof.submitLogin()
 +		if err != nil {
@@ -44,21 +39,17 @@ index 26cac72..b4ca97d 100644
 +		}
 +		return err
 +	}
- 	dtd := new(proto.DTD)
- 	// 发送用户名或者用户名+密码
- 	err := tplPost(tplAuthReply, Prof.AuthPath, dtd)
-@@ -223,20 +240,24 @@ func PasswordAuth() error {
- 
- // 渲染模板并发送请求
- func tplPost(typ int, path string, dtd *proto.DTD) error {
++	dtd := new(proto.DTD)
+@@ -240,2 +259,5 @@
+-func tplPost(typ int, path string, dtd *proto.DTD) error {
+-	tplBuffer := new(bytes.Buffer)
++func tplPost(typ int, path string, dtd *proto.DTD) error {
 +	return postForm(typ, path, dtd, combined)
 +}
 +func postForm(typ int, path string, dtd *proto.DTD, fields int) error {
- 	tplBuffer := new(bytes.Buffer)
- 	if typ == tplInit {
- 		t, _ := template.New("init").Parse(templateInit)
- 		_ = t.Execute(tplBuffer, Prof)
- 	} else {
++	tplBuffer := new(bytes.Buffer)
+@@ -245,11 +267,12 @@
+-	} else {
 -		t, _ := template.New("auth_reply").Parse(templateAuthReply)
 -		_ = t.Execute(tplBuffer, Prof)
 -	}
@@ -66,6 +57,10 @@ index 26cac72..b4ca97d 100644
 -		post := tplBuffer.String()
 -		if typ == tplAuthReply {
 -			post = utils.RemoveBetween(post, "<auth>", "</auth>")
+-		}
+-		base.Debug(post)
+-	}
++	} else {
 +		t, err := template.New("auth_reply").Parse(templateAuthReply)
 +		if err != nil {
 +			return err
@@ -75,52 +70,63 @@ index 26cac72..b4ca97d 100644
 +			SendUser, SendPassword bool
 +		}{Prof, fields&userOnly != 0, fields&passwordOnly != 0}); err != nil {
 +			return errors.New("could not render authentication form")
- 		}
--		base.Debug(post)
- 	}
- 	url := fmt.Sprintf("%s%s%s", Prof.Scheme, Prof.HostWithPort, path)
- 	if Prof.SecretKey != "" {
-@@ -307,26 +328,26 @@ func handshakeError(stage string, err error) error {
- 
- var templateInit = `<?xml version="1.0" encoding="UTF-8"?>
- <config-auth client="vpn" type="init" aggregate-auth-version="2">
++		}
++	}
+@@ -270,2 +293,6 @@
+-
+-	err = req.Write(Conn)
++
++	if Prof.loginContext != nil && Prof.loginContext.Err() != nil {
++		AbortHandshake()
++		return Prof.loginContext.Err()
++	}
++	err = req.Write(Conn)
+@@ -324,4 +351,4 @@
+-<config-auth client="vpn" type="init" aggregate-auth-version="2">
 -    <version who="vpn">{{.AppVersion}}</version>
 -    <device-id computer-name="{{.ComputerName}}" device-type="{{.DeviceType}}" platform-version="{{.PlatformVersion}}" unique-id="{{.UniqueId}}"></device-id>
+-</config-auth>`
++<config-auth client="vpn" type="init" aggregate-auth-version="2">
 +    <version who="vpn">{{.AppVersion | html}}</version>
 +    <device-id computer-name="{{.ComputerName | html}}" device-type="{{.DeviceType | html}}" platform-version="{{.PlatformVersion | html}}" unique-id="{{.UniqueId | html}}"></device-id>
- </config-auth>`
- 
- // https://datatracker.ietf.org/doc/html/draft-mavrogiannopoulos-openconnect-03#section-2.1.2.2
- var templateAuthReply = `<?xml version="1.0" encoding="UTF-8"?>
- <config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
++</config-auth>`
+@@ -331,17 +358,17 @@
+-<config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
 -    <version who="vpn">{{.AppVersion}}</version>
 -    <device-id computer-name="{{.ComputerName}}" device-type="{{.DeviceType}}" platform-version="{{.PlatformVersion}}" unique-id="{{.UniqueId}}"></device-id>
-+    <version who="vpn">{{.AppVersion | html}}</version>
-+    <device-id computer-name="{{.ComputerName | html}}" device-type="{{.DeviceType | html}}" platform-version="{{.PlatformVersion | html}}" unique-id="{{.UniqueId | html}}"></device-id>
-     <opaque is-for="sg">
+-    <opaque is-for="sg">
 -        <tunnel-group>{{.TunnelGroup}}</tunnel-group>
 -        <group-alias>{{.GroupAlias}}</group-alias>
 -        <config-hash>{{.ConfigHash}}</config-hash>
+-    </opaque>
+-    <mac-address-list>
+-        <mac-address public-interface="true">{{.MacAddress}}</mac-address>
+-    </mac-address-list>
+-    <auth>
+-        <username>{{.Username}}</username>
+-        <password>{{.Password}}</password>
+-    </auth>
+-    <group-select>{{.Group}}</group-select>
+-</config-auth>`
++<config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
++    <version who="vpn">{{.AppVersion | html}}</version>
++    <device-id computer-name="{{.ComputerName | html}}" device-type="{{.DeviceType | html}}" platform-version="{{.PlatformVersion | html}}" unique-id="{{.UniqueId | html}}"></device-id>
++    <opaque is-for="sg">
 +        <tunnel-group>{{.TunnelGroup | html}}</tunnel-group>
 +        <group-alias>{{.GroupAlias | html}}</group-alias>
 +        <config-hash>{{.ConfigHash | html}}</config-hash>
-     </opaque>
-     <mac-address-list>
--        <mac-address public-interface="true">{{.MacAddress}}</mac-address>
++    </opaque>
++    <mac-address-list>
 +        <mac-address public-interface="true">{{.MacAddress | html}}</mac-address>
-     </mac-address-list>
-     <auth>
--        <username>{{.Username}}</username>
--        <password>{{.Password}}</password>
++    </mac-address-list>
++    <auth>
 +        {{if .SendUser}}<username>{{.Username | html}}</username>{{end}}
 +        {{if .SendPassword}}<password>{{.Password | html}}</password>{{end}}
-     </auth>
--    <group-select>{{.Group}}</group-select>
++    </auth>
 +    <group-select>{{.Group | html}}</group-select>
- </config-auth>`
++</config-auth>`
 diff --git a/auth/forms.go b/auth/forms.go
 new file mode 100644
-index 0000000..be9cd08
 --- /dev/null
 +++ b/auth/forms.go
 @@ -0,0 +1,99 @@
@@ -225,7 +231,6 @@ index 0000000..be9cd08
 +}
 diff --git a/auth/forms_test.go b/auth/forms_test.go
 new file mode 100644
-index 0000000..35dc111
 --- /dev/null
 +++ b/auth/forms_test.go
 @@ -0,0 +1,29 @@
@@ -259,18 +264,15 @@ index 0000000..35dc111
 +	}
 +}
 diff --git a/proto/dtd.go b/proto/dtd.go
-index f2dffc4..c49ec27 100644
 --- a/proto/dtd.go
 +++ b/proto/dtd.go
-@@ -30,6 +30,11 @@ type auth struct {
- }
- 
- type form struct {
+@@ -32,2 +32,7 @@
+-type form struct {
+-	Action string   `xml:"action,attr"`
++type form struct {
 +	Method string `xml:"method,attr"`
 +	Inputs []struct {
 +		Name string `xml:"name,attr"`
 +		Type string `xml:"type,attr"`
 +	} `xml:"input"`
- 	Action string   `xml:"action,attr"`
- 	Groups []string `xml:"select>option"`
- }
++	Action string   `xml:"action,attr"`

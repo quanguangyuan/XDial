@@ -7,9 +7,16 @@ public final class HomeProblem {
 
  private final Kind kind;
  private final String reason;
+ final String cause;
 
  public String title(Context context){return context.getString(kind.titleRes);}
- public String detail(Context context){return context.getString(R.string.hh_problem,ServiceText.display(context,reason),context.getString(kind.adviceRes));}
+ public String detail(Context context){
+  String summary=ServiceText.display(context,reason),explained=FailureReason.describe(cause,AppLanguage.english(context));
+  if(!explained.isEmpty())summary+="\n"+explained;
+  String text=context.getString(R.string.hh_problem,summary,context.getString(kind.adviceRes));
+  if(cause.isEmpty()||cause.equals(explained))return text;
+  return text+"\n\n"+(AppLanguage.english(context)?"Original error:":"原始错误：")+"\n"+cause;
+ }
 
  enum Kind {
   NETWORK(R.string.hh_network,R.string.hh_network_help,"系统网络不可用","请确认当前网络可以上网，再重新连接。"),
@@ -24,5 +31,5 @@ public final class HomeProblem {
   Kind(int titleRes,int adviceRes,String title,String advice){this.titleRes=titleRes;this.adviceRes=adviceRes;this.title=title;this.advice=advice;}
  }
 
- HomeProblem(Kind kind,String reason){this.kind=kind;this.reason=reason;title=kind.title;detail=reason+"\n"+kind.advice;}
+ HomeProblem(Kind kind,String reason,String cause){this.kind=kind;this.reason=reason;this.cause=cause;title=kind.title;detail=reason+"\n"+kind.advice;}
 }

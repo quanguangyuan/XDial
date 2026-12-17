@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -59,6 +60,7 @@ func pickScenario(scenarios []config.Scenario, regions map[string]string, ssid, 
 }
 
 type scenarioProposal struct {
+	network    [32]byte
 	Token      int64  `json:"token"`
 	ScenarioID string `json:"scenario_id"`
 	Automatic  bool   `json:"automatic"`
@@ -75,8 +77,9 @@ type scenarioState struct {
 	Pending   *scenarioProposal `json:"pending,omitempty"`
 }
 type scenarioDeparture struct {
-	from string
-	at   int64
+	from    string
+	network [32]byte
+	at      int64
 }
 
 // ScenarioController owns user intent and successful selection commits. Hosts
@@ -163,6 +166,16 @@ func (c *ScenarioController) NeedsCountrySurvey(ssid string) bool {
 		pickScenario(c.scenarios, nil, ssid, "") == nil
 }
 func (c *ScenarioController) CompleteSurvey(ticket int64, ssid, country string, nowMS int64) (string, error) {
+	return c.CompleteNetworkSurvey(ticket, ssid, country, "", nowMS)
+}
+
+// CompleteNetworkSurvey distinguishes physical paths, not observation revisions
+// or country responses. Legacy callers without path facts keep the global guard.
+func (c *ScenarioController) CompleteNetworkSurvey(ticket int64, ssid, country, path string, nowMS int64) (string, error) {
+	var network [32]byte
+	if path != "" {
+		network = sha256.Sum256([]byte(path + "\x00" + strings.TrimSpace(ssid)))
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if ticket != c.survey || !c.state.Automatic || c.state.Pending != nil {
@@ -183,12 +196,12 @@ func (c *ScenarioController) CompleteSurvey(ticket int64, ssid, country string, 
 	c.departures = live
 	if c.state.Active != "" {
 		for _, entry := range live {
-			if entry.from == pick.ScenarioID {
+			if entry.from == pick.ScenarioID && (network == [32]byte{} || entry.network == [32]byte{} || entry.network == network) {
 				return c.snapshot(), nil
 			}
 		}
 	}
-	return c.propose(pick.ScenarioID, true)
+	return c.propose(pick.ScenarioID, true, network)
 }
 func (c *ScenarioController) SelectScenario(target string) (string, error) {
 	c.mu.Lock()
@@ -199,9 +212,9 @@ func (c *ScenarioController) SelectScenario(target string) (string, error) {
 		c.survey++
 		return c.snapshot(), nil
 	}
-	return c.propose(target, false)
+	return c.propose(target, false, [32]byte{})
 }
-func (c *ScenarioController) propose(target string, automatic bool) (string, error) {
+func (c *ScenarioController) propose(target string, automatic bool, network [32]byte) (string, error) {
 	if c.state.Pending != nil {
 		return "", fmt.Errorf("scenario transaction pending")
 	}
@@ -220,7 +233,7 @@ func (c *ScenarioController) propose(target string, automatic bool) (string, err
 		c.survey++
 	}
 	c.next++
-	c.state.Pending = &scenarioProposal{c.next, target, automatic}
+	c.state.Pending = &scenarioProposal{Token: c.next, ScenarioID: target, Automatic: automatic, network: network}
 	return c.snapshot(), nil
 }
 
@@ -248,7 +261,7 @@ func (c *ScenarioController) Commit(token, nowMS int64) error {
 		return fmt.Errorf("stale scenario transaction")
 	}
 	if p.Automatic && c.state.Active != "" {
-		c.departures = append(c.departures, scenarioDeparture{c.state.Selected, nowMS})
+		c.departures = append(c.departures, scenarioDeparture{from: c.state.Selected, at: nowMS, network: p.network})
 	}
 	c.state.Selected = p.ScenarioID
 	c.profile["active_scenario_id"], _ = json.Marshal(p.ScenarioID)

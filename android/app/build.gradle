@@ -1,4 +1,49 @@
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+
 plugins { id 'com.android.application' }
+// Only a dedicated sideload build opts into the installer permission.
+def updateBase = providers.gradleProperty('xdialUpdateBase').getOrElse('')
+if (updateBase) {
+ def endpoint = new URI(updateBase)
+ if (endpoint.scheme != 'https' || !endpoint.host || endpoint.userInfo != null ||
+     endpoint.rawQuery != null || endpoint.rawFragment != null || !updateBase.endsWith('/')) {
+  throw new GradleException('Expected an HTTPS update directory without credentials, query or fragment')
+ }
+}
+
+abstract class GenerateLauncherIcon extends DefaultTask {
+ @InputFile
+ @PathSensitive(PathSensitivity.NONE)
+ abstract RegularFileProperty getIosIcon()
+
+ @OutputDirectory
+ abstract DirectoryProperty getResourceDirectory()
+
+ @TaskAction
+ void generate() {
+  def source = ImageIO.read(iosIcon.get().asFile)
+  if (source == null) {
+   throw new GradleException("Cannot read the iOS app icon: ${iosIcon.get().asFile}")
+  }
+  // A 48 dp launcher icon is 192 px at xxxhdpi.
+  def icon = new BufferedImage(192, 192, BufferedImage.TYPE_INT_ARGB)
+  def graphics = icon.createGraphics()
+  try {
+   graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+   graphics.drawImage(source, 0, 0, icon.width, icon.height, null)
+  } finally {
+   graphics.dispose()
+  }
+  def output = resourceDirectory.file('mipmap-xxxhdpi/ic_launcher.png').get().asFile
+  output.parentFile.mkdirs()
+  ImageIO.write(icon, 'png', output)
+ }
+}
+
+def iosIconFile = rootProject.layout.projectDirectory.file('../ios/XDialIOS/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png')
+
 def versionContract = new Properties()
 rootProject.file('version.properties').withInputStream { versionContract.load(it) }
 def requestedCode = providers.environmentVariable('XDIAL_ANDROID_VERSION_CODE').getOrElse(versionContract.versionCode)
@@ -21,6 +66,15 @@ if (privateConfigDir != null && !privateConfigDir.isEmpty() && !new File(private
 }
 def seedFile = (privateConfigDir ? new File(privateConfigDir) : rootProject.file('../ios/PrivateConfig')).toPath().resolve('Seed.json').toFile()
 
+// A user's imported profiles or VPN account must never select a distribution channel.
+def channel = providers.gradleProperty('xdialChannel').getOrElse(seedFile.isFile() ? 'employee' : 'public')
+if (!(channel in ['public', 'employee']) || (channel == 'employee') != seedFile.isFile()) {
+ throw new GradleException('Employee builds require a bundled seed and public builds must omit it')
+}
+if (updateBase && (channel != 'employee' || !providers.gradleProperty('xdialChannel').isPresent())) {
+ throw new GradleException('Employee updates require -PxdialChannel=employee and a bundled seed')
+}
+
 abstract class EmbedPrivateSeed extends DefaultTask {
  @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getSeed()
  @OutputDirectory abstract DirectoryProperty getOutputDir()
@@ -39,11 +93,26 @@ def embedPrivateSeed = tasks.register('embedPrivateSeed', EmbedPrivateSeed) {
 }
 
 android {
+ if (updateBase) {
+  sourceSets.release.manifest.srcFile 'src/sideload/AndroidManifest.xml'
+  buildTypes.release.manifestPlaceholders.xdialUpdateBase = updateBase
+  // scripts/build-android.py filters XDIAL_ANDROID_* before starting Gradle.
+  // Pass non-secret release metadata via ORG_GRADLE_PROJECT_xdialDisplayBuild
+  // and ORG_GRADLE_PROJECT_xdialUpdateNotes. Keep direct Gradle builds compatible.
+  def displayBuild = providers.gradleProperty('xdialDisplayBuild')
+    .orElse(providers.environmentVariable('XDIAL_ANDROID_DISPLAY_BUILD')).getOrElse(requestedCode)
+  if (!(displayBuild ==~ /[1-9][0-9]{0,9}/) || displayBuild.toBigInteger() > 2147483647) {
+   throw new GradleException('Invalid employee display build')
+  }
+  buildTypes.release.manifestPlaceholders.xdialDisplayBuild = displayBuild
+ }
  namespace 'com.xd.xdial.android'
  compileSdk 36
  buildToolsVersion '36.0.0'
  defaultConfig {
   applicationId 'com.xd.xdial.android'
+  manifestPlaceholders.xdialChannel = channel
+  manifestPlaceholders.xdialAppName = 'XDial'
   minSdk 26
   targetSdk 36
   versionCode requestedCode.toInteger()
@@ -59,11 +128,35 @@ android {
  }
  // Release stays unsigned in Gradle. The packaging tool signs a copy and
  // verifies its pinned certificate; passwords never enter Gradle's daemon.
- buildTypes { debug { applicationIdSuffix '.debug'; versionNameSuffix '-dev' } }
+ // Like macOS, Debug installs beside the release app, so its name must differ.
+ buildTypes { debug { applicationIdSuffix '.debug'; versionNameSuffix '-dev'; manifestPlaceholders.xdialAppName = 'XDial Debug' } }
+}
+// Plain text belongs to this APK, even if the feed advances while it is installing.
+abstract class EmbedUpdateNotes extends DefaultTask {
+ @Input abstract Property<String> getNotes()
+ @OutputDirectory abstract DirectoryProperty getOutputDir()
+ @TaskAction void embed() {
+  def out = outputDir.get().asFile
+  out.deleteDir()
+  out.mkdirs()
+  def text = notes.get().trim()
+  if (text.length() > 4000) throw new GradleException('Update notes exceed the Android display limit')
+  if (text) new File(out, 'update-notes.txt').setText(text, 'UTF-8')
+ }
 }
 androidComponents {
  onVariants(selector().all()) { variant ->
+  def launcherIcon = tasks.register("generate${variant.name.capitalize()}LauncherIcon", GenerateLauncherIcon) {
+   iosIcon.set(iosIconFile)
+  }
+  variant.sources.res.addGeneratedSourceDirectory(launcherIcon) { it.resourceDirectory }
   variant.sources.assets?.addGeneratedSourceDirectory(embedPrivateSeed) { it.outputDir }
+  if (updateBase && variant.buildType == 'release') {
+   def content = providers.gradleProperty('xdialUpdateNotes')
+     .orElse(providers.environmentVariable('XDIAL_ANDROID_UPDATE_NOTES')).orElse('')
+   def embedNotes = tasks.register('embedUpdateNotes', EmbedUpdateNotes) { notes.set(content) }
+   variant.sources.assets?.addGeneratedSourceDirectory(embedNotes) { it.outputDir }
+  }
  }
 }
 dependencies { implementation files('../../build/android/Libbox.aar') }

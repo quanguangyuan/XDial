@@ -84,7 +84,7 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		auth.WebVpnCookie, session.Sess.SessionToken = "", ""
 		auth.Prof = original
 	}()
-	if err := auth.InitAuthContext(ctx); err != nil {
+	if err := auth.DialContextForAuth(ctx); err != nil {
 		var cert *tls.CertificateVerificationError
 		var unknown x509.UnknownAuthorityError
 		if errors.As(err, &cert) || errors.As(err, &unknown) {
@@ -98,6 +98,9 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 	transport := auth.Conn
 	cancelIO := context.AfterFunc(ctx, func() { transport.NetConn().Close() })
 	defer cancelIO()
+	if err := auth.InitAuthOnConnection(); err != nil || ctx.Err() != nil {
+		return loginResult{status: loginUnavailable}
+	}
 	p.Username, p.Password = user, password
 	if auth.PasswordAuth() != nil || session.Sess.SessionToken == "" {
 		return loginResult{status: loginRejected}

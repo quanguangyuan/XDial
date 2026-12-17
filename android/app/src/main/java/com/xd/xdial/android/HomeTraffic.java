@@ -7,11 +7,14 @@ import org.json.JSONObject;
 final class HomeTraffic {
  private long session,time,download,upload;
  private String display;
- void reset(){session=0;time=0;display=null;}
+ private String health="";
+ String health(){return health;}
+ void reset(){session=0;time=0;display=null;health="";}
  String sample(Context context,long since){
   if(session!=since){reset();session=since;}
   long now=SystemClock.elapsedRealtime();if(time!=0&&now-time<1000)return display;
   try{JSONObject totals=new JSONObject(TunnelService.homeTrafficTotals());long down=totals.getLong("download_bytes"),up=totals.getLong("upload_bytes");
+   health=totals.optString("health","");
    boolean comparable=time!=0&&down>=download&&up>=upload;double seconds=(now-time)/1000.0;
    display=context.getString(R.string.hh_rate,format(context,comparable?(down-download)/seconds:0),format(context,comparable?(up-upload)/seconds:0));time=now;download=down;upload=up;
   }catch(Exception unavailable){reset();}return display==null?context.getString(R.string.hh_rate,"—","—"):display;

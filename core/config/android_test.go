@@ -15,10 +15,16 @@ func TestAndroidUsesCapturedDNSWithoutChangingApple(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A link-local resolver is dialable only with its link's scope; the
+	// platform reports it and the compiled transport must keep it.
+	linkLocal, err := GenerateSingBoxAndroid(profile, t.TempDir(), []string{"fe80::5%301", "192.0.2.53"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		data []byte
 		want string
-	}{{android, "192.0.2.53"}, {apple, "1.1.1.1"}} {
+	}{{android, "192.0.2.53"}, {apple, "1.1.1.1"}, {linkLocal, "fe80::5%301"}} {
 		var doc struct {
 			DNS struct {
 				Servers []struct {

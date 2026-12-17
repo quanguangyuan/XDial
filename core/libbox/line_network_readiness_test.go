@@ -867,3 +867,42 @@ func TestNetworkReadinessInitialTailscaleEpochDoesNotRefreshSameNetwork(t *testi
 		t.Fatalf("same new epoch refreshed owner twice: %d", revision)
 	}
 }
+
+func TestNetworkReadinessSingleStackDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		v4, v6     bool
+		want       error
+	}{
+		{"IPv4 only", "trojan", true, false, nil},
+		{"IPv6 only", "trojan", false, true, nil},
+		{"neither", "trojan", false, false, context.DeadlineExceeded},
+		{"AnyConnect needs IPv4", "vpn", false, true, context.DeadlineExceeded},
+		{"cancelled", "trojan", true, false, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := New(nil)
+			l.networkEpoch = "A"
+			g := &lineNetworkGeneration{
+				libbox: l, epoch: "A", generation: 1,
+				requirements: []lineNetworkRequirement{{id: "a", kind: tc.kind, tags: []string{"a"}}},
+				proofs:       map[string]lineNetworkProof{}, probes: map[string]*lineNetworkProbe{},
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+			defer cancel()
+			_, err := l.probeNetworkOutbound(ctx, g, "a", nil, func(ctx context.Context, _ adapter.Outbound) outboundTLSCapabilities {
+				var result outboundTLSCapabilities
+				result.IPv4.Available = tc.v4
+				result.IPv6.Available = tc.v6
+				if tc.want == context.Canceled {
+					cancel()
+				}
+				<-ctx.Done()
+				return result
+			})
+			if !errors.Is(err, tc.want) || (g.validate("A") == nil) != (tc.want == nil) {
+				t.Fatalf("err=%v report=%+v", err, g.report())
+			}
+		})
+	}
+}

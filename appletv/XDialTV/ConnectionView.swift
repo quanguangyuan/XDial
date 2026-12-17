@@ -6,6 +6,12 @@ import SwiftUI
 /// canConnect / activeScenario），不硬编码任何具体连接结果。
 struct ConnectionView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var health: LineHealth?
+
+    private var samplesHealth: Bool {
+        scenePhase == .active && app.isConnected && app.tailscaleSetupLineID == nil
+    }
 
     /// 焦点锚点：已配置可连接时默认落在主操作按钮；尚未配置时落在「凭据」避免把初始焦点放到禁用按钮上。
     private enum Field: Hashable {
@@ -27,6 +33,16 @@ struct ConnectionView: View {
         .padding(80)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("XDial")
+        .task(id: samplesHealth) {
+            health = nil
+            guard samplesHealth else { return }
+            while !Task.isCancelled {
+                let totals = await app.trafficTotals()
+                guard !Task.isCancelled else { return }
+                health = totals?.health.flatMap(LineHealth.init(rawValue:))
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         .onAppear { focus = primaryDisabled ? .credentials : .primaryAction }
         .onChange(of: app.canConnect) { _, canConnect in
             if canConnect, focus == nil || focus == .credentials {
@@ -44,7 +60,7 @@ struct ConnectionView: View {
                 .foregroundStyle(statusColor)
                 .symbolEffect(.pulse, isActive: app.isBusy)
 
-            Text(app.statusText)
+            Text(health?.title(isChinese: app.language == .zh) ?? app.statusText)
                 .font(.title)
                 .foregroundStyle(.primary)
 
@@ -71,12 +87,14 @@ struct ConnectionView: View {
     }
 
     private var statusIcon: String {
+        if health != nil { return "exclamationmark.shield.fill" }
         if app.isConnected { return "checkmark.shield.fill" }
         if app.isBusy { return "arrow.triangle.2.circlepath" }
         return "shield.slash"
     }
 
     private var statusColor: Color {
+        if health != nil { return .yellow }
         if app.isConnected { return .green }
         if app.isBusy { return .yellow }
         return .secondary

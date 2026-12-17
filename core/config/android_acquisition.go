@@ -19,6 +19,12 @@ func GenerateAndroidAcquisition(profile *Profile, lineID, basePath string, syste
 	return generateResourceAcquisition(profile, lineID, basePath, systemDNS, false, false)
 }
 
+// GenerateAndroidColdRuleAcquisition requires the caller to own or borrow the
+// protocol session. Ordinary source downloads cannot opt into this capability.
+func GenerateAndroidColdRuleAcquisition(profile *Profile, lineID, basePath string, systemDNS []string) ([]byte, error) {
+	return generateResourceAcquisition(profile, lineID, basePath, systemDNS, false, true)
+}
+
 // GenerateAppleResourceAcquisition is the same exact-Line capability for Apple
 // callers whose sockets XDial never captures. It keeps the OS Underlay routing
 // instead of Android's callback-selected network.
