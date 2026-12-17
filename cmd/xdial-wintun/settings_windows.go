@@ -52,10 +52,10 @@ const (
 func settingsTemplate() []uint16 {
 	const tab = 0x10000
 	const list = tab | 0x151 // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
-	d := newDialogTemplate("XDial 设置", 480, 282)
+	d := newDialogTemplate("XDial 设置", 480, 264)
 	d.item(0x82, prefsConfig, 0x80, 12, 12, 80, 11, "配置")
-	d.item(0x83, prefsNav, list, 10, 29, 84, 90, "")
-	d.item(0x82, prefsGeneral, 0x80, 12, 132, 80, 11, "通用")
+	d.item(0x83, prefsNav, list, 8, 27, 87, 78, "")
+	d.item(0x82, prefsGeneral, 0x80, 12, 113, 80, 11, "通用")
 
 	for i, b := range []struct {
 		id    uint16
@@ -63,17 +63,17 @@ func settingsTemplate() []uint16 {
 	}{
 		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"},
 	} {
-		d.item(0x80, b.id, tab|11, 10, uint16(148+i*21), 84, 18, b.title)
+		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, b.title)
 	}
-	d.item(0x82, prefsHeading, 0x80, 118, 10, 128, 20, "")
-	d.item(0x82, prefsStatus, 0x82, 246, 14, 220, 12, "")
-	d.item(0x81, prefsSearch, tab|0x80, 126, 38, 287, 12, "")
-	d.item(0x80, prefsClear, tab|11, 427, 34, 39, 20, "清除")
-	d.item(0x83, prefsRows, list|0x200000, 116, 60, 352, 178, "")
-	d.item(0x82, prefsCount, 0x4080, 118, 253, 126, 13, "")
-	d.item(0x80, prefsActions, tab|11, 246, 248, 55, 22, "更多 ⋯")
-	d.item(0x80, formSave, tab|11, 307, 248, 67, 22, "打开")
-	d.item(0x80, prefsAdd, tab|11, 380, 248, 88, 22, "")
+	d.item(0x82, prefsHeading, 0x80, 118, 11, 128, 20, "")
+	d.item(0x82, prefsStatus, 0x82, 246, 15, 220, 12, "")
+	d.item(0x81, prefsSearch, tab|0x80, 136, 38, 310, 11, "")
+	d.item(0x80, prefsClear, tab|11, 447, 37, 15, 13, "清除")
+	d.item(0x83, prefsRows, list|0x200000, 116, 58, 352, 168, "")
+	d.item(0x82, prefsCount, 0x4080, 118, 236, 174, 13, "")
+	d.item(0x80, prefsActions, tab|11, 296, 234, 21, 16, "更多操作")
+	d.item(0x80, formSave, tab|11, 322, 234, 60, 16, "打开")
+	d.item(0x80, prefsAdd, tab|11, 388, 234, 79, 16, "")
 	// Keep command labels and enabled states available to the native menu.
 	for _, cmd := range []struct {
 		id    uint16
@@ -95,19 +95,20 @@ var settingsWindow *settingsDialog
 var settingsCallback = windows.NewCallback(settingsProc)
 
 type settingsDialog struct {
-	hwnd, headingFont uintptr
-	page              settingsPage
-	rows              []memberChoice
-	cards             []settingsSummary
-	queries, selected [len(settingsPages)]string
-	revision          [32]byte
-	dir               string
-	phase             trayPhase
-	busy              bool
-	check             *sceneCheckDialog
-	search            sceneSearch
-	sceneTarget       string
-	visit             *settingsLineVisit
+	hwnd, headingFont    uintptr
+	page                 settingsPage
+	hoverRow, pressedRow int // one-based, zero when idle
+	rows                 []memberChoice
+	cards                []settingsSummary
+	queries, selected    [len(settingsPages)]string
+	revision             [32]byte
+	dir                  string
+	phase                trayPhase
+	busy                 bool
+	check                *sceneCheckDialog
+	search               sceneSearch
+	sceneTarget          string
+	visit                *settingsLineVisit
 }
 
 // A temporary F3 lookup must not overwrite the user's normal line search.
@@ -190,7 +191,7 @@ func (s *settingsDialog) init() bool {
 	if dpi == 0 {
 		dpi = 96
 	}
-	s.headingFont, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(20*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+	s.headingFont, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(22*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	if s.headingFont != 0 {
 		s.send(prefsHeading, 0x30, s.headingFont, 1)
 	}
@@ -202,8 +203,9 @@ func (s *settingsDialog) init() bool {
 	for _, id := range []uintptr{prefsRelated, prefsQuick, prefsConnect, prefsLineLogin, prefsSceneLogin, prefsSceneCheck, prefsMore, prefsLocateVPN, prefsFindScenes} {
 		user32.NewProc("ShowWindow").Call(s.ctrl(id), 0)
 	}
-	s.send(prefsNav, 0x1a0, 0, 32*dpi/96) // LB_SETITEMHEIGHT
-	s.send(prefsRows, 0x1a0, 0, 46*dpi/96)
+	s.send(prefsNav, 0x1a0, 0, 35*dpi/96) // LB_SETITEMHEIGHT
+	s.send(prefsRows, 0x1a0, 0, 54*dpi/96)
+	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsSearch), searchCallback, 1, 0)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
 	s.refresh()
@@ -306,13 +308,9 @@ func (s *settingsDialog) refresh() {
 	s.enable(prefsSources, tray.canStart() && !tray.previewLocked && !previewOnly())
 	s.enable(prefsAutomatic, tray.canStart())
 	s.label(prefsMore, p.more)
-	s.label(prefsAdd, "＋ "+p.add)
+	s.label(prefsAdd, p.add)
 	s.enable(prefsAdd, tray.canStart())
-	cue := "搜索" + p.title
-	if s.page == settingsScenes {
-		cue += "（名称或 ip=…）"
-	}
-	user32.NewProc("SendMessageW").Call(s.ctrl(prefsSearch), 0x1501, 1, uintptr(unsafe.Pointer(wide(cue))))
+	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsSearch), 0, 1)
 	clearState := uintptr(0)
 	if s.queries[s.page] != "" {
 		clearState = 5
@@ -341,6 +339,7 @@ func (s *settingsDialog) refresh() {
 			index = i
 		}
 	}
+	s.hoverRow, s.pressedRow = 0, 0
 	s.rows = rows
 	s.cards = make([]settingsSummary, len(rows))
 	names := make(map[string]int, len(rows))
@@ -450,6 +449,9 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 		}
 	case prefsSearch:
+		if notification == 0x100 || notification == 0x200 {
+			user32.NewProc("InvalidateRect").Call(hwnd, 0, 1)
+		}
 		if notification == 0x300 { // EN_CHANGE
 			if q, ok := formText(s.ctrl(prefsSearch)); ok {
 				s.visit = nil // A deliberate edit starts a normal search.

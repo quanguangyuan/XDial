@@ -86,7 +86,7 @@ While disconnected, F2 lists up to 12 scenes per page. Use 定位当前场景 to
 
 ### Advanced settings
 
-F10 opens 线路, 线路组, 规则 and 场景. Double-click a row to open it. Use 更多 for contextual commands, including reference lookups, scope checks and connection reviews. The original keyboard shortcuts and search by #number still work. The row switch appears only when the line can change state. The active scene has a checkmark. Selecting a row does not activate a scene.
+F10 opens 线路, 线路组, 规则 and 场景. Double-click a row or click its right chevron to open it. The blue tint marks selection and a single focus outline follows keyboard navigation. Use the ellipsis (更多操作) for contextual commands, including reference lookups, scope checks and connection reviews. The original keyboard shortcuts and search by #number still work. The row switch appears only when the line can change state. The active scene has a checkmark. Selecting a row does not activate a scene.
 
 Choose 添加线路 → AnyConnect, enter a name and server, and set 启用线路. A single local destination is selected automatically. With multiple local destinations, 保存到 also sets the editing source. Saving does not connect. Existing account and reference protections still apply.
 

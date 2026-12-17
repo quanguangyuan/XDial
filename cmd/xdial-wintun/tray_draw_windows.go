@@ -14,14 +14,15 @@ var gdi = windows.NewLazySystemDLL("gdi32.dll")
 
 type paintRect struct{ left, top, right, bottom int32 }
 
-func (s *surface) flush() {
+func (s *surface) flush() { s.flushAt(0, 0) }
+func (s *surface) flushAt(x, y int32) {
 	header := struct {
 		Size          uint32
 		Width, Height int32
 		Planes, Bits  uint16
 		Rest          [6]uint32
 	}{40, int32(s.w), -int32(s.h), 1, 32, [6]uint32{}}
-	gdi.NewProc("SetDIBitsToDevice").Call(s.dc, 0, 0, uintptr(s.w), uintptr(s.h), 0, 0, 0, uintptr(s.h), uintptr(unsafe.Pointer(&s.pix[0])), uintptr(unsafe.Pointer(&header)), 0)
+	gdi.NewProc("SetDIBitsToDevice").Call(s.dc, uintptr(x), uintptr(y), uintptr(s.w), uintptr(s.h), 0, 0, 0, uintptr(s.h), uintptr(unsafe.Pointer(&s.pix[0])), uintptr(unsafe.Pointer(&header)), 0)
 }
 
 var typefaces = map[[3]int]uintptr{}
@@ -37,12 +38,7 @@ func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string)
 		family = "Consolas"
 		key[2] = 1
 	}
-	face := typefaces[key]
-	if face == 0 {
-		name, _ := windows.UTF16PtrFromString(family)
-		face, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-height), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name)))
-		typefaces[key] = face
-	}
+	face := cachedFace(key, family)
 	old, _, _ := gdi.NewProc("SelectObject").Call(s.dc, face)
 	defer gdi.NewProc("SelectObject").Call(s.dc, old)
 	gdi.NewProc("SetBkMode").Call(s.dc, 1)
@@ -293,4 +289,15 @@ func dialIcon(on bool) uintptr {
 	}
 	icon, _, _ := user32.NewProc("CreateIcon").Call(0, n, n, 1, 32, uintptr(unsafe.Pointer(&mask[0])), uintptr(unsafe.Pointer(&pix[0])))
 	return icon
+}
+
+func cachedFace(key [3]int, family string) uintptr {
+	height, weight := key[0], key[1]
+	face := typefaces[key]
+	if face == 0 {
+		name, _ := windows.UTF16PtrFromString(family)
+		face, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-height), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name)))
+		typefaces[key] = face
+	}
+	return face
 }

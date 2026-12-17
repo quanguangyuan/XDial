@@ -7,12 +7,12 @@ import (
 
 // COLORREF values (BGR). The settings and modal editors share one palette.
 const (
-	settingsCanvas = 0xf5f3f1
-	settingsRail   = 0xeeeae7
-	settingsInk    = 0x302820
-	settingsMuted  = 0x766b62
-	settingsBlue   = 0xcf6922
-	settingsEdge   = 0xe8e4df
+	settingsCanvas = 0xfaf8f7
+	settingsRail   = 0xf5f1ef
+	settingsInk    = 0x30241c
+	settingsMuted  = 0x7c6b60
+	settingsBlue   = 0xd66b16
+	settingsEdge   = 0xebe4e0
 )
 
 type settingsDrawItem struct {
@@ -51,7 +51,7 @@ func paintFormBackground(hwnd, dc uintptr) uintptr {
 		if focus == ctrl && !f.ReadOnly {
 			edge = settingsBlue
 		}
-		roundedAccountBox(dc, paintRect{r.left - gap*3/2, r.top - gap, r.right + gap*3/2, r.bottom + gap}, 0xffffff, edge, gap*3)
+		panelRect(dc, paintRect{r.left - gap*3/2, r.top - gap, r.right + gap*3/2, r.bottom + gap}, panelPaper, 0xffffff, rgb(edge), float64(gap), 1)
 	}
 	return 1
 }
@@ -77,47 +77,83 @@ func paintFormButton(ptr uintptr) uintptr {
 	copyGatewayBytes.Call(uintptr(unsafe.Pointer(&it)), ptr, unsafe.Sizeof(it))
 	return it.button(settingsCanvas, it.id == formSave, false)
 }
+func (it settingsDrawItem) keyboardFocus() bool { return it.state&16 != 0 && it.state&0x200 == 0 }
 func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 	dc, r := it.dc, it.r
-	settingsFill(dc, r, bg)
 	h := r.bottom - r.top
+	if h <= 0 || r.right <= r.left {
+		return 0
+	}
 	i := int(it.id) - formFirst
 	if i >= 0 && i < len(formDraft) && formDraft[i].Toggle {
-		paintSwitch(dc, paintRect{r.right - h*6/5, r.top + h/5, r.right, r.bottom - h/5}, formDraft[i].Selected == 0)
-	} else {
-		fill, ink := uintptr(0xffffff), uintptr(settingsInk)
+		settingsFill(dc, r, bg)
+		if it.keyboardFocus() {
+			panelRect(dc, r, rgb(bg), 0xe2edfc, panelBlue, 6, 1.5)
+		}
+		paintSwitch(dc, paintRect{r.right - h*6/5 - 4, r.top + h/5, r.right - 4, r.bottom - h/5}, formDraft[i].Selected == 0)
+		return 1
+	}
+	paper := rgb(bg)
+	fill, ink, edge := uint32(0xffffff), uint32(panelInk), uint32(panelEdge)
+	if flat || it.id == prefsClear || it.id == loginReveal || it.id == accountForget {
+		fill, edge = paper, paper
+	}
+	if primary {
+		fill, ink, edge = panelBlue, 0xffffff, panelBlue
+	}
+	if it.state&1 != 0 {
+		fill = blend(fill, 0x12345a, .14)
+		edge = fill
+	}
+	if it.state&4 != 0 {
+		fill, ink, edge = paper, 0x9199a4, paper
+	}
+	border := 1.
+	if it.keyboardFocus() {
+		edge = panelBlue
+		border = 2
 		if primary {
-			fill, ink = settingsBlue, 0xffffff
+			edge = 0x123769
 		}
-		if flat {
-			fill = bg
+	}
+	u := float64(h) / 34
+	tile := panelTile(int(r.right-r.left), int(h), paper)
+	tile.panelBox(7*u, border, fill, edge)
+	label, _ := formText(it.hwnd)
+	align := uintptr(1)
+	switch it.id {
+	case prefsAdd:
+		tile.symbol(symbolAdd, 10*u, 9*u, 16*u, ink, fill)
+		r.left += h * 3 / 4
+		if settingsWindow != nil && settingsWindow.page == settingsLines {
+			tile.symbol(symbolDown, float64(tile.w)-22*u, 10*u, 14*u, ink, fill)
+			r.right -= h * 2 / 3
 		}
-		if it.state&1 != 0 {
-			fill, ink = 0xad5518, 0xffffff
+	case prefsClear, prefsActions:
+		icon := symbolMore
+		if it.id == prefsClear {
+			icon = symbolClear
 		}
+		tile.symbol(icon, (float64(tile.w)-18*u)/2, 8*u, 18*u, ink, fill)
+		label = ""
+	case prefsLibrary, prefsSources, prefsMappings, prefsAutomatic, prefsPlan:
+		icon := map[uint32]prefsSymbol{prefsLibrary: symbolLibrary, prefsSources: symbolSource, prefsMappings: symbolMapping, prefsAutomatic: symbolAuto, prefsPlan: symbolPreview}[it.id]
+		tint := uint32(panelMuted)
 		if it.state&4 != 0 {
-			fill, ink = bg, 0x928b85
+			tint = ink
 		}
-		roundedAccountBox(dc, r, fill, fill, h)
-		label, _ := formText(it.hwnd)
-		align := uintptr(1)
-		if flat {
-			r.left += h / 3
-			align = 0
+		tile.symbol(icon, 9*u, 8*u, 18*u, tint, fill)
+		r.left += h * 18 / 17
+		align = 0
+	case loginReveal, accountForget:
+		if it.state&4 == 0 {
+			ink = panelBlue
 		}
-		settingsText(dc, r, ink, label, align)
 	}
-	it.focus(r)
+	tile.dc = dc
+	tile.flushAt(it.r.left, it.r.top)
+	panelLabel(dc, r, ink, label, align, 13, 400, u)
 	return 1
-}
-func (it settingsDrawItem) focus(r paintRect) {
-	if it.state&16 != 0 && it.state&0x200 == 0 {
-		r.left += 4
-		r.right -= 4
-		r.top += 3
-		r.bottom -= 3
-		user32.NewProc("DrawFocusRect").Call(it.dc, uintptr(unsafe.Pointer(&r)))
-	}
 }
 
 // The list popup, selection and keyboard input stay with the native combo.
@@ -153,7 +189,7 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	if enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(h); enabled == 0 {
 		ink = settingsMuted
 	}
-	roundedAccountBox(dc, r, 0xffffff, edge, height/2)
+	panelRect(dc, r, panelPaper, 0xffffff, rgb(edge), float64(height)/5, 1)
 	font, _, _ := user32.NewProc("SendMessageW").Call(h, 0x31, 0, 0)
 	if font != 0 {
 		old, _, _ := gdi.NewProc("SelectObject").Call(dc, font)

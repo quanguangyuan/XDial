@@ -26,26 +26,30 @@ func (e *accountEditor) template(server string) []uint16 {
 	}
 	var dy uint16
 	if server == "" {
-		dy = 21
+		dy = 35
 	}
-	b := newDialogTemplate("XDial 账号", 258, 244+dy)
-	b.item(0x82, accountBadge, 13, 18, 14, 34, 34, "")
-	b.item(0x82, loginHeading, 0x80, 18, 55, 222, 23, title)
+	b := newDialogTemplate("XDial 账号", 248, 188+dy)
+	b.item(0x82, accountBadge, 13, 16, 13, 29, 24, "")
+	headingY := uint16(13)
 	if server == "" {
-		b.item(0x82, loginServerTitle, 0x80, 18, 81, 222, 13, "服务器（可带端口）")
-		b.item(0x81, loginServer, edit, 23, 100, 211, 13, "")
-	} else {
-		b.item(0x82, loginServer, 0x4080, 18, 80, 222, 14, server)
+		headingY = 18
 	}
-	b.item(0x82, loginUserTitle, 0x80, 18, 100+dy, 222, 13, "用户名")
-	b.item(0x81, loginUser, edit, 23, 119+dy, 211, 13, "")
-	b.item(0x82, loginPasswordTitle, 0x80, 18, 143+dy, 222, 13, "密码")
-	b.item(0x81, loginPassword, edit|0x20, 23, 162+dy, 180, 13, "")
-	b.item(0x80, loginReveal, button, 211, 158+dy, 29, 21, "显示")
-	b.item(0x82, loginStatus, 0x80, 18, 184+dy, 222, 20, "")
-	b.item(0x80, accountForget, button, 17, 210+dy, 65, 22, "退出账号")
-	b.item(0x80, formCancel, button, 135, 210+dy, 49, 22, "取消")
-	b.item(0x80, formSave, button, 190, 210+dy, 51, 22, "确认")
+	b.item(0x82, loginHeading, 0x80, 53, headingY, 179, 15, title)
+	if server == "" {
+		b.item(0x82, loginServerTitle, 0x80, 16, 47, 216, 11, "服务器（可带端口）")
+		b.item(0x81, loginServer, edit, 22, 62, 204, 11, "")
+	} else {
+		b.item(0x82, loginServer, 0x4080, 53, 28, 179, 11, server)
+	}
+	b.item(0x82, loginUserTitle, 0x80, 16, 48+dy, 216, 11, "用户名")
+	b.item(0x81, loginUser, edit, 22, 64+dy, 204, 11, "")
+	b.item(0x82, loginPasswordTitle, 0x80, 16, 85+dy, 216, 11, "密码")
+	b.item(0x81, loginPassword, edit|0x20, 22, 101+dy, 173, 11, "")
+	b.item(0x80, loginReveal, button, 202, 99+dy, 26, 15, "显示")
+	b.item(0x82, loginStatus, 0x80, 16, 122+dy, 216, 25, "")
+	b.item(0x80, accountForget, button, 12, 155+dy, 48, 16, "退出账号")
+	b.item(0x80, formCancel, button, 130, 155+dy, 48, 16, "取消")
+	b.item(0x80, formSave, button, 184, 155+dy, 48, 16, "确认")
 	return b.template()
 }
 func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w, l uintptr) uintptr {
@@ -55,9 +59,9 @@ func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w,
 	switch msg {
 	case 0x110:
 		d.hwnd = h
-		e.background, _, _ = gdi.NewProc("CreateSolidBrush").Call(0xf5f4f2)
+		e.background, _, _ = gdi.NewProc("CreateSolidBrush").Call(settingsCanvas)
 		dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(h)
-		d.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(23*dpi/96)), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+		d.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(18*dpi/96)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 		if d.font != 0 {
 			ui.send(loginHeading, 0x30, d.font, 1)
 		}
@@ -94,22 +98,31 @@ func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w,
 			user32.NewProc("GetWindowRect").Call(ui.ctrl(id), uintptr(unsafe.Pointer(&r)))
 			user32.NewProc("MapWindowPoints").Call(0, h, uintptr(unsafe.Pointer(&r)), 2)
 			margin := (r.bottom - r.top) / 3
-			r.left -= margin
-			r.right += margin
 			r.top -= margin
 			r.bottom += margin
-			border := uintptr(0xdedbd8)
-			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == ui.ctrl(id) {
-				border = 0xff9566
+			r.left -= margin * 3 / 2
+			if id == loginPassword {
+				var user paintRect
+				user32Rect(ui.ctrl(loginUser), h, &user)
+				r.right = user.right
 			}
-			roundedAccountBox(w, r, 0xffffff, border, margin*2)
+			r.right += margin * 3 / 2
+			border := uint32(panelEdge)
+			stroke := 1.
+			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == ui.ctrl(id) {
+				border = panelBlue
+				stroke = 1.5
+			}
+			panelRect(w, r, panelPaper, 0xffffff, border, float64(margin), stroke)
 		}
 		return 1
+	case 0x133:
+		return settingsBrush(w, 0xffffff)
 	case 0x138, 0x136:
 		gdi.NewProc("SetBkMode").Call(w, 1)
-		ink := uintptr(0x292625)
+		ink := uintptr(settingsInk)
 		if l == ui.ctrl(loginServer) || l == ui.ctrl(loginStatus) {
-			ink = 0x75685d
+			ink = settingsMuted
 		}
 		gdi.NewProc("SetTextColor").Call(w, ink)
 		return e.background
@@ -204,54 +217,22 @@ func drawAccountItem(ptr uintptr) uintptr {
 	if ptr == 0 {
 		return 0
 	}
-	var item struct {
-		kind, id, index, action, state uint32
-		hwnd, dc                       uintptr
-		r                              paintRect
-		data                           uintptr
-	}
+	var item settingsDrawItem
 	copyGatewayBytes.Call(uintptr(unsafe.Pointer(&item)), ptr, unsafe.Sizeof(item))
-	dc, r := item.dc, item.r
-	if item.id == accountBadge {
-		if r.right <= 0 || r.right > 1000 || r.bottom <= 0 || r.bottom > 1000 {
+	switch item.id {
+	case accountBadge:
+		w, h := int(item.r.right-item.r.left), int(item.r.bottom-item.r.top)
+		if w < 1 || w > 1000 || h < 1 || h > 1000 {
 			return 0
 		}
-		size := int(r.bottom)
-		s := surface{w: int(r.right), h: size, scale: float64(size) / 40, pix: make([]uint32, int(r.right)*size), dc: dc}
-		for i := range s.pix {
-			s.pix[i] = 0xf2f4f5
-		}
-		s.round(0, 0, 40, 40, 11, func(x, y float64) uint32 { return blend(0x406f76, 0x1c3039, (x+y)/80) })
-		s.circle(17, 15, 4, 0xffffff)
-		s.round(10, 21, 14, 6, 3, solid(0xffffff))
-		s.circle(28, 20, 3, 0xffffff)
-		s.circle(28, 20, 1.3, 0x29505a)
-		s.line(28, 22, 28, 28, 1.7, 0xffffff)
-		s.line(26, 27, 28, 27, 1.6, 0xffffff)
-		s.flush()
+		tile := panelTile(w, h, panelPaper)
+		tile.dc = item.dc
+		tile.accountMark()
+		tile.flushAt(item.r.left, item.r.top)
 		return 1
+	case loginReveal:
+		return item.button(0xffffff, false, true)
+	default:
+		return item.button(settingsCanvas, item.id == formSave, false)
 	}
-	fill, ink := uintptr(0xe7e5e3), uintptr(0x282523)
-	if item.id == formSave {
-		fill, ink = 0xf87900, 0xffffff
-	}
-	if item.id == loginReveal {
-		fill = 0xf5f4f2
-	}
-	if item.state&1 != 0 {
-		fill = 0xbfa991
-	}
-	roundedAccountBox(dc, r, fill, fill, r.bottom-r.top)
-	gdi.NewProc("SetBkMode").Call(dc, 1)
-	gdi.NewProc("SetTextColor").Call(dc, ink)
-	label, _ := formText(item.hwnd)
-	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(label))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x25)
-	if item.state&16 != 0 {
-		r.left += 5
-		r.right -= 5
-		r.top += 4
-		r.bottom -= 4
-		user32.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&r)))
-	}
-	return 1
 }

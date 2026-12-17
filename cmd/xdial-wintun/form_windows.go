@@ -106,9 +106,9 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 			y += 24
 		}
 	}
-	item(0x80, formCancel, tab|11, width-margin-117, y, 55, 21, "取消")
-	item(0x80, formSave, tab|11, width-margin-55, y, 55, 21, action)
-	dialog.data[8] = y + 21 + margin
+	item(0x80, formCancel, tab|11, width-margin-117, y, 55, 16, "取消")
+	item(0x80, formSave, tab|11, width-margin-55, y, 55, 16, action)
+	dialog.data[8] = y + 16 + margin
 	return dialog.template()
 }
 
