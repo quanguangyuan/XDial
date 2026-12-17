@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"time"
@@ -91,6 +93,13 @@ func (a *systemAdapter) close() error {
 	return a.closeWithEngine(nil)
 }
 func (a *systemAdapter) closeWithEngine(stop func() error) error {
+	if dev, ok := a.dev.(*leaseDevice); ok {
+		e := dev.Close()
+		if stop != nil {
+			e = errors.Join(e, stop())
+		}
+		return e
+	}
 	if a.dns {
 		_ = a.id.FlushDNS(windows.AF_INET)
 	}
@@ -137,6 +146,9 @@ func openDialAdapter(ctx context.Context, s *session.ConnSession, gateway netip.
 	return openAdapter(ctx, s, gateway, scope, internet, alias, check, "")
 }
 func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error, packet string) loginResult {
+	return openWithBroker(ctx, s, gateway, scope, internet, alias, check, packet, nil, 0)
+}
+func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error, packet string, pipe net.Conn, luid winipcfg.LUID) loginResult {
 	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
@@ -164,9 +176,13 @@ func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr
 	if err != nil {
 		return failed
 	}
+	found := false
 	for _, nic := range before {
 		if nic.Alias() == name {
-			return failed
+			if pipe == nil || nic.InterfaceLUID != luid {
+				return failed
+			}
+			found = true
 		}
 	}
 	select {
@@ -174,16 +190,27 @@ func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr
 		return failed
 	default:
 	}
-	dev, err := tun.New(tun.Options{Name: name, MTU: uint32(p.mtu), EXP_ExternalConfiguration: true})
-	if err != nil {
-		return loginResult{status: "无法创建临时 Wintun 网卡，请检查 Windows 驱动和授权。"}
+	a := &systemAdapter{plan: p}
+	var lease *leaseDevice
+	if pipe != nil {
+		if !found {
+			return failed
+		}
+		lease = newLeaseDevice(pipe, name, p.mtu)
+		a.dev = lease
+		a.id = luid
+	} else {
+		dev, e := tun.New(tun.Options{Name: name, MTU: uint32(p.mtu), EXP_ExternalConfiguration: true})
+		if e != nil {
+			return loginResult{status: "无法创建临时 Wintun 网卡，请检查 Windows 驱动和授权。"}
+		}
+		a.id = winipcfg.LUID(dev.(*tun.NativeTun).LUID())
+		a.dev = dev
+		if a.id == 0 || slices.ContainsFunc(before, func(n winipcfg.MibIfRow2) bool { return n.InterfaceLUID == a.id }) {
+			dev.Close()
+			return failed
+		}
 	}
-	id := winipcfg.LUID(dev.(*tun.NativeTun).LUID())
-	if id == 0 || slices.ContainsFunc(before, func(n winipcfg.MibIfRow2) bool { return n.InterfaceLUID == id }) {
-		dev.Close()
-		return failed
-	}
-	a := &systemAdapter{dev: dev, id: id, plan: p}
 	ctx, cancel := context.WithCancelCause(ctx)
 	go func() {
 		select {
@@ -196,7 +223,23 @@ func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr
 	if packet != "" {
 		stop, err = startPacket(ctx, packet, s, gateway, name, a)
 	}
-	if err != nil || ctx.Err() != nil || !a.configure(ctx) || ctx.Err() != nil {
+	configure := func() bool {
+		if lease == nil {
+			return a.configure(ctx)
+		}
+		if lease.activate(newFacts(s, gateway, scope, internet, p)) != nil {
+			return false
+		}
+		go func() {
+			select {
+			case <-lease.done:
+				cancel(errSystemDevice)
+			case <-ctx.Done():
+			}
+		}()
+		return true
+	}
+	if err != nil || ctx.Err() != nil || !configure() || ctx.Err() != nil {
 		cancel(nil)
 		if a.closeWithEngine(stop) != nil {
 			return loginResult{status: systemCleanupWarning}
@@ -207,7 +250,7 @@ func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr
 	if packet != "" {
 		w = watchPacket(ctx, cancel, a, stop)
 	} else {
-		w = forwardSystem(ctx, p, s, dev, func() error { cancel(nil); return a.close() })
+		w = forwardSystem(ctx, p, s, a.dev, func() error { cancel(nil); return a.close() })
 	}
 	go func() {
 		timer := time.NewTicker(3 * time.Second)

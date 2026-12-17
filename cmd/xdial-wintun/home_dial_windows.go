@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 	"os"
 	"time"
+	"unsafe"
 )
 
 // Only the standard desktop launch replaces the offline preview and legacy
@@ -106,7 +107,12 @@ func homeDial() {
 	}
 	tray.menu = true
 	defer func() { tray.menu = false }()
-	if !message("连接 VPN", server+"\n\n"+scopeText+"\n\n将使用已保存的账号连接一次。Windows 会请求授权，首次使用可能安装 Wintun 驱动。连接期间会添加临时网卡、路由和 DNS，影响所有应用。是否继续？", 0x134) {
+	managed := installedHome()
+	if managed && brokerPID() == 0 {
+		showError(errLease)
+		return
+	}
+	if !managed && !message("连接 VPN", server+"\n\n"+scopeText+"\n\n将使用已保存的账号连接一次。Windows 会请求授权，首次使用可能安装 Wintun 驱动。连接期间会添加临时网卡、路由和 DNS，影响所有应用。是否继续？", 0x134) {
 		return
 	}
 	fresh, e := currentLibrary()
@@ -138,7 +144,13 @@ func homeDial() {
 	home.details = false
 	layoutPanel()
 	refreshTray()
-	if e = s.launchWorker(tray.hwnd, exe, systemSignalID(id, payload), args); e != nil {
+	key := systemSignalID(id, payload)
+	if managed {
+		e = s.launchManaged(exe, key, id)
+	} else {
+		e = s.launchWorker(tray.hwnd, exe, key, args)
+	}
+	if e != nil {
 		s.close()
 		tray.homeSession = false
 		tray.finish(exitCancelled)
@@ -208,4 +220,22 @@ func pollHome() {
 		tray.lastPoll = time.Now()
 		refreshTray()
 	}
+}
+
+// A managed dial inherits the tray's standard user token. Never fall back
+// to runas if service admission or startup fails.
+func (s *traySession) launchManaged(exe, key, id string) error {
+	if windows.GetCurrentProcessToken().IsElevated() || s.create(key) != nil {
+		return errLease
+	}
+	var si windows.StartupInfo
+	var pi windows.ProcessInformation
+	si.Cb = uint32(unsafe.Sizeof(si))
+	args := windows.ComposeCommandLine([]string{exe, "-managed-home-worker", id})
+	if e := windows.CreateProcess(wide(exe), wide(args), nil, nil, false, 0, nil, nil, &si, &pi); e != nil {
+		return errLease
+	}
+	windows.CloseHandle(pi.Thread)
+	s.proc = pi.Process
+	return nil
 }

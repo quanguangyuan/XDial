@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(dir='build') as directory:
         if sha(data)==sha(cli):
             raise RuntimeError('CLI used as GUI')
         setup = work/(name+'-Setup.exe')
-        subprocess.run(['makensis','-V2','-DREV='+mode+'-'+short,'-DEDITION='+label,'-DPAYLOAD='+str(gui),'-DSETUP='+str(setup),str(cmd/'installer/setup.nsi')],check=True)
+        subprocess.run(['makensis','-V2','-DREV='+mode+'-'+short,'-DEDITION='+label,'-DMODE='+mode,'-DPAYLOAD='+str(gui),'-DSETUP='+str(setup),str(cmd/'installer/service.nsi')],check=True)
         subprocess.run(['7zz','t',str(setup)],stdout=subprocess.DEVNULL,check=True)
         if subprocess.check_output(['7zz','x','-so',str(setup),gui.name])!=data:
             raise RuntimeError('Mismatched installer payload')

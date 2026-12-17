@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+	"net"
 	"net/netip"
 	"sslcon/session"
 	"strings"
@@ -16,9 +17,13 @@ import (
 // across dials without claiming an existing adapter or reusing worker signals.
 func homeAlias(id string) string {
 	if u, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil && u.User.Sid != nil {
-		id = editionName() + "/" + u.User.Sid.String()
+		return ownerAlias(u.User.Sid.String())
 	}
 	return fmt.Sprintf("XDial-%x", sha256.Sum256([]byte(id)))[:24]
+}
+
+func ownerAlias(sid string) string {
+	return fmt.Sprintf("XDial-%x", sha256.Sum256([]byte(editionName()+"/"+sid)))[:24]
 }
 
 // The dial has no modal window. Parent exit and explicit stop both cancel
@@ -55,8 +60,24 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 			}
 		}
 	}()
+	var pipe net.Conn
+	var luid winipcfg.LUID
+	if installedHome() {
+		pipe, luid, err = acquireBroker(ctx)
+		if err != nil || s.stopped() {
+			if pipe != nil {
+				pipe.Close()
+			}
+			windows.SetEvent(s.failed)
+			return windows.SetEvent(s.cleaned)
+		}
+		defer pipe.Close()
+	}
 	windows.SetEvent(s.starting)
 	result := connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
+		if pipe != nil {
+			return openWithBroker(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health, raw, pipe, luid)
+		}
 		if raw != "" {
 			return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
 		}

@@ -32,6 +32,9 @@ func runSystemWorker(id string, selected bool) error {
 	if slot != "" {
 		return runHomeWorker(&s, id, slot, payload)
 	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errCancelled
+	}
 	server := payload
 	open := systemOpener(openSystem)
 	if selected {

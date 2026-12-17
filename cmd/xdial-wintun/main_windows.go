@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/term"
 )
 
@@ -40,6 +41,25 @@ func main() {
 }
 
 func run() error {
+	if trayBuild == "1" && len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "-install-adapter", "-remove-adapter":
+			if len(os.Args) != 2 {
+				return errLease
+			}
+			return brokerInstall(os.Args[1] == "-remove-adapter")
+		case "-adapter-service":
+			if len(os.Args) != 3 || !installedHome() {
+				return errLease
+			}
+			return svc.Run(brokerName(), adapterService{sid: os.Args[2]})
+		case "-managed-home-worker":
+			if len(os.Args) != 3 || !installedHome() || windows.GetCurrentProcessToken().IsElevated() {
+				return errLease
+			}
+			return runSystemWorker(os.Args[2], true)
+		}
+	}
 	// Read-only check of the bundled policy. Never open the user library or vault.
 	if len(os.Args) == 2 && os.Args[1] == "-scene-check" {
 		if trayBuild != "1" || employeeProfile == "" || windows.GetCurrentProcessToken().IsElevated() {
