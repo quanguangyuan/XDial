@@ -27,7 +27,7 @@ func (s *settingsDialog) paintBackground(dc uintptr) uintptr {
 			box := paintRect{list.left, r.top - pad, list.right, r.bottom + pad}
 			edge := uint32(panelEdge)
 			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == s.ctrl(prefsSearch) {
-				edge = panelBlue
+				edge = panelAccent
 			}
 			tile := panelTile(int(box.right-box.left), int(box.bottom-box.top), panelPaper)
 			u := float64(tile.h) / 36
@@ -86,14 +86,14 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 		tile := panelTile(int(r.right-r.left), int(r.bottom-r.top), panelRail)
 		fill, edge := uint32(panelRail), uint32(panelRail)
 		if selected {
-			fill = 0xdfe7f3
+			fill = panelRailSelection
 			edge = fill
 		}
 		if it.keyboardFocus() {
-			edge = panelBlue
+			edge = panelAccent
 		}
 		tile.panelBox(7*u, 1.5, fill, edge)
-		tile.symbol(prefsSymbol(n), 9*u, (float64(tile.h)-18*u)/2, 18*u, panelBlue, fill)
+		tile.symbol(prefsSymbol(n), 9*u, (float64(tile.h)-18*u)/2, 18*u, panelAccent, fill)
 		tile.dc = dc
 		tile.flushAt(r.left, r.top)
 		r.left += int32(36 * u)
@@ -128,7 +128,7 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	panelLabel(dc, paintRect{nameEnd + int32(6*u), r.top, stateX - int32(5*u), r.bottom}, panelMuted, v.detail, 2, 12, 400, u)
 	ink := uint32(panelMuted)
 	if s.page == settingsScenes && v.active {
-		ink = panelBlue
+		ink = panelAccent
 	}
 	panelLabel(dc, paintRect{stateX, r.top, right, r.bottom}, ink, v.state, 2, 12, 400, u)
 	return 1
@@ -220,7 +220,7 @@ func panelLabel(dc uintptr, r paintRect, ink uint32, label string, align uintptr
 	face := cachedFace([3]int{int(float64(pt)*u + .5), weight, 0}, "Microsoft YaHei UI")
 	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
 	defer gdi.NewProc("SelectObject").Call(dc, old)
-	settingsText(dc, r, uintptr(rgb(uintptr(ink))), label, align)
+	settingsText(dc, r, colorRef(ink), label, align)
 }
 
 // The non-themed dialog does not reliably support EM_SETCUEBANNER. Paint

@@ -2,16 +2,6 @@ package main
 
 import "math"
 
-// Preferences are painted in RGB. Convert only when calling GDI.
-const (
-	panelPaper = 0xf7f8fa
-	panelRail  = 0xeff1f5
-	panelBlue  = 0x166bd6
-	panelEdge  = 0xe0e4eb
-	panelInk   = 0x1c2430
-	panelMuted = 0x606b7c
-)
-
 type prefsSymbol uint8
 
 const (
@@ -129,12 +119,17 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 	}
 }
 
-// Blend the outer and inner edges against their actual backgrounds, including
-// fractional-DPI corners. The interior stays flat for native ClearType text.
 func (s surface) panelBox(radius, stroke float64, fill, edge uint32) {
+	s.panelRows(radius, stroke, edge, func(float64) uint32 { return fill })
+}
+
+// Sample once per scanline so a tray-style gradient costs no per-pixel blends
+// beyond the antialiased edges. Native edits retain a flat interior.
+func (s surface) panelRows(radius, stroke float64, edge uint32, shade func(float64) uint32) {
 	w, h := float64(s.w), float64(s.h)
 	r := min(radius, w/2, h/2)
 	for y := 0; y < s.h; y++ {
+		fill := shade((float64(y) + .5) / h)
 		dy := math.Abs(float64(y)+.5-h/2) - h/2 + r
 		for x := 0; x < s.w; x++ {
 			i := y*s.w + x
@@ -156,38 +151,42 @@ func (s surface) accountMark() {
 	s.scale = size / 40
 	s.ox = (size - float64(s.w)) / (2 * s.scale)
 	s.oy = (size - float64(s.h)) / (2 * s.scale)
-	s.round(0, 0, 40, 40, 11, func(x, y float64) uint32 { return blend(0x47777c, 0x193643, (x+y)/80) })
+	s.round(0, 0, 40, 40, 11, func(x, y float64) uint32 { return headerSurface((x + y) / 80) })
 	s.circle(20, 20, 13, 0xc5d9d9)
-	s.circle(20, 20, 11.7, 0x304f5b)
+	s.circle(20, 20, 11.7, panelAccent)
 	for i := 0; i < 6; i++ {
 		x, y := holePoint(i, 0)
 		s.circle(20+(x-264)*.215, 20+(y-129)*.215, 1.95, 0xffffff)
 	}
 	s.circle(20, 20, 3.7, 0xffffff)
-	s.circle(20, 20, 2.4, 0x304f5b)
+	s.circle(20, 20, 2.4, panelAccent)
 	s.line(26, 26, 28, 28, 2.4, 0xffffff)
 }
 
 func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, hover bool, u float64) {
 	fill, edge, stroke := uint32(0xffffff), uint32(panelEdge), 1.
 	if hover {
-		fill = 0xf1f4f9
-		edge = 0xd5dce7
+		fill = 0xf2f6f7
+		edge = 0xc5d3d8
 	}
 	if selected {
-		fill = 0xeff5fe
-		edge = 0xd7e5fa
+		fill = panelSelection
+		edge = panelSelectionEdge
 	}
 	if focus {
-		stroke, edge = 2, panelBlue
+		stroke, edge = 2, panelAccent
 	}
-	s.panelBox(9*u, stroke, fill, edge)
+	if !selected && !hover {
+		s.panelRows(9*u, stroke, edge, cardSurface)
+	} else {
+		s.panelBox(9*u, stroke, fill, edge)
+	}
 	symbol := prefsSymbol(page)
-	tint := uint32(panelBlue)
+	tint := uint32(panelAccent)
 	if page == settingsLines {
 		if v.detail == "直连" {
 			symbol = symbolDirect
-			tint = 0x596a7c
+			tint = panelMuted
 		} else if v.detail == "AnyConnect" {
 			symbol = symbolLock
 		}
@@ -195,16 +194,19 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 	if page == settingsScenes && v.active {
 		symbol = symbolCheck
 	}
-	chip := blend(fill, tint, .09)
+	chip := uint32(panelChip)
+	if selected {
+		chip = 0xffffff
+	}
 	y := float64(s.h) / 2
-	s.round(10*u, y-14*u, 28*u, 28*u, 7*u, solid(chip))
+	s.circle(24*u, y, 14*u, chip)
 	s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
 	if v.canToggle {
 		h := float64(s.h)
 		w := float64(s.w)
-		track := uint32(0xb9c2cf)
+		track := uint32(panelSwitchOff)
 		if v.active {
-			track = panelBlue
+			track = panelAccent
 		}
 		x := w - 49*u
 		s.round(x, h/2-10*u, 36*u, 20*u, 10*u, solid(track))
@@ -214,6 +216,6 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		}
 		s.circle(knob, h/2, 8*u, 0xffffff)
 	} else {
-		s.symbol(symbolNext, float64(s.w)-26*u, y-7*u, 14*u, 0x8491a3, fill)
+		s.symbol(symbolNext, float64(s.w)-26*u, y-7*u, 14*u, panelMuted, fill)
 	}
 }

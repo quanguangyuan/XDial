@@ -124,7 +124,7 @@ func (m *dialMotion) tick(now time.Time, phase trayPhase, reduced bool) bool {
 // Keep the glow inside the rounded header, including at fractional DPI.
 func dialBackdrop(x, y float64, m dialMotion) uint32 {
 	t := m.light * m.light * (3 - 2*m.light)
-	base := blend(0x304e57, 0x1b2932, (x-16+(y-50)*.36)/384)
+	base := headerSurface((x - 16 + (y-50)*.36) / 384)
 	glow := .10 + .20*t
 	if m.working {
 		glow = .20

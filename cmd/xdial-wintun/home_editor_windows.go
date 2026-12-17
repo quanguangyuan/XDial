@@ -110,7 +110,7 @@ func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w,
 			border := uint32(panelEdge)
 			stroke := 1.
 			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == ui.ctrl(id) {
-				border = panelBlue
+				border = panelAccent
 				stroke = 1.5
 			}
 			panelRect(w, r, panelPaper, 0xffffff, border, float64(margin), stroke)

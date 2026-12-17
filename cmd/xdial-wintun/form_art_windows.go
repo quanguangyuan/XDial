@@ -5,15 +5,18 @@ import (
 	"unsafe"
 )
 
-// COLORREF values (BGR). The settings and modal editors share one palette.
-const (
-	settingsCanvas = 0xfaf8f7
-	settingsRail   = 0xf5f1ef
-	settingsInk    = 0x30241c
-	settingsMuted  = 0x7c6b60
-	settingsBlue   = 0xd66b16
-	settingsEdge   = 0xebe4e0
+// Native controls take BGR COLORREF values. Derive them from the same RGB
+// colors used for their surroundings so the two never drift apart.
+var (
+	settingsCanvas = colorRef(panelPaper)
+	settingsRail   = colorRef(panelRail)
+	settingsInk    = colorRef(panelInk)
+	settingsMuted  = colorRef(panelMuted)
+	settingsAccent = colorRef(panelAccent)
+	settingsEdge   = colorRef(panelEdge)
 )
+
+func colorRef(c uint32) uintptr { return uintptr(rgb(uintptr(c))) }
 
 type settingsDrawItem struct {
 	kind, id, index, action, state uint32
@@ -49,7 +52,7 @@ func paintFormBackground(hwnd, dc uintptr) uintptr {
 		}
 		edge := uintptr(settingsEdge)
 		if focus == ctrl && !f.ReadOnly {
-			edge = settingsBlue
+			edge = settingsAccent
 		}
 		panelRect(dc, paintRect{r.left - gap*3/2, r.top - gap, r.right + gap*3/2, r.bottom + gap}, panelPaper, 0xffffff, rgb(edge), float64(gap), 1)
 	}
@@ -57,9 +60,9 @@ func paintFormBackground(hwnd, dc uintptr) uintptr {
 }
 func paintSwitch(dc uintptr, r paintRect, on bool) {
 	h := r.bottom - r.top
-	track := uintptr(0xcac4bd)
+	track := colorRef(panelSwitchOff)
 	if on {
-		track = 0xea8932
+		track = settingsAccent
 	}
 	roundedAccountBox(dc, r, track, track, h)
 	pad := max(2, h/10)
@@ -88,7 +91,7 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 	if i >= 0 && i < len(formDraft) && formDraft[i].Toggle {
 		settingsFill(dc, r, bg)
 		if it.keyboardFocus() {
-			panelRect(dc, r, rgb(bg), 0xe2edfc, panelBlue, 6, 1.5)
+			panelRect(dc, r, rgb(bg), panelSelection, panelAccent, 6, 1.5)
 		}
 		paintSwitch(dc, paintRect{r.right - h*6/5 - 4, r.top + h/5, r.right - 4, r.bottom - h/5}, formDraft[i].Selected == 0)
 		return 1
@@ -99,26 +102,30 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		fill, edge = paper, paper
 	}
 	if primary {
-		fill, ink, edge = panelBlue, 0xffffff, panelBlue
+		fill, ink, edge = panelAccent, 0xffffff, panelAccent
 	}
 	if it.state&1 != 0 {
-		fill = blend(fill, 0x12345a, .14)
+		fill = blend(fill, panelHeaderEnd, .14)
 		edge = fill
 	}
 	if it.state&4 != 0 {
-		fill, ink, edge = paper, 0x9199a4, paper
+		fill, ink, edge = paper, 0x85969d, paper
 	}
 	border := 1.
 	if it.keyboardFocus() {
-		edge = panelBlue
+		edge = panelAccent
 		border = 2
 		if primary {
-			edge = 0x123769
+			edge = panelHeaderEnd
 		}
 	}
 	u := float64(h) / 34
 	tile := panelTile(int(r.right-r.left), int(h), paper)
-	tile.panelBox(7*u, border, fill, edge)
+	if primary && it.state&5 == 0 {
+		tile.panelRows(7*u, border, edge, func(t float64) uint32 { return blend(panelAccent, panelHeaderStart, t) })
+	} else {
+		tile.panelBox(7*u, border, fill, edge)
+	}
 	label, _ := formText(it.hwnd)
 	align := uintptr(1)
 	switch it.id {
@@ -147,7 +154,10 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		align = 0
 	case loginReveal, accountForget:
 		if it.state&4 == 0 {
-			ink = panelBlue
+			ink = panelAccent
+			if it.id == accountForget {
+				ink = panelDanger
+			}
 		}
 	}
 	tile.dc = dc
@@ -184,7 +194,7 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	focus, _, _ := user32.NewProc("GetFocus").Call()
 	edge, ink := uintptr(settingsEdge), uintptr(settingsInk)
 	if focus == h {
-		edge = settingsBlue
+		edge = settingsAccent
 	}
 	if enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(h); enabled == 0 {
 		ink = settingsMuted

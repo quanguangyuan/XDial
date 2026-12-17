@@ -80,14 +80,14 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	// Reuse the dial and toolbar geometry, replace the old three-row body.
 	base := s.panel(v.phase, title, hint, "", "", nil, now)
 	labels := []panelText{base[0]}
-	const ink = 0x18252b
-	const soft = 0x536b76
-	const accent = 0x385e6d
+	const ink = panelInk
+	const soft = panelMuted
+	const accent = panelAccent
 	text := func(x, y, w, h, size, weight int, color uint32, t string) {
 		labels = append(labels, panelText{x, y, w, h, size, weight, color, t})
 	}
 	h := p.height(c)
-	s.round(0, 209, 360, float64(h-209), 0, solid(0xf0f3f4))
+	s.round(0, 209, 360, float64(h-209), 0, solid(panelPaper))
 	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return dialBackdrop(x, y, p.wheel) })
 	s.rotary(p.wheel)
 	if v.phase == trayOnline {
@@ -102,7 +102,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	text(32, 133, 166, 28, 13, 400, 0xe0eeef, hint)
 	text(17, 212, 118, 35, 15, 700, ink, "上网方式")
 	text(259, 212, 40, 35, 13, 500, ink, "自动")
-	fill, knob := uint32(0xc7ced1), float64(312)
+	fill, knob := uint32(panelSwitchOff), float64(312)
 	if c.automatic {
 		fill, knob = accent, 332
 	}
@@ -119,14 +119,14 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	card := func(y, height int, name, detail string, active, user bool) {
 		yy := float64(y)
 		hh := float64(height)
-		border := uint32(0xd9e0e3)
+		border := uint32(panelEdge)
 		if active {
 			border = accent
 		}
 		s.round(16, yy, 328, hh, 15, solid(border))
-		s.round(17.3, yy+1.3, 325.4, hh-2.6, 14, func(x, y float64) uint32 { return blend(0xffffff, 0xf6f8f9, (y-yy)/hh) })
+		s.round(17.3, yy+1.3, 325.4, hh-2.6, 14, func(x, y float64) uint32 { return cardSurface((y - yy) / hh) })
 		cy := yy + hh/2
-		s.circle(44, cy, 16, 0xe4ecee)
+		s.circle(44, cy, 16, panelChip)
 		if user {
 			s.circle(44, cy, 10, accent)
 			s.circle(44, cy-3, 3.3, 0xffffff)
@@ -163,7 +163,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	s.line(323, float64(y+29), 319, float64(y+33), 1.6, soft)
 	y += 68
 	s.line(0, float64(y), 360, float64(y), 1, 0xdbe1e4)
-	s.round(66, float64(y+8), 228, 28, 14, solid(0xe6ebed))
+	s.round(66, float64(y+8), 228, 28, 14, solid(panelRail))
 	down, up := m.rates(now)
 	if v.phase != trayOnline {
 		down, up = "0 B/s", "0 B/s"

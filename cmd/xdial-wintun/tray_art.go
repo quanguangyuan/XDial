@@ -96,10 +96,10 @@ type panelText struct {
 
 func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter *trafficMeter, now time.Time) []panelText {
 	for i := range s.pix {
-		s.pix[i] = 0xf0f3f4
+		s.pix[i] = panelPaper
 	}
 	s.round(0, 0, 360, panelHeight, 17, solid(0xcbd3d6))
-	s.round(1, 1, 358, panelHeight-2, 16, solid(0xf0f3f4))
+	s.round(1, 1, 358, panelHeight-2, 16, solid(panelPaper))
 	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return blend(0x285e62, 0x172d38, ((x-16)*328+(y-50)*110)/119684) })
 	s.dial(phase == trayOnline)
 	if phase == trayStarting || phase == trayStopping {
