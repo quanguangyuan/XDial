@@ -70,7 +70,7 @@ Open 上网方式 to choose a scenario in place. Scroll for additional entries. 
 
 The home dial starts one saved-account connection after confirmation and Windows authorization. The worker runs without a separate account window. Click again to stop. The tray shows elapsed time and samples the current temporary adapter for download and upload rates. Expand the footer for counters, the configured scenario and actual route coverage. No login at startup or automatic retry.
 
-Employee uses the shared packet compiler, sing-box DNS and routing engine, and the current scenario's ordered bindings. A direct-only scene needs no tunnel. A scene with one VPN can default to direct or VPN. The worker rechecks the reviewed library revision, line and account slot before authenticating once. Missing or malformed required rule sets stop the connection. The worker borrows that single session and never passes its password to the routing engine.
+Employee uses the shared packet compiler, sing-box DNS and routing engine, and the current scenario's ordered bindings. The dial supports a click to connect and a drag on a finger hole to rotate without changing the connection. Its automatic pull and return respect the Windows client animation preference. The device name and derived GUID are stable per user and edition. Each worker still opens and removes its own adapter with Windows authorization. A direct-only scene needs no tunnel. A scene with one VPN can default to direct or VPN. The worker rechecks the reviewed library revision, line and account slot before authenticating once. Missing or malformed required rule sets stop the connection. The worker borrows that single session and never passes its password to the routing engine.
 
 Capture is limited to gateway-permitted IPv4, excluding existing non-default routes, special-use addresses, the local VPN address and the gateway itself. The VPN bridge checks both packet directions. Direct sockets use the original interface. DNS uses the pre-connection interface resolver or eligible VPN DNS according to the shared policy. IPv6 and uncaptured traffic follow Windows routing. Encrypted DNS, cached addresses and other local routes can limit domain visibility. A route does not guarantee Internet egress. Adapter counters include both exits. Automatic selection never switches a live tunnel.
 
@@ -426,3 +426,10 @@ To package the GUI built above, use NSIS 3 with the verified GUI as PAYLOAD. Fro
     MSYS2_ARG_CONV_EXCL='*' makensis /V2 "/DREV=$rev" "/DPAYLOAD=$(cygpath -w "$PWD/build/xdial-wintun-tray.exe")" "/DSETUP=$(cygpath -w "$PWD/build/XDial-Wintun-$rev-Setup.exe")" cmd/xdial-wintun/installer/setup.nsi
 
 The hosted Windows job checks a silent installation to a fresh path containing spaces, the GUI checksum, embedded commit, registered version, both shortcut targets, duplicate-install protection and uninstallation with an unrelated file present. Interactive wizard pages require a separate manual check.
+
+
+### Windows line settings
+
+Open 线路 and use 添加线路 to create AnyConnect, Trojan, Shadowsocks, VMess, AnyTLS or Tailscale entries. Local endpoints can be edited by double-clicking. A changed server requires entering the secret again. Switches update the saved enabled state after confirmation. A referenced line cannot be disabled. Subscribed sources remain read-only. 我的云主机 accepts an existing Shadowsocks endpoint, without SSH access or server deployment.
+
+The employee dial accepts supported proxy bindings alongside a selected AnyConnect connection. Creating a line alone does not change scene bindings. Tailscale settings can be saved, but registration, live Tailscale routing and proxy-only tunnels are unavailable. The Public edition keeps its separate capture planner.

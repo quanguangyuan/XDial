@@ -79,9 +79,9 @@ func settingsTemplate() []uint16 {
 	d.item(0x80, prefsQuick, tab|11, 393, 218, 75, 20, "")
 	d.item(0x80, prefsMore, tab|11, 116, 250, 76, 20, "")
 	d.item(0x80, prefsRelated, tab|11, 198, 250, 66, 20, "")
-	d.item(0x80, prefsAdd, tab|11, 270, 250, 75, 20, "")
-	d.item(0x80, formSave, tab|11, 351, 250, 63, 20, "打开")
-	d.item(0x80, formCancel, tab|11, 420, 250, 48, 20, "关闭")
+	d.item(0x80, prefsAdd, tab|11, 382, 250, 86, 20, "")
+	d.item(0x80, formSave, tab|11, 268, 250, 61, 20, "打开")
+	d.item(0x80, formCancel, tab|11, 333, 250, 45, 20, "关闭")
 	return d.template()
 }
 
@@ -195,7 +195,8 @@ func (s *settingsDialog) init() bool {
 		}
 	}
 	s.send(prefsNav, 0x1a0, 0, 32*dpi/96) // LB_SETITEMHEIGHT
-	s.send(prefsRows, 0x1a0, 0, 30*dpi/96)
+	s.send(prefsRows, 0x1a0, 0, 38*dpi/96)
+	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
 	s.refresh()
 	return true
@@ -597,7 +598,7 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 		switch s.page {
 		case settingsLines:
-			showVPNForm(lineRow{}, 0, editForm, applyChange)
+			addEndpoint()
 		case settingsGroups:
 			groupName(lineRow{})
 		case settingsRules:
@@ -635,6 +636,10 @@ func (s settingsSelection) open(c catalog, related bool) {
 	switch s.page {
 	case settingsLines:
 		if s.edit {
+			if editableEndpoint(c.lines[i].kind) {
+				endpointForm(c.lines[i].kind, c.lines[i].id, false)
+				return
+			}
 			showVPNForm(c.lines[i], i+1, editForm, applyChange)
 			return
 		}

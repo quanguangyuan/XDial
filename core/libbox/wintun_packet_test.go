@@ -5,6 +5,7 @@ package libbox
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -71,7 +72,23 @@ func TestWintunPacketRouting(t *testing.T) {
 			if e = client.SetSocketProtector(guard); e != nil {
 				t.Fatal(e)
 			}
-			client.SetDefaultInterface("offline", 17)
+			// Linux binds the selected interface before invoking the socket guard.
+			// Use the real loopback identity so that bind succeeds offline.
+			nics, err := net.Interfaces()
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound := false
+			for _, nic := range nics {
+				if nic.Flags&net.FlagLoopback != 0 && nic.Flags&net.FlagUp != 0 {
+					client.SetDefaultInterface(nic.Name, nic.Index)
+					bound = true
+					break
+				}
+			}
+			if !bound {
+				t.Fatal("loopback interface unavailable")
+			}
 			if e = client.StartResolved("vpn.invalid", "192.0.2.1", "", "", cfg); e != nil {
 				t.Fatal(e)
 			}

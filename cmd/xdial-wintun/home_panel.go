@@ -7,6 +7,7 @@ import (
 )
 
 type homePanel struct {
+	wheel                               dialMotion
 	packet                              bool
 	expanded, details, internet, routed bool
 	alias                               string
@@ -88,10 +89,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	h := p.height(c)
 	s.round(0, 209, 360, float64(h-209), 0, solid(0xf0f3f4))
 	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return blend(0x275f65, 0x142935, (x-16+y*.3)/383) })
-	s.dial(v.phase == trayOnline)
-	if v.phase == trayStarting || v.phase == trayStopping {
-		s.arc(264, 129, 61, -90, 30, 2.5, 0xf5d599)
-	}
+	s.rotary(p.wheel)
 	if v.phase == trayOnline {
 		s.round(88, 13, 84, 24, 12, solid(0xdde7e2))
 		text(98, 13, 72, 24, 13, 650, 0x37634d, hint)

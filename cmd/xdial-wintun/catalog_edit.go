@@ -16,6 +16,8 @@ import (
 )
 
 type catalogEdit struct {
+	fields                       []formField
+	protocol                     config.LineType
 	autoConsent                  bool
 	groupIntervals               map[string]intervalState
 	groupSlots                   map[string]groupSlot
@@ -180,6 +182,8 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 	}
 	apply := config.ApplyProfileLibraryRuntime
 	switch edit.op {
+	case "endpoint", "endpointState":
+		return editEndpoint(root, &p, sources, edit)
 	case "defaultOutlets":
 		return updateSceneDefaults(root, &p, sources, edit)
 	case "ruleOutlets", "lineOutlets":

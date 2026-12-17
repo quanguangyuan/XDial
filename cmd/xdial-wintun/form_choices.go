@@ -7,6 +7,7 @@ import (
 )
 
 type formField struct {
+	Secret    bool
 	Label     string
 	Value     string
 	Choices   []string

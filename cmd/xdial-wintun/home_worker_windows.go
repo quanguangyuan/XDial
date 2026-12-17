@@ -12,7 +12,14 @@ import (
 	"time"
 )
 
-func homeAlias(id string) string { return fmt.Sprintf("XDial-%x", sha256.Sum256([]byte(id)))[:24] }
+// sing-tun derives the device GUID from its name. Keep that identity stable
+// across dials without claiming an existing adapter or reusing worker signals.
+func homeAlias(id string) string {
+	if u, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil && u.User.Sid != nil {
+		id = editionName() + "/" + u.User.Sid.String()
+	}
+	return fmt.Sprintf("XDial-%x", sha256.Sum256([]byte(id)))[:24]
+}
 
 // The dial has no modal window. Parent exit and explicit stop both cancel
 // the handshake and the running session, then wait for adapter cleanup.

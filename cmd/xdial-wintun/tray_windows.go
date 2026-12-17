@@ -374,6 +374,14 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		return 1
 	case 0x113:
+		if w == 2 {
+			if !visible() || !homeMode() {
+				stopDialClock()
+			} else {
+				user32.NewProc("InvalidateRect").Call(hwnd, 0, 0)
+			}
+			return 0
+		}
 		pollTray()
 		pollWifi()
 		return 0
@@ -441,12 +449,40 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			refreshTray()
 			return 0
 		}
-	case 0x202:
+	case 0x215, 0x1f:
+		if home.wheel.down {
+			home.wheel.release()
+			user32.NewProc("InvalidateRect").Call(hwnd, 0, 0)
+		}
+	case 0x201, 0x200, 0x202:
 		if homeMode() {
 			var bounds paintRect
 			user32.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&bounds)))
 			width := max(1, int(bounds.right))
-			homeClick(int(int16(l))*360/width, int(int16(l>>16))*360/width)
+			x, y := int(int16(l))*360/width, int(int16(l>>16))*360/width
+			inside := (x-264)*(x-264)+(y-129)*(y-129) <= 62*62
+			if message == 0x201 && inside && tray.phase != trayStarting && tray.phase != trayStopping {
+				home.wheel.press(x, y)
+				user32.NewProc("SetCapture").Call(hwnd)
+			}
+			if home.wheel.down {
+				home.wheel.move(x, y)
+				if message == 0x202 {
+					click := home.wheel.release()
+					user32.NewProc("ReleaseCapture").Call()
+					if click && inside {
+						homeClick(x, y)
+					}
+				}
+				user32.NewProc("InvalidateRect").Call(hwnd, 0, 0)
+				return 0
+			}
+			if message == 0x202 && (!inside || tray.phase == trayStarting || tray.phase == trayStopping) {
+				homeClick(x, y)
+			}
+			return 0
+		}
+		if message != 0x202 {
 			return 0
 		}
 		x, y := int(int16(l))*96/int(max(tray.dpi, 96)), int(int16(l>>16))*96/int(max(tray.dpi, 96))

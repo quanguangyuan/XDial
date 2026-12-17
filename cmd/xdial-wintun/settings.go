@@ -12,7 +12,7 @@ const (
 )
 
 var settingsPages = [...]struct{ title, add, more string }{
-	{"线路", "添加 VPN 线路", "线路管理　F3"},
+	{"线路", "添加线路 ▾", "线路管理　F3"},
 	{"线路组", "添加线路组", "组管理　F5"},
 	{"规则", "添加手动规则", "规则管理　F8"},
 	{"场景", "添加场景", "场景管理　F2"},
@@ -79,7 +79,7 @@ func (c catalog) settingsSelection(page settingsPage, row memberChoice, editable
 		}
 		l := c.lines[i]
 		s.primary = "查看详情"
-		if editable && l.kind == "vpn" && !l.remote {
+		if editable && (l.kind == "vpn" || editableEndpoint(l.kind)) && !l.remote {
 			s.edit = true
 			s.primary = "编辑线路"
 		}
@@ -147,9 +147,18 @@ func (c catalog) settingsQuick(page settingsPage, row memberChoice, editable boo
 		return settingsQuickAction{}
 	}
 	if !sel.edit {
-		return settingsQuickAction{label: "仅本地 VPN"}
+		return settingsQuickAction{label: "仅本地线路"}
 	}
 	l := c.lines[row.ordinal-1]
+	if editableEndpoint(l.kind) {
+		if l.enabled && l.refs != 0 {
+			return settingsQuickAction{label: "引用中不可停用"}
+		}
+		if l.enabled {
+			return settingsQuickAction{label: "停用线路", op: "endpointState"}
+		}
+		return settingsQuickAction{label: "启用线路", op: "endpointState", enabled: true}
+	}
 	if l.enabled {
 		if l.refs != 0 {
 			return settingsQuickAction{label: "引用中不可停用"}
@@ -169,7 +178,7 @@ func (c catalog) reviewSettingsQuick(page settingsPage, row memberChoice, curren
 	a := c.settingsQuick(page, row, true)
 	var body string
 	switch a.op {
-	case "vpnState":
+	case "vpnState", "endpointState":
 		body = a.label + "？\n\n" + c.lines[row.ordinal-1].actionLabel(row.ordinal) + "\n\n只修改启用状态，不发起连接。"
 	case "select":
 		body = a.label + "？\n\n" + c.sceneCard(row.id).details()

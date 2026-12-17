@@ -75,6 +75,9 @@ func actionTemplate(title, hint string, fields []formField, action string) []uin
 		id := uint16(formFirst + i)
 		if len(f.Choices) == 0 {
 			style := uint32(0x00800080 | tab) // WS_BORDER | ES_AUTOHSCROLL
+			if f.Secret {
+				style |= 0x20
+			}
 			height := uint16(15)
 			if f.Multiline {
 				style = 0x00a01044 | tab // WS_BORDER | WS_VSCROLL | ES_WANTRETURN | ES_AUTOVSCROLL | ES_MULTILINE

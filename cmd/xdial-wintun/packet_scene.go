@@ -45,7 +45,13 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 	if sc == nil || sc.ID != sel.scene || sc.DefaultSubscriptionID != "" || len(p.Subscriptions) != 0 {
 		return "", errSceneUnsupported
 	}
-	allowed := func(id string) bool { return id == "direct" || id == sel.line }
+	allowed := func(id string) bool {
+		if id == "direct" || id == sel.line {
+			return true
+		}
+		l := p.FindLine(id)
+		return l != nil && l.Enabled && editableEndpoint(l.Type) && l.Type != config.LineTypeTailscale && !l.AllowInsecure && len(l.NativeOptions) == 0 && config.LineHasUsableOutbound(l)
+	}
 	if !allowed(sc.DefaultLineID) {
 		return "", errSceneUnsupported
 	}
@@ -55,7 +61,7 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 		}
 	}
 	for _, l := range p.Lines {
-		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect {
+		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect && !editableEndpoint(l.Type) {
 			return "", errSceneUnsupported
 		}
 	}
