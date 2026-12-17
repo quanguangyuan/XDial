@@ -2054,7 +2054,11 @@ func (l *Libbox) createAnyConnectRuntimeCapabilityContext(ctx context.Context, c
 			"AnyConnect session ended immediately after connect",
 		)
 	}
-	bridge.Start(cSess)
+	if scoped, ok := l.vpn.(interface{ packetAllowed([]byte, bool) bool }); ok {
+		bridge.StartFiltered(cSess, scoped.packetAllowed)
+	} else {
+		bridge.Start(cSess)
+	}
 	capability := &anyConnectRuntimeCapability{
 		vpn:      l.vpn,
 		line:     newAnyConnectLineRuntime(bridge, dnsServers),

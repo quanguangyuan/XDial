@@ -67,7 +67,7 @@ func drawControl(param uintptr) bool {
 	if param == 0 {
 		return false
 	}
-	item := (*drawItem)(unsafe.Pointer(param))
+	item := readDrawItem(param)
 	if item.id != idDial && (item.id < idScene || item.id >= idScene+6) {
 		return false
 	}
@@ -91,10 +91,8 @@ func drawControl(param uintptr) bool {
 	gdi.NewProc("SetMapMode").Call(dc, 8)
 	gdi.NewProc("SetWindowExtEx").Call(dc, uintptr(logicalW), uintptr(logicalH), 0)
 	gdi.NewProc("SetViewportExtEx").Call(dc, uintptr(item.rect.right), uintptr(item.rect.bottom), 0)
-	local := *item
-	local.rect.right = logicalW
-	local.rect.bottom = logicalH
-	item = &local
+	item.rect.right = logicalW
+	item.rect.bottom = logicalH
 	ink(dc, white)
 	if item.id == idDial {
 		ink(dc, bannerColor)
@@ -136,4 +134,12 @@ func drawControl(param uintptr) bool {
 		user32.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&r)))
 	}
 	return true
+}
+
+var copyDrawItem = windows.NewLazySystemDLL("kernel32.dll").NewProc("RtlMoveMemory")
+
+func readDrawItem(p uintptr) drawItem {
+	var item drawItem
+	copyDrawItem.Call(uintptr(unsafe.Pointer(&item)), p, unsafe.Sizeof(item))
+	return item
 }

@@ -88,6 +88,9 @@ func (a *systemAdapter) health() error {
 }
 
 func (a *systemAdapter) close() error {
+	return a.closeWithEngine(nil)
+}
+func (a *systemAdapter) closeWithEngine(stop func() error) error {
 	if a.dns {
 		_ = a.id.FlushDNS(windows.AF_INET)
 	}
@@ -97,7 +100,13 @@ func (a *systemAdapter) close() error {
 	if a.address {
 		_ = a.id.DeleteIPAddress(netip.PrefixFrom(a.plan.local, 32))
 	}
-	err := a.dev.Close()
+	var err error
+	if stop != nil {
+		err = stop()
+	}
+	if e := a.dev.Close(); e != nil {
+		err = e
+	}
 	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(80 * time.Millisecond) {
 		nics, e := winipcfg.GetIfTable2Ex(0)
 		if e != nil || slices.ContainsFunc(nics, func(n winipcfg.MibIfRow2) bool { return n.InterfaceLUID == a.id }) {
@@ -125,6 +134,9 @@ func openSystemObserved(ctx context.Context, s *session.ConnSession, gateway net
 	return openDialAdapter(ctx, s, gateway, scope, false, "", check)
 }
 func openDialAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error) loginResult {
+	return openAdapter(ctx, s, gateway, scope, internet, alias, check, "")
+}
+func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error, packet string) loginResult {
 	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
@@ -180,14 +192,23 @@ func openDialAdapter(ctx context.Context, s *session.ConnSession, gateway netip.
 			cancel(errSystemPeer)
 		}
 	}()
-	if !a.configure(ctx) || ctx.Err() != nil {
+	var stop func() error
+	if packet != "" {
+		stop, err = startPacket(ctx, packet, s, gateway, name, a)
+	}
+	if err != nil || ctx.Err() != nil || !a.configure(ctx) || ctx.Err() != nil {
 		cancel(nil)
-		if a.close() != nil {
+		if a.closeWithEngine(stop) != nil {
 			return loginResult{status: systemCleanupWarning}
 		}
 		return loginResult{status: "临时网卡、内网路由或 DNS 未就绪，已断开。"}
 	}
-	w := forwardSystem(ctx, p, s, dev, func() error { cancel(nil); return a.close() })
+	var w *webSession
+	if packet != "" {
+		w = watchPacket(ctx, cancel, a, stop)
+	} else {
+		w = forwardSystem(ctx, p, s, dev, func() error { cancel(nil); return a.close() })
+	}
 	go func() {
 		timer := time.NewTicker(3 * time.Second)
 		defer timer.Stop()

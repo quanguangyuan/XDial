@@ -7,6 +7,7 @@ import (
 )
 
 type homePanel struct {
+	packet                              bool
 	expanded, details, internet, routed bool
 	alias                               string
 	lastSample                          time.Time
@@ -59,6 +60,12 @@ func (c catalog) homeSummary(sc sceneRow) string {
 func (p homePanel) reach(phase trayPhase) string {
 	if phase != trayOnline {
 		return "未接入 VPN"
+	}
+	if p.packet {
+		if !p.routed {
+			return "场景分流已启用 · 仅接管私网 IPv4"
+		}
+		return "场景分流已启用 · 网关允许的 IPv4"
 	}
 	if !p.internet {
 		return "私网走 VPN · 公网沿用系统网络"

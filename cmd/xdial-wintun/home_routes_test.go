@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/kafeifei/xdial/core/config"
 	"net/netip"
 	"sslcon/session"
 	"strings"
@@ -95,26 +94,4 @@ func TestHomePanel(t *testing.T) {
 			}
 		}
 	}
-}
-func checkEmployeeDial(t *testing.T, lib string, c catalog) {
-	raw, e := config.ProfileLibraryRuntime(lib)
-	if e != nil {
-		t.Fatal("runtime")
-	}
-	p, e := config.ParseProfile([]byte(raw))
-	if e != nil {
-		t.Fatal("profile")
-	}
-	sel := c.systemSelection(false)
-	if sel.line != p.ActiveScenario().DefaultLineID {
-		return
-	}
-	body, e := internetPayload(p, sel)
-	if e != nil {
-		t.Fatal("default VPN cannot request public ranges", e)
-	}
-	if _, e = encodeGateway("@" + accountSlot("employee", sel) + "\n" + body); e != nil {
-		t.Fatal("employee request encoding")
-	}
-	t.Log("employee default VPN public IPv4 request validated")
 }

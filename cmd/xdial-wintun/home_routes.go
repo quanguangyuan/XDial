@@ -74,6 +74,10 @@ func internetPayload(p *config.Profile, sel systemSelection) (string, error) {
 }
 
 func dialGateway(slot, raw string) (server string, scope []netip.Prefix, internet bool, err error) {
+	if strings.HasPrefix(raw, packetMarker) {
+		host, e := packetServer(slot, raw)
+		return host, nil, true, e
+	}
 	body, on := strings.CutPrefix(raw, internetMarker)
 	if !on {
 		server, scope, err = parseGateway(raw)

@@ -61,7 +61,20 @@ func homeDial() {
 	payload := server
 	scopeText := "使用网关允许的私网范围，未下发范围时使用私有 IPv4 网段。"
 	internet := sel.server != "" && tray.catalog.scene(sel.scene).defaultID == sel.line
-	if internet {
+	if employeeProfile != "" {
+		raw, err := packetProfile(lib, sel)
+		if err != nil || validatePacket(raw) != nil {
+			showError(errPacketRules)
+			return
+		}
+		payload = packetRequest(sel)
+		internet = true
+		scopeText = "按当前场景的域名、IP 和随包规则分流，默认走直连。"
+		if tray.catalog.scene(sel.scene).defaultID == sel.line {
+			scopeText = "按当前场景的域名、IP 和随包规则分流，默认走 VPN。"
+		}
+		scopeText += "仅接管网关允许的 IPv4。已有本地路由、范围外流量和 IPv6 沿用系统网络。"
+	} else if internet {
 		raw, e := config.ProfileLibraryRuntime(lib)
 		if e != nil {
 			showError(errLibrary)
@@ -118,6 +131,7 @@ func homeDial() {
 	tray.traffic = trafficMeter{}
 	home.alias = homeAlias(id)
 	home.internet = internet
+	home.packet = employeeProfile != ""
 	home.routed = false
 	home.lastSample = time.Time{}
 	home.expanded = false

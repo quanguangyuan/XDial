@@ -8,6 +8,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 	"net/netip"
 	"sslcon/session"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,14 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	host, scope, internet, err := dialGateway(slot, payload)
 	if err != nil {
 		return errCancelled
+	}
+	var raw string
+	if strings.HasPrefix(payload, packetMarker) || employeeProfile != "" {
+		raw, err = workerPacket(slot, payload)
+		if err != nil || s.stopped() {
+			windows.SetEvent(s.failed)
+			return windows.SetEvent(s.cleaned)
+		}
 	}
 	a, err := readAccount(slot)
 	if err != nil || a.Server != host || s.stopped() {
@@ -41,6 +50,9 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	}()
 	windows.SetEvent(s.starting)
 	result := connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
+		if raw != "" {
+			return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
+		}
 		return openDialAdapter(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health)
 	})
 	a = savedAccount{}
@@ -78,6 +90,29 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		}
 	}
 	return windows.SetEvent(s.cleaned)
+}
+
+func workerPacket(slot, payload string) (string, error) {
+	if employeeProfile == "" {
+		return "", errChanged
+	}
+	dir, e := editionDir()
+	if e != nil {
+		return "", errChanged
+	}
+	store, e := loadStore(dir)
+	if e != nil {
+		return "", errChanged
+	}
+	lib, e := store.Text()
+	if e != nil {
+		return "", errChanged
+	}
+	raw, e := reviewedPacket(lib, slot, payload)
+	if e != nil || validatePacket(raw) != nil {
+		return "", errPacketRules
+	}
+	return raw, nil
 }
 
 func sampleHome(now time.Time) {
