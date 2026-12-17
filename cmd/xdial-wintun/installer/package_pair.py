@@ -1,4 +1,4 @@
-"""Build both editions locally. Only use an authorized, credential-free Mac seed."""
+"""Package Employee locally using an authorized, credential-free Mac seed."""
 import argparse
 import hashlib
 import json
@@ -15,6 +15,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--seed', type=Path, default=os.getenv('XDIAL_SEED_PROFILE_FILE'))
 parser.add_argument('--out', type=Path, default=Path('build/editions'))
 parser.add_argument('--check', action='store_true')
+parser.add_argument('--include-public', action='store_true',
+                    help='Also package Public. Both editions are always tested.')
 args = parser.parse_args()
 if not args.seed and os.getenv('XDIAL_PRIVATE_CONFIG_DIR'):
     args.seed = Path(os.environ['XDIAL_PRIVATE_CONFIG_DIR']) / 'Seed.json'
@@ -70,6 +72,8 @@ with tempfile.TemporaryDirectory(dir='build') as directory:
     cli = build(work/'cli.exe',[],'')
     print('CLI',sha(cli),flush=True)
     for mode,label,flags in modes:
+        if mode == 'Public' and not args.include_public:
+            continue
         name = 'XDial-Wintun-'+mode+'-'+short
         gui = work/'xdial-wintun-tray.exe'
         data = build(gui,flags,'-H windowsgui -X main.trayBuild=1 ')

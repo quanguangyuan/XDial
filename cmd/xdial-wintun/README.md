@@ -74,9 +74,9 @@ When the selected VPN is the scenario default, the confirmation covers public an
 
 For direct-default scenes with VPN bindings, private IPv4 rules use the existing compiled range where supported. Unsupported rules require confirmation of gateway-only private routing. Manual gateway connections remain private-only. A fully direct employee scene needs no tunnel.
 
-### Local paired packaging
+### Local employee packaging
 
-After preparing the workspace, put makensis and 7zz on PATH. Run python3 cmd/xdial-wintun/installer/package_pair.py --out ../verification from a clean checkout on the packaging Mac. It builds both installers and both portable ZIPs. Use --check to validate both profiles only. Supply --seed, XDIAL_SEED_PROFILE_FILE or XDIAL_PRIVATE_CONFIG_DIR. Otherwise it looks for the single bundled preset in the installed Mac application. Only use an authorized employee preset without credentials. Private inputs and Employee outputs stay local. Public CI never needs the preset. Both editions share a single running tray limit.
+After preparing the workspace, put makensis and 7zz on PATH. Run python3 cmd/xdial-wintun/installer/package_pair.py --out ../verification from a clean checkout on the packaging Mac. This tests both editions and produces only the Employee installer and portable ZIP by default. Pass --include-public to also package Public, or --check to validate both profiles without packaging. Supply --seed, XDIAL_SEED_PROFILE_FILE or XDIAL_PRIVATE_CONFIG_DIR. Otherwise it looks for the single bundled preset in the installed Mac application. Only use an authorized employee preset without credentials. Private inputs and Employee outputs stay local. Public CI never needs the preset. Both editions share a single running tray limit.
 
 The home cards show the original F2 scene number, binding count, default F3 outlet and the F3 VPN selected for single-host mode. If a mapping takes priority, its first F6 position and the matching F8 rule number identify the source, even when the default uses the same VPN. Automatic selection keeps its status on a separate line. Open 当前场景详情 or compare scenes in F2 while connected to review these numbers. Check the dial for connection state.
 
