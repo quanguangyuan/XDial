@@ -298,3 +298,43 @@ func TestSettingsOneSessionScene(t *testing.T) {
 		t.Fatal("unrelated unsupported current scene prevented review", err)
 	}
 }
+
+func TestSettingsLocateSceneVPN(t *testing.T) {
+	c, lib := sceneComparisonFixture(t, false)
+	before := c.systemSelection(false)
+	c.lines[1].name, c.lines[2].name = "Same", "Same"
+	all := c.settingsRows(settingsScenes)
+	var search sceneSearch
+	rows, _, _ := search.filter(c, all, "ip=10.1.2.3,172.16.0.1", func() (string, error) { return lib, nil })
+	if len(rows) != 2 || rows[0].ordinal != 2 {
+		t.Fatal("expected the full match first")
+	}
+	for i, row := range rows {
+		line, ok := c.settingsSceneVPN(row)
+		if !ok || line.ordinal != 3-i || line.id != c.scenes[row.ordinal-1].vpnID || strings.Contains(line.label, "invalid") {
+			t.Fatal("wrong original line", line)
+		}
+		review, err := c.reviewSceneLogin(row, lib)
+		if err != nil || review.selection.line != line.id {
+			t.Fatal("located VPN differs from review", err)
+		}
+	}
+	if !c.automatic || before != c.systemSelection(false) {
+		t.Fatal("lookup changed scene")
+	}
+	for _, bad := range []memberChoice{{}, {id: all[0].id, ordinal: 2}, {id: all[1].id, ordinal: 3}} {
+		if _, ok := c.settingsSceneVPN(bad); ok {
+			t.Fatal("accepted stale scene")
+		}
+	}
+	c.lines[2].enabled = false
+	if line, ok := c.settingsSceneVPN(all[1]); !ok || line.ordinal != 3 || c.accountSelection(line, false).server != "" {
+		t.Fatal("disabled VPN lookup changed login eligibility")
+	}
+	for _, bad := range []string{"", "direct", "missing"} {
+		c.scenes[1].vpnID = bad
+		if _, ok := c.settingsSceneVPN(all[1]); ok {
+			t.Fatal("incorrect fallback")
+		}
+	}
+}

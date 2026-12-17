@@ -61,6 +61,11 @@ func oneSessionPayload(t *testing.T, endpoint string, target, other netip.Prefix
 	if len(rows) != 1 || rows[0].ordinal != 2 || input != target.Addr().String() {
 		t.Fatal("missing alternate row")
 	}
+	located, ok := c.settingsSceneVPN(rows[0])
+	if !ok || located.id != pin.id || located.ordinal != pin.ordinal || c.scenes[rows[0].ordinal-1].defaultID != "direct" {
+		t.Fatal("scene lookup did not follow the VPN binding")
+	}
+	t.Log("F10 scene lookup verified the original VPN line with a Direct default")
 	r, err := c.reviewSceneLogin(rows[0], lib)
 	if err != nil || !r.once || !r.permits(r.selection, true) || r.permits(r.selection, false) || r.selection.line != "two" || r.selection.server != endpoint {
 		t.Fatal("wrong F10 review", err)

@@ -185,6 +185,24 @@ func (c catalog) reviewSettingsQuick(page settingsPage, row memberChoice, curren
 	}
 }
 
+// Resolve the projected VPN rather than the default outlet. A binding may
+// supply the VPN even for a scene with a Direct default. Browsing a disabled
+// VPN is useful for repair and must not make it eligible for login.
+func (c catalog) settingsSceneVPN(row memberChoice) (memberChoice, bool) {
+	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok {
+		return memberChoice{}, false
+	}
+	id := c.scenes[row.ordinal-1].vpnID
+	if id != "" {
+		for i, line := range c.lines {
+			if line.id == id && line.kind == "vpn" {
+				return memberChoice{id: id, ordinal: i + 1, label: line.label()}, true
+			}
+		}
+	}
+	return memberChoice{}, false
+}
+
 // The settings row is an identity check, never a request to activate a scene.
 func (c catalog) sceneLoginSelection(row memberChoice, sample bool) systemSelection {
 	if _, ok := c.settingsSelection(settingsScenes, row, false); !ok {

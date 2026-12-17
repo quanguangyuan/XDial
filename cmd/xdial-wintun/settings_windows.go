@@ -38,6 +38,8 @@ const (
 	prefsVPNTitle
 	prefsDirectTitle
 	prefsDirectRanges
+	prefsGeneral
+	prefsLocateVPN
 )
 
 func settingsTemplate() []uint16 {
@@ -46,7 +48,8 @@ func settingsTemplate() []uint16 {
 	d := newDialogTemplate("XDial 设置", 480, 282)
 	d.item(0x82, 0xffff, 0x80, 12, 12, 80, 11, "配置")
 	d.item(0x83, prefsNav, list, 10, 29, 84, 90, "")
-	d.item(0x82, 0xffff, 0x80, 12, 132, 80, 11, "通用")
+	d.item(0x82, prefsGeneral, 0x80, 12, 132, 80, 11, "通用")
+	d.item(0x80, prefsLocateVPN, tab, 10, 124, 84, 18, "定位 VPN 线路")
 	for i, b := range []struct {
 		id    uint16
 		title string
@@ -94,6 +97,21 @@ type settingsDialog struct {
 	check             *sceneCheckDialog
 	search            sceneSearch
 	sceneTarget       string
+	visit             *settingsLineVisit
+}
+
+// A temporary F3 lookup must not overwrite the user's normal line search.
+type settingsLineVisit struct {
+	query, selected string
+	sceneOrdinal    int
+}
+
+func (s *settingsDialog) restoreLineSearch() {
+	if s.visit == nil {
+		return
+	}
+	s.queries[settingsLines], s.selected[settingsLines] = s.visit.query, s.visit.selected
+	s.visit = nil
 }
 
 func dialogOwner() uintptr {
@@ -205,6 +223,23 @@ func (s *settingsDialog) buttons() {
 	} else if s.page == settingsScenes {
 		checkVisible = 5
 	}
+	var locate, general uintptr = 0, 5
+	if s.page == settingsScenes {
+		locate, general = 5, 0
+		line, found := tray.catalog.settingsSceneVPN(sel.row)
+		label := "定位 VPN 线路"
+		if found {
+			label = fmt.Sprintf("定位 F3 #%d", line.ordinal)
+		}
+		s.label(prefsLocateVPN, label)
+		s.enable(prefsLocateVPN, ok && found)
+	} else if s.page == settingsLines && s.visit != nil {
+		locate, general = 5, 0
+		s.label(prefsLocateVPN, fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal))
+		s.enable(prefsLocateVPN, true)
+	}
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsGeneral), general)
+	user32.NewProc("ShowWindow").Call(s.ctrl(prefsLocateVPN), locate)
 	var findVisible uintptr
 	if s.page == settingsLines {
 		findVisible = 5
@@ -244,6 +279,15 @@ func (s *settingsDialog) buttons() {
 	s.enable(prefsQuick, ok && quick.op != "")
 }
 func (s *settingsDialog) refresh() {
+	if s.visit != nil && (s.dir != tray.options.dir || s.revision != tray.catalog.revision) {
+		if s.dir != tray.options.dir {
+			s.visit = nil
+			s.queries[settingsLines], s.selected[settingsLines] = "", ""
+		} else {
+			s.restoreLineSearch()
+		}
+		s.label(prefsSearch, s.queries[s.page])
+	}
 	if s.dir != tray.options.dir {
 		s.search = sceneSearch{}
 	} else if s.revision != tray.catalog.revision {
@@ -350,6 +394,9 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if notification == 1 {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
+				if settingsPage(n) != settingsLines {
+					s.restoreLineSearch()
+				}
 				s.page = settingsPage(n)
 				s.label(prefsSearch, s.queries[n])
 				s.refresh()
@@ -358,15 +405,21 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	case prefsSearch:
 		if notification == 0x300 { // EN_CHANGE
 			if q, ok := formText(s.ctrl(prefsSearch)); ok {
+				s.visit = nil // A deliberate edit starts a normal search.
 				s.queries[s.page] = q
 				s.refresh()
 			}
+		}
+	case prefsLocateVPN:
+		if notification == 0 {
+			s.locateSceneVPN()
 		}
 	case prefsFindScenes:
 		if notification == 0 {
 			s.findLineScenes()
 		}
 	case prefsClear:
+		s.visit = nil
 		s.queries[s.page] = ""
 		s.label(prefsSearch, "")
 		s.refresh()
@@ -382,6 +435,40 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		}
 	}
 	return 1
+}
+
+// All navigation runs under the settings callback guard. Changing the
+// visible row here never activates a scene or opens a connection dialog.
+func (s *settingsDialog) locateSceneVPN() {
+	if !s.current() {
+		return
+	}
+	switch s.page {
+	case settingsScenes:
+		sel, ok := s.selection()
+		if !ok {
+			return
+		}
+		line, found := tray.catalog.settingsSceneVPN(sel.row)
+		if !found || s.send(prefsNav, 0x186, uintptr(settingsLines), 0) < 0 {
+			return
+		}
+		s.visit = &settingsLineVisit{query: s.queries[settingsLines], selected: s.selected[settingsLines], sceneOrdinal: sel.row.ordinal}
+		s.selected[settingsScenes] = sel.row.id
+		s.queries[settingsLines] = fmt.Sprintf("#%d", line.ordinal)
+		s.selected[settingsLines] = line.id
+		s.page = settingsLines
+	case settingsLines:
+		if s.visit == nil || s.send(prefsNav, 0x186, uintptr(settingsScenes), 0) < 0 {
+			return
+		}
+		s.restoreLineSearch()
+		s.page = settingsScenes
+	default:
+		return
+	}
+	s.label(prefsSearch, s.queries[s.page])
+	s.refresh()
 }
 
 // Called with the settings callback guard held. Keep both page searches
@@ -400,6 +487,7 @@ func (s *settingsDialog) findLineScenes() {
 		if !ok || s.send(prefsNav, 0x186, uintptr(settingsScenes), 0) < 0 {
 			return
 		}
+		s.restoreLineSearch()
 		s.search.line = line
 		s.page = settingsScenes
 		s.label(prefsSearch, s.queries[s.page])

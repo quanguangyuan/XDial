@@ -387,6 +387,26 @@ func checkHiddenFindScenes(t *testing.T, s *settingsDialog) {
 			t.Fatal(id, v)
 		}
 	}
+	// The existing line filter hides the scene's VPN. A round trip must
+	// restore that filter as well as the selected scene and line restriction.
+	s.queries[settingsLines], s.selected[settingsLines] = "#2", "one"
+	if title, _ := formText(s.ctrl(prefsLocateVPN)); title != "定位 F3 #3" {
+		t.Fatal(title)
+	}
+	s.locateSceneVPN()
+	if sel, ok := s.selection(); !ok || s.page != settingsLines || sel.row.id != "two" || sel.row.ordinal != 3 || sel.edit || len(s.rows) != 1 || s.visit == nil {
+		t.Fatal("wrong read-only line visit")
+	}
+	for id, want := range map[uintptr]string{prefsSearch: "#3", prefsLocateVPN: "返回 F2 #2"} {
+		if got, _ := formText(s.ctrl(id)); got != want {
+			t.Fatal("wrong lookup control", id, got)
+		}
+	}
+	s.locateSceneVPN()
+	if sel, ok := s.selection(); !ok || s.page != settingsScenes || sel.row.ordinal != 2 || s.search.line.id != "two" || s.sceneTarget != "172.16.0.1,10.1.2.3" || s.queries[settingsLines] != "#2" || s.selected[settingsLines] != "one" || s.visit != nil {
+		t.Fatal("lost filters after line visit")
+	}
+	s.queries[settingsLines], s.selected[settingsLines] = "#3", "two"
 	s.queries[settingsScenes] = "ip=10.1.3.1"
 	s.refresh()
 	if len(s.rows) != 0 {
@@ -396,4 +416,18 @@ func checkHiddenFindScenes(t *testing.T, s *settingsDialog) {
 	if s.search.line.id != "" || s.sceneTarget != "10.1.3.1" || s.queries[settingsLines] != "#3" || tray.catalog.active != c.active || !tray.catalog.automatic || tray.phase != trayOnline {
 		t.Fatal("unexpected state after removing line restriction")
 	}
+	s.locateSceneVPN()
+	if s.page != settingsScenes || s.visit != nil {
+		t.Fatal("visited an empty result")
+	}
+	s.queries[settingsScenes] = "#2"
+	s.queries[settingsLines] = "#2"
+	s.refresh()
+	s.locateSceneVPN()
+	tray.catalog.revision[0] ^= 1
+	s.refresh()
+	if s.visit != nil || s.queries[settingsLines] != "#2" || len(s.rows) != 1 || s.rows[0].id != "one" {
+		t.Fatal("stale visit survived configuration change")
+	}
+
 }
