@@ -13,8 +13,8 @@ import (
 	"github.com/kafeifei/xdial/core/mobile"
 )
 
-// The experiment keeps its optional region table separate from packaged
-// mappings. It never infers an exit region from locale or time zone.
+// An explicit saved table, even an empty one, overrides the bundled defaults.
+// This also lets older libraries inherit region mappings without rewriting them.
 const regionKey = "wintun_region_scenarios"
 
 type autoPolicy struct {
@@ -58,6 +58,11 @@ func (p autoPolicy) pick(ssid, country string) (autoPick, error) {
 }
 func regionTable(metadata editObject) (map[string]string, error) {
 	regions := map[string]string{}
+	if metadata[regionKey] == nil {
+		for code, id := range employeeRegions {
+			regions[code] = id
+		}
+	}
 	if raw := metadata[regionKey]; raw != nil && (json.Unmarshal(raw, &regions) != nil || regions == nil) {
 		return nil, editInvalid
 	}
@@ -85,7 +90,7 @@ func removeRegions(root editObject, id string) error {
 	if err != nil {
 		return err
 	}
-	if meta[regionKey] == nil {
+	if meta[regionKey] == nil && len(employeeRegions) == 0 {
 		return nil
 	}
 	regions, err := regionTable(meta)
@@ -169,7 +174,7 @@ func editActivation(root editObject, p *config.Profile, src editSources, e catal
 		delete(scenes[i], "match_ssids")
 	}
 	root["scenarios"] = editJSON(scenes)
-	if len(regions) > 0 || meta[regionKey] != nil {
+	if len(regions) > 0 || meta[regionKey] != nil || len(employeeRegions) > 0 {
 		meta[regionKey] = editJSON(regions)
 		root["runtimeMetadata"] = editJSON(meta)
 	}
@@ -199,6 +204,9 @@ func automaticSelection(lib string, root, draft editObject, p *config.Profile, s
 		return "", err
 	}
 	meta["mobile_automatic"] = editJSON(e.enabled)
+	if e.id == "" {
+		meta["wintun_auto_consent"] = editJSON(e.enabled && e.autoConsent)
+	}
 	root["runtimeMetadata"] = editJSON(meta)
 	root["activeScenarioID"] = editJSON(id)
 	return checkedResources(root)

@@ -41,15 +41,15 @@ func homeClick(x, y int) {
 			showError(errLocked)
 			return
 		}
-		if !c.automatic && c.hasWifi && !message("自动选择场景", "仅在面板可见且断开时读取当前 Wi-Fi 名称，按匹配条件切换场景。Windows 可能请求位置权限。不会自动连接。", 0x134) {
+		if !c.automatic && !confirmAutomatic() {
 			return
 		}
-		if e := applyChange(catalogEdit{op: "automatic", enabled: !c.automatic}); e != nil {
+		if e := applyChange(catalogEdit{op: "automatic", enabled: !c.automatic, autoConsent: true}); e != nil {
 			showError(e)
 			return
 		}
 		resetWifi()
-		wifi.armed = !c.automatic && c.hasWifi
+		wifi.armed = !c.automatic
 	case y >= 249 && y < 309 && x >= 16 && x < 344:
 		home.expanded = !home.expanded
 		home.offset = 0

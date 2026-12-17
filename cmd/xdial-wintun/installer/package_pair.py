@@ -27,7 +27,12 @@ if not args.seed:
     if len(candidates) != 1:
         parser.error('Supply one authorized employee seed with --seed')
     args.seed = candidates[0]
-profile = json.loads(args.seed.read_bytes())['profile']
+preset = json.loads(args.seed.read_bytes())
+profile = preset['profile']
+regions = preset.get('region_scenarios', {})
+scene_ids = {s['id'] for s in profile['scenarios']}
+if not isinstance(regions, dict) or any((code != '*' and not (len(code)==2 and code.isascii() and code.isalpha() and code.isupper())) or target not in scene_ids for code,target in regions.items()):
+    parser.error('Invalid employee region mapping')
 # Only the preset profile is compiled. Never import an installed user library.
 if profile.get('subscriptions') or any(line['type'] not in ('direct','vpn') or
         set(line)-{'id','name','type','enabled','vpn_server','verified'} for line in profile['lines']):
@@ -69,6 +74,7 @@ with tempfile.TemporaryDirectory(dir='build') as directory:
     source = work/'private.go'
     source.write_text('package main\nconst employeeProfile = '+json.dumps(seed,ensure_ascii=False)+'\n')
     with source.open('a') as f:
+        print('var employeeRegions = map[string]string'+json.dumps(regions,ensure_ascii=False),file=f)
         print('var employeeRules = map[string]string'+json.dumps(resources,ensure_ascii=False),file=f)
     overlay = work/'overlay.json'
     overlay.write_text(json.dumps({'Replace':{str(root/cmd/'edition.go'):str(source)}}))

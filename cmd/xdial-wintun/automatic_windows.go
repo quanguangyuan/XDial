@@ -7,22 +7,25 @@ import (
 	"strings"
 )
 
+func confirmAutomatic() bool {
+	return message("自动选择场景", "断开时优先匹配当前 Wi-Fi。未命中时，按已配置的地区规则直连 Apple 或 Cloudflare 查询出口地区。对方会看到出口 IP，不发送 Wi-Fi 名称。Windows 可能请求位置权限。\n\n此选择保存到下次启动。手动选场景可关闭，不会自动拨号。", 0x134)
+}
 func automaticStatus() string {
 	switch {
 	case !tray.catalog.automatic:
 		return "手动选择"
 	case previewOnly():
 		return "自动 · 仅离线模拟"
-	case !tray.catalog.hasWifi:
-		return "自动 · 未设置 Wi-Fi"
+	case !tray.catalog.hasWifi && !tray.catalog.hasRegions:
+		return "自动 · 未设置匹配条件"
 	case tray.phase != trayIdle:
 		return "自动 · 已暂停"
 	case wifi.status != "":
 		return wifi.status
 	case !wifi.armed:
-		return "自动 · 待开启本次 Wi-Fi 读取"
+		return "重新开启自动以授权识别"
 	default:
-		return "正在判断 Wi-Fi"
+		return "正在识别当前网络"
 	}
 }
 func automaticMenu() {
@@ -37,13 +40,16 @@ func automaticMenu() {
 	case "":
 		return
 	case "toggle":
-		if err := applyChange(catalogEdit{op: "automatic", enabled: !c.automatic}); err != nil {
+		if !c.automatic && !previewOnly() && !confirmAutomatic() {
+			return
+		}
+		if err := applyChange(catalogEdit{op: "automatic", enabled: !c.automatic, autoConsent: !previewOnly()}); err != nil {
 			showError(err)
 			return
 		}
 		resetWifi()
 		if !c.automatic && !previewOnly() {
-			message("自动场景", "已保存偏好。请在 F9 设置匹配条件并开启本次 Wi-Fi 读取。不会自动拨号。", 0x40)
+			message("自动场景", "已保存偏好。可在 F9 设置匹配条件。不会自动拨号。", 0x40)
 		}
 		return
 	case "observe":

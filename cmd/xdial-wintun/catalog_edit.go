@@ -16,6 +16,7 @@ import (
 )
 
 type catalogEdit struct {
+	autoConsent                  bool
 	groupIntervals               map[string]intervalState
 	groupSlots                   map[string]groupSlot
 	sceneDefaults                map[string]string
@@ -98,8 +99,9 @@ type editRecord struct {
 
 type editSources struct {
 	RuntimeMetadata struct {
-		Automatic bool            `json:"mobile_automatic"`
-		Regions   json.RawMessage `json:"wintun_region_scenarios"`
+		AutoConsent bool            `json:"wintun_auto_consent"`
+		Automatic   bool            `json:"mobile_automatic"`
+		Regions     json.RawMessage `json:"wintun_region_scenarios"`
 	}
 	GroupSources map[string]struct {
 		ProfileID      string
@@ -324,6 +326,7 @@ func editLibrary(lib string, edit catalogEdit) (string, error) {
 		if metadata == nil {
 			metadata = editObject{}
 		}
+		delete(metadata, "wintun_auto_consent")
 		metadata["mobile_automatic"] = draft["mobile_automatic"]
 		root["runtimeMetadata"] = editJSON(metadata)
 	}

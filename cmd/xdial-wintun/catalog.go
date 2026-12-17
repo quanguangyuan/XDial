@@ -34,9 +34,9 @@ type sourceRow struct {
 }
 
 type catalog struct {
-	sources            []sourceRow
-	editorID           string
-	automatic, hasWifi bool
+	sources                                     []sourceRow
+	editorID                                    string
+	automatic, hasWifi, hasRegions, autoConsent bool
 	routingCatalog
 	lineUses     map[string][]lineUse
 	lines        []lineRow
@@ -133,6 +133,7 @@ func projectLibrary(lib string) (catalog, error) {
 		return catalog{}, errLibrary
 	}
 	c.projectRouting(src, p)
+	c.autoConsent = src.RuntimeMetadata.AutoConsent
 	summaries := activationSummaries(p.Scenarios, src.RuntimeMetadata.Regions)
 	for _, sc := range p.Scenarios {
 		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
@@ -143,6 +144,7 @@ func projectLibrary(lib string) (catalog, error) {
 		if v := single.ActiveVPNLine(); v != nil {
 			row.vpnID = v.ID
 		}
+		c.hasRegions = c.hasRegions || row.activation.regions > 0
 		c.hasWifi = c.hasWifi || row.activation.wifi > 0
 		c.scenes = append(c.scenes, row)
 	}

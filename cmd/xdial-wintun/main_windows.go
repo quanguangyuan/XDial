@@ -40,6 +40,37 @@ func main() {
 }
 
 func run() error {
+	// Read-only check of the bundled policy. Never open the user library or vault.
+	if len(os.Args) == 2 && os.Args[1] == "-scene-check" {
+		if trayBuild != "1" || employeeProfile == "" || windows.GetCurrentProcessToken().IsElevated() {
+			return errCancelled
+		}
+		lib, e := initialLibrary(employeeProfile)
+		if e != nil {
+			return errLibrary
+		}
+		c, e := projectLibrary(lib)
+		if e != nil {
+			return errLibrary
+		}
+		p, e := c.policy(lib)
+		if e != nil {
+			return errLibrary
+		}
+		c.autoConsent = true
+		r := observeNetwork(context.Background(), c, p, wifiReading{}, time.Time{})
+		result, e := p.pick(r.name, r.country)
+		if e != nil || result.ID == "" {
+			return errors.New("scene unavailable")
+		}
+		for i, sc := range c.scenes {
+			if sc.id == result.ID {
+				fmt.Printf("scenario=%d reason=%s region=%s wifi_unavailable=%t\n", i+1, result.Reason, r.country, r.unavailable)
+				return nil
+			}
+		}
+		return errChanged
+	}
 	if len(os.Args) == 3 && (os.Args[1] == "-system-worker" || os.Args[1] == "-system-line-worker") {
 		if trayBuild != "1" || !windows.GetCurrentProcessToken().IsElevated() {
 			return errCancelled

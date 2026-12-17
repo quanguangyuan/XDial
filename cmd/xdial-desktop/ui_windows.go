@@ -272,6 +272,10 @@ func windowProc(hwnd, message, wparam, lparam uintptr) uintptr {
 		applyView()
 		return 0
 	case wmClose:
+		if previewExitOnClose {
+			procDestroy.Call(uintptr(hwnd))
+			return 0
+		}
 		hidePanel()
 		return 0
 	case wmDestroy:

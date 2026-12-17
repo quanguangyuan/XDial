@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +25,9 @@ type wlanConnectionHead struct {
 	ssid        [32]byte
 }
 type wifiReading struct {
+	country     string
+	path        networkPath
+	looked      bool
 	name        string
 	unavailable bool
 }
@@ -99,6 +103,9 @@ func connectedWifi() wifiReading {
 // All session state belongs to the window thread. Results from an older
 // library, a manual choice or an interrupted observation are discarded.
 type wifiSession struct {
+	cancel   context.CancelFunc
+	last     wifiReading
+	until    time.Time
 	armed    bool
 	status   string
 	next     time.Time
@@ -108,18 +115,28 @@ type wifiSession struct {
 
 var wifi wifiSession
 
-func resetWifi() { wifi = wifiSession{} }
+func cancelObservation() {
+	if wifi.cancel != nil {
+		wifi.cancel()
+		wifi.cancel = nil
+	}
+	wifi.pending = nil
+}
+func resetWifi() { cancelObservation(); wifi = wifiSession{} }
 func pollWifi() {
 	c := tray.catalog
 	if !c.automatic || previewOnly() || tray.quitting {
 		resetWifi()
 		return
 	}
+	if c.autoConsent && homeMode() {
+		wifi.armed = true
+	}
 	if !wifi.armed {
 		return
 	}
-	if tray.menu || formDraft != nil || tray.phase != trayIdle || !visible() || !c.hasWifi {
-		wifi.revision = [32]byte{}
+	if tray.menu || formDraft != nil || tray.phase != trayIdle || (!c.autoConsent && !visible()) || (!c.hasWifi && !c.hasRegions) {
+		cancelObservation()
 		wifi.next = time.Time{}
 		return
 	}
@@ -127,32 +144,51 @@ func pollWifi() {
 		if time.Now().Before(wifi.next) {
 			return
 		}
+		lib, e := currentLibrary()
+		policy, pe := c.policy(lib)
+		if e != nil || pe != nil {
+			wifi.status = "配置已变化，请刷新"
+			wifi.next = time.Now().Add(10 * time.Second)
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		wifi.cancel = cancel
 		result := make(chan wifiReading, 1)
 		wifi.pending = result
 		wifi.revision = c.revision
-		go func() { result <- connectedWifi() }()
+		cached, until := wifi.last, wifi.until
+		go func() {
+			result <- observeNetwork(ctx, c, policy, cached, until)
+		}()
 		return
 	}
 	select {
 	case r := <-wifi.pending:
-		wifi.pending = nil
+		cancelObservation()
 		if wifi.revision != c.revision {
 			return
 		}
 		wifi.next = time.Now().Add(10 * time.Second)
+		if r.looked {
+			wifi.last = r
+			wifi.until = time.Now().Add(10 * time.Minute)
+		} else if r.path != wifi.last.path || r.name != wifi.last.name {
+			wifi.last = wifiReading{}
+		}
 		processWifi(r)
 	default:
 	}
 }
 func processWifi(r wifiReading) {
 	defer refreshTray()
-	if r.unavailable {
+	if r.unavailable && r.country == "" {
 		wifi.armed = false
+		wifi.next = time.Now().Add(time.Minute)
 		wifi.status = "Wi-Fi 不可用，检查权限或连接"
 		return
 	}
-	if r.name == "" {
-		wifi.status = "未连接 Wi-Fi，保持选择"
+	if r.name == "" && r.country == "" {
+		wifi.status = "未识别网络，保留当前场景"
 		return
 	}
 	lib, err := currentLibrary()
@@ -167,14 +203,14 @@ func processWifi(r wifiReading) {
 		wifi.status = "配置已变更，请刷新"
 		return
 	}
-	result, err := p.pick(r.name, "")
+	result, err := p.pick(r.name, r.country)
 	if err != nil {
 		wifi.armed = false
 		wifi.status = "无法匹配，保持选择"
 		return
 	}
 	if result.ID == "" {
-		wifi.status = "Wi-Fi 未匹配，保持选择"
+		wifi.status = "网络未匹配，保留当前场景"
 		return
 	}
 	if result.ID != tray.catalog.active {
@@ -184,5 +220,29 @@ func processWifi(r wifiReading) {
 			return
 		}
 	}
-	wifi.status = "Wi-Fi 已匹配"
+	wifi.status = "已匹配 Wi-Fi"
+	if result.Reason == "country" {
+		wifi.status = "按直连出口地区选择 · " + r.country
+	}
+}
+
+func observeNetwork(ctx context.Context, c catalog, policy autoPolicy, cached wifiReading, until time.Time) wifiReading {
+	var r wifiReading
+	if c.hasWifi {
+		r = connectedWifi()
+	}
+	match, err := policy.pick(r.name, "")
+	if ctx.Err() == nil && err == nil && match.ID == "" && c.hasRegions && c.autoConsent {
+		r.path = regionPath()
+		if cached.looked && r.path == cached.path && r.name == cached.name && (cached.country == "" || time.Now().Before(until)) {
+			r.country = cached.country
+		} else {
+			r.looked = true
+			r.country = regionOnPath(ctx, r.path)
+			if r.path != regionPath() || (c.hasWifi && connectedWifi().name != r.name) {
+				return wifiReading{}
+			}
+		}
+	}
+	return r
 }

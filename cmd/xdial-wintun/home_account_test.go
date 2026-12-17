@@ -21,6 +21,28 @@ func TestHomeEdition(t *testing.T) {
 		}
 	} else {
 		checkPacketSeed(t, lib, c)
+		policy, e := c.policy(lib)
+		if e != nil || !c.hasRegions || !c.hasWifi {
+			t.Fatal("missing activation policy")
+		}
+		for code, id := range employeeRegions {
+			if code == "*" {
+				code = "US"
+			}
+			match, e := policy.pick("", code)
+			if e != nil || match.ID != id {
+				t.Fatal("preset mapping not applied")
+			}
+		}
+		for _, sc := range policy.scenes {
+			for _, ssid := range sc.MatchSSIDs {
+				pick, e := policy.pick(ssid, "CN")
+				if e != nil || pick.ID != sc.ID || pick.Reason != "wifi" {
+					t.Fatal("wifi priority")
+				}
+			}
+		}
+		t.Log("validated region mappings", len(policy.regions))
 		t.Logf("employee scenes %d, active VPN %t", len(c.scenes), c.accountServer(false) != "")
 		if c.accountServer(false) == "" {
 			t.Fatal("missing initial VPN")
