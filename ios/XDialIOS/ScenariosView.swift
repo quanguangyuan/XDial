@@ -113,19 +113,36 @@ struct ScenarioDetailView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     @AppStorage(ScenarioAutoPilot.autoEnabledKey) private var autoScenario = true
+    @State private var editMode: EditMode = .inactive
     let scenarioID: String
+
+    private var canReorderBindings: Bool {
+        guard app.canMutateConfiguration,
+              let index = scenarioIndex else { return false }
+        let scenario = app.profile.scenarios[index]
+        return scenario.matchOrder.isEmpty
+            && RuleReorderSupport.ordinaryBindings(for: scenario).count > 1
+    }
 
     var body: some View {
         Form {
             if let index = scenarioIndex {
-                Section(app.tr("基本信息", "Basics")) {
-                    TextField(app.tr("场景名称", "Scenario name"), text: scenarioBinding(index, \.name))
+                let scenario = app.profile.scenarios[index]
+                let lockedBindings = RuleReorderSupport.lockedBindings(for: scenario)
+                let ordinaryBindings = RuleReorderSupport.ordinaryBindings(for: scenario)
+                let unboundRules = RuleReorderSupport.unboundRuleSets(
+                    in: app.profile.ruleSets,
+                    for: scenario
+                )
 
-                    Picker(app.tr("默认出口", "Default route"), selection: defaultTarget(index)) {
+                Section(app.tr("基本信息", "Basics")) {
+                    TextField(app.tr("场景名称", "Scenario name"), text: scenarioBinding(\.name, rendered: scenario.name))
+
+                    Picker(app.tr("默认出口", "Default route"), selection: defaultTarget) {
                         targetOptions(
                             selectedTargetID: targetID(
-                                lineID: app.profile.scenarios[index].defaultLineID,
-                                subscriptionID: app.profile.scenarios[index].defaultSubscriptionID
+                                lineID: scenario.defaultLineID,
+                                subscriptionID: scenario.defaultSubscriptionID
                             ),
                             includeDefault: false
                         )
@@ -136,7 +153,7 @@ struct ScenarioDetailView: View {
                 Section {
                     WiFiNamesField(
                         placeholder: app.tr("Wi-Fi 名称", "Wi-Fi names"),
-                        names: scenarioBinding(index, \.matchSSIDs)
+                        names: scenarioBinding(\.matchSSIDs, rendered: scenario.matchSSIDs)
                     )
                     .disabled(app.hasActiveTunnel || app.isBusy)
                     Picker(app.tr("VPN 连接方式", "VPN Connection"), selection: wifiVPNMode) {
@@ -153,14 +170,106 @@ struct ScenarioDetailView: View {
                 }
 
                 Section {
-                    if app.profile.ruleSets.isEmpty {
-                        Text(app.tr("暂无规则集", "No rule sets"))
+                    if !scenario.matchOrder.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(app.tr("沿用原配置的匹配顺序", "Preserve Source Match Order"))
+                                .font(.subheadline)
+                            Text(app.tr(
+                                "同名规则已归类，交错的匹配顺序仍保留。改用下方顺序后可拖动排序，重叠流量的出口可能改变。",
+                                "Conditions are grouped by name while their original priority is retained. Using the order below enables reordering and may change overlapping matches."
+                            ))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
+                            Button(app.tr("改用下方规则顺序", "Use Rule Order Below")) {
+                                app.unlockScenarioBindingOrder(scenarioID: scenarioID)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("scenario-bindings-use-explicit-order")
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    if lockedBindings.isEmpty && ordinaryBindings.isEmpty {
+                        Text(app.tr(
+                            "暂无已绑定规则，可在下方选择规则出口。",
+                            "No bound rules yet. Pick a route for any rule below."
+                        ))
+                        .foregroundStyle(.secondary)
                     } else {
-                        ForEach(app.profile.ruleSets) { ruleSet in
-                            Picker(selection: bindingTarget(index, ruleSetID: ruleSet.id)) {
+                        ForEach(lockedBindings) { binding in
+                            let ruleSet = app.profile.ruleSets.first { $0.id == binding.ruleSetID }
+                            Picker(selection: bindingTarget(ruleSetID: binding.ruleSetID)) {
                                 targetOptions(
-                                    selectedTargetID: currentBindingTarget(index, ruleSetID: ruleSet.id),
+                                    selectedTargetID: currentBindingTarget(ruleSetID: binding.ruleSetID),
+                                    includeDefault: true,
+                                    ruleSetID: binding.ruleSetID
+                                )
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lock.shield.fill")
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(ruleSet?.name ?? app.tr("（已删除规则）", "(Deleted rule)"))
+                                }
+                            }
+                            .disabled(true)
+                            .deleteDisabled(true)
+                            .moveDisabled(true)
+                        }
+
+                        ForEach(ordinaryBindings) { binding in
+                            let ruleSet = app.profile.ruleSets.first { $0.id == binding.ruleSetID }
+                            Picker(selection: bindingTarget(ruleSetID: binding.ruleSetID)) {
+                                targetOptions(
+                                    selectedTargetID: currentBindingTarget(ruleSetID: binding.ruleSetID),
+                                    includeDefault: true,
+                                    ruleSetID: binding.ruleSetID
+                                )
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(ruleSet?.name ?? app.tr("（已删除规则）", "(Deleted rule)"))
+                                    if ruleSet?.enabled == false {
+                                        Text(app.tr("停用", "Off"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .deleteDisabled(true)
+                            .moveDisabled(!canReorderBindings)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    removeBinding(ruleSetID: binding.ruleSetID)
+                                } label: {
+                                    Label(app.tr("移除", "Remove"), systemImage: "minus.circle")
+                                }
+                                .disabled(app.hasActiveTunnel || app.isBusy)
+                            }
+                        }
+                        .onMove { source, destination in
+                            app.moveScenarioOrdinaryBindings(
+                                scenarioID: scenarioID,
+                                fromOffsets: source,
+                                toOffset: destination
+                            )
+                        }
+                    }
+                } header: {
+                    Text(app.tr("分流绑定", "Rule bindings"))
+                } footer: {
+                    Text(app.tr(
+                        "规则按从上到下的顺序匹配；长按拖动或点右上角「排序」可调整优先级。带锁规则会明确显示 1.0.0.1 的 Direct 绑定，以及 1.1.1.1 选中的非 Direct 验收出口；单出口场景不执行双出口分流验收。",
+                        "Rules match from top to bottom. Press and drag or tap Reorder to change priority. Locked rules explicitly show the Direct binding for 1.0.0.1 and the selected non-Direct acceptance route for 1.1.1.1. Dual-route verification is not run in single-route scenarios."
+                    ))
+                }
+                .disabled(app.hasActiveTunnel || app.isBusy)
+
+                if !unboundRules.isEmpty {
+                    Section {
+                        ForEach(unboundRules) { ruleSet in
+                            Picker(selection: bindingTarget(ruleSetID: ruleSet.id)) {
+                                targetOptions(
+                                    selectedTargetID: currentBindingTarget(ruleSetID: ruleSet.id),
                                     includeDefault: true,
                                     ruleSetID: ruleSet.id
                                 )
@@ -180,16 +289,11 @@ struct ScenarioDetailView: View {
                             }
                             .disabled(ruleSet.isConnectivityTestRule)
                         }
+                    } header: {
+                        Text(app.tr("未绑定规则（跟随默认）", "Unbound rules (use default)"))
                     }
-                } header: {
-                    Text(app.tr("分流绑定", "Rule bindings"))
-                } footer: {
-                    Text(app.tr(
-                        "带锁规则会明确显示 1.0.0.1 的 Direct 绑定，以及 1.1.1.1 选中的非 Direct 验收出口；单出口场景不执行双出口分流验收。",
-                        "Locked rules explicitly show the Direct binding for 1.0.0.1 and the selected non-Direct acceptance route for 1.1.1.1. Dual-route verification is not run in single-route scenarios."
-                    ))
+                    .disabled(app.hasActiveTunnel || app.isBusy)
                 }
-                .disabled(app.hasActiveTunnel || app.isBusy)
 
                 Section {
                     Button {
@@ -218,6 +322,24 @@ struct ScenarioDetailView: View {
         }
         .xdialGroupedBackground()
         .navigationTitle(app.tr("编辑场景", "Edit Scenario"))
+        .toolbar {
+            if canReorderBindings {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editMode.isEditing ? app.tr("完成", "Done") : app.tr("排序", "Reorder")) {
+                        withAnimation {
+                            editMode = editMode.isEditing ? .inactive : .active
+                        }
+                    }
+                    .accessibilityIdentifier("scenario-bindings-reorder-toggle")
+                }
+            }
+        }
+        .environment(\.editMode, $editMode)
+        .onChange(of: canReorderBindings) { _, allowed in
+            if !allowed && editMode.isEditing {
+                editMode = .inactive
+            }
+        }
         .onDisappear { app.save() }
     }
 
@@ -316,61 +438,66 @@ struct ScenarioDetailView: View {
         return effect + "\n" + condition
     }
 
-    private func scenarioBinding<T>(_ index: Int, _ keyPath: WritableKeyPath<Scenario, T>) -> Binding<T> {
-        Binding(
-            get: { app.profile.scenarios[index][keyPath: keyPath] },
-            set: {
+    private func scenarioBinding<T>(
+        _ keyPath: WritableKeyPath<Scenario, T>,
+        rendered: T
+    ) -> Binding<T> {
+        identifiedItemBinding(
+            id: scenarioID,
+            in: { app.profile.scenarios },
+            rendered: rendered,
+            read: { $0[keyPath: keyPath] },
+            write: { index, value in
                 guard !app.hasActiveTunnel, !app.isBusy else { return }
-                app.profile.scenarios[index][keyPath: keyPath] = $0
+                app.profile.scenarios[index][keyPath: keyPath] = value
                 app.save()
             }
         )
     }
 
-    private func defaultTarget(_ scenarioIndex: Int) -> Binding<String> {
+    private var defaultTarget: Binding<String> {
         Binding(
             get: {
-                targetID(
-                    lineID: app.profile.scenarios[scenarioIndex].defaultLineID,
-                    subscriptionID: app.profile.scenarios[scenarioIndex].defaultSubscriptionID
+                guard let index = scenarioIndex else { return "" }
+                return targetID(
+                    lineID: app.profile.scenarios[index].defaultLineID,
+                    subscriptionID: app.profile.scenarios[index].defaultSubscriptionID
                 )
             },
             set: { selectedTargetID in
-                guard !app.hasActiveTunnel, !app.isBusy else { return }
+                guard !app.hasActiveTunnel, !app.isBusy,
+                      let index = scenarioIndex else { return }
                 if selectedTargetID.isEmpty {
-                    app.profile.scenarios[scenarioIndex].defaultLineID = ""
-                    app.profile.scenarios[scenarioIndex].defaultSubscriptionID = ""
+                    app.profile.scenarios[index].defaultLineID = ""
+                    app.profile.scenarios[index].defaultSubscriptionID = ""
                 } else {
-                    app.profile.scenarios[scenarioIndex].defaultTargetID = selectedTargetID
+                    app.profile.scenarios[index].defaultTargetID = selectedTargetID
                 }
                 app.save()
             }
         )
     }
 
-    private func bindingTarget(_ scenarioIndex: Int, ruleSetID: String) -> Binding<String> {
+    private func bindingTarget(ruleSetID: String) -> Binding<String> {
         Binding(
-            get: { currentBindingTarget(scenarioIndex, ruleSetID: ruleSetID) },
+            get: { currentBindingTarget(ruleSetID: ruleSetID) },
             set: { selectedTargetID in
-                guard !app.hasActiveTunnel, !app.isBusy else { return }
-                if let index = app.profile.scenarios[scenarioIndex].bindings.firstIndex(where: { $0.ruleSetID == ruleSetID }) {
-                    if selectedTargetID.isEmpty {
-                        app.profile.scenarios[scenarioIndex].bindings.remove(at: index)
-                    } else {
-                        app.profile.scenarios[scenarioIndex].bindings[index].targetID = selectedTargetID
-                    }
-                } else if !selectedTargetID.isEmpty {
-                    var binding = RuleBinding(ruleSetID: ruleSetID)
-                    binding.targetID = selectedTargetID
-                    app.profile.scenarios[scenarioIndex].bindings.append(binding)
-                }
-                app.save()
+                app.setScenarioBindingTarget(
+                    scenarioID: scenarioID,
+                    ruleSetID: ruleSetID,
+                    targetID: selectedTargetID
+                )
             }
         )
     }
 
-    private func currentBindingTarget(_ scenarioIndex: Int, ruleSetID: String) -> String {
-        guard let binding = app.profile.scenarios[scenarioIndex].bindings.first(where: { $0.ruleSetID == ruleSetID }) else {
+    private func removeBinding(ruleSetID: String) {
+        app.removeScenarioBinding(scenarioID: scenarioID, ruleSetID: ruleSetID)
+    }
+
+    private func currentBindingTarget(ruleSetID: String) -> String {
+        guard let scenarioIndex,
+              let binding = app.profile.scenarios[scenarioIndex].bindings.first(where: { $0.ruleSetID == ruleSetID }) else {
             return ""
         }
         return targetID(lineID: binding.lineID, subscriptionID: binding.subscriptionID)

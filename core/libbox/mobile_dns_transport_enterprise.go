@@ -31,53 +31,15 @@ func mobileDNSQuestionTimeout(question mDNS.Question) time.Duration {
 	return mobileDNSQueryTimeout
 }
 
-type bridgeDNSExchanger struct {
-	bridge  *engine.VPNBridge
-	servers []netip.Addr
-}
+type bridgeDNSExchanger struct{ bridge *engine.VPNBridge }
 
-func newBridgeDNSExchanger(bridge *engine.VPNBridge, servers []netip.Addr) mobileDNSExchanger {
-	return &bridgeDNSExchanger{
-		bridge:  bridge,
-		servers: append([]netip.Addr(nil), servers...),
+func (e *bridgeDNSExchanger) queryServer(ctx context.Context, server netip.Addr, query []byte, request *mDNS.Msg) (*mDNS.Msg, error) {
+	timeout := mobileDNSQuestionTimeout(request.Question[0])
+	response, truncated, err := e.exchangeUDP(ctx, server, query, request, timeout)
+	if err != nil || !truncated {
+		return response, err
 	}
-}
-
-func (e *bridgeDNSExchanger) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
-	if e.bridge == nil || message == nil || len(message.Question) != 1 {
-		return nil, errMobileDNSFailed
-	}
-	query, err := message.Pack()
-	if err != nil {
-		return nil, errMobileDNSFailed
-	}
-	timeout := mobileDNSQuestionTimeout(message.Question[0])
-	sawTimeout := false
-	for _, server := range e.servers {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			if isDiagnosticTimeoutError(ctxErr) {
-				return nil, errMobileDNSTimeout
-			}
-			return nil, errMobileDNSFailed
-		}
-		response, truncated, exchangeErr := e.exchangeUDP(ctx, server, query, message, timeout)
-		if exchangeErr == nil && !truncated {
-			return response, nil
-		}
-		if exchangeErr == nil {
-			response, exchangeErr = e.exchangeTCP(ctx, server, query, message, timeout)
-			if exchangeErr == nil {
-				return response, nil
-			}
-		}
-		if isDiagnosticTimeoutError(exchangeErr) {
-			sawTimeout = true
-		}
-	}
-	if sawTimeout || isDiagnosticTimeoutError(ctx.Err()) {
-		return nil, errMobileDNSTimeout
-	}
-	return nil, errMobileDNSFailed
+	return e.exchangeTCP(ctx, server, query, request, timeout)
 }
 
 func (e *bridgeDNSExchanger) exchangeUDP(
@@ -96,6 +58,8 @@ func (e *bridgeDNSExchanger) exchangeUDP(
 	if err := setMobileDNSDeadline(ctx, conn, timeout); err != nil {
 		return nil, false, classifyMobileDNSError(err)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	if _, err := conn.Write(query); err != nil {
 		return nil, false, classifyMobileDNSError(err)
 	}
@@ -118,6 +82,10 @@ func (e *bridgeDNSExchanger) exchangeTCP(
 	request *mDNS.Msg,
 	timeout time.Duration,
 ) (*mDNS.Msg, error) {
+	// The budget covers the handshake as well as reads and writes. A dropped
+	// SYN must not outlive the query (the shared flight has no caller deadline).
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	conn, err := e.bridge.DialTCP(ctx, net.JoinHostPort(server.String(), "53"))
 	if err != nil {
 		return nil, classifyMobileDNSError(err)
@@ -126,6 +94,8 @@ func (e *bridgeDNSExchanger) exchangeTCP(
 	if err := setMobileDNSDeadline(ctx, conn, timeout); err != nil {
 		return nil, classifyMobileDNSError(err)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	if len(query) > 0xffff {
 		return nil, errMobileDNSFailed
 	}
@@ -186,5 +156,3 @@ func unpackMobileDNSResponse(data []byte, request *mDNS.Msg) (*mDNS.Msg, error) 
 func stringsEqualFoldDNSName(left, right string) bool {
 	return normalizeMobileDNSName(left) == normalizeMobileDNSName(right)
 }
-
-var _ mobileDNSExchanger = (*bridgeDNSExchanger)(nil)

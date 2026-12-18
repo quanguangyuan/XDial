@@ -14,7 +14,7 @@ import (
 // PrepareAndroidSwitch builds resources and a complete candidate while the
 // stable ingress and source keep serving. All temporary sockets belong to the
 // source's captured protected Underlay; Stop cancels the entire borrower.
-func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, interfacesJSON, defaultName string, defaultIndex int) error {
+func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, interfacesJSON, defaultName string, defaultIndex int, resolver AndroidServerResolver) error {
 	l.mu.Lock()
 	if !l.running || l.cleaning || l.packetIngress == nil || l.androidSwitchCancel != nil || l.switchCommitInProgress || l.switchPreparing || l.preparedSwitch != nil || l.retiredSwitch != nil || l.switchRetireInProgress {
 		l.mu.Unlock()
@@ -28,11 +28,12 @@ func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, inte
 	l.runtimeUsers.Add(1)
 	ingress := l.packetIngress
 	platform := l.platform.lineRuntimeCapability()
+	host := &androidRuleSession{resolver: resolver, activeVPN: l.activeAnyConnectCapability, vpnIdentity: l.anyConnectRuntimeIdentity}
 	l.mu.Unlock()
 	defer func() { cancel(); l.mu.Lock(); l.androidSwitchCancel = nil; l.mu.Unlock(); l.runtimeUsers.Done() }()
 	preparation := New(nil)
 	preparation.platform = platform
-	generated, err := preparation.prepareAndroidConfigContext(parent, profileJSON, systemDNSJSON, basePath)
+	generated, err := preparation.prepareAndroidConfigContext(parent, profileJSON, systemDNSJSON, basePath, host)
 	if err != nil {
 		return err
 	}
@@ -85,7 +86,7 @@ func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, inte
 		if err != nil {
 			return err
 		}
-		address, err := preparation.resolveAndroidServerContext(parent, line.VPNServer, systemDNSJSON)
+		address, err := resolveAndroidServerContext(parent, line.VPNServer, resolver)
 		if err != nil {
 			return err
 		}
@@ -95,7 +96,18 @@ func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, inte
 	if parent.Err() != nil {
 		return fmt.Errorf("Android switch cancelled")
 	}
-	return l.prepareSwitchContext(parent, string(data), lineID, identity, vpnConfig, tailID, tailIdentity, interfacesJSON, defaultName, defaultIndex)
+	plan, err := config.BuildConnectionPlan(profile)
+	if err != nil {
+		return err
+	}
+	g, err := l.androidNetworkGeneration(profile, plan, string(data), true)
+	if err != nil {
+		return err
+	}
+	if g.underlay.defaultInterface != lineNetworkInterfaceKey(defaultIndex, defaultName) {
+		return fmt.Errorf("Android switch Underlay changed")
+	}
+	return l.prepareSwitchContext(parent, string(data), lineID, identity, vpnConfig, tailID, tailIdentity, interfacesJSON, defaultName, defaultIndex, g)
 }
 
 // AndroidSwitchRequiresReconnect classifies the process-exclusive protocol

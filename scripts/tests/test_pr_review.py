@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import importlib.util
 import io
 import json
@@ -30,6 +31,8 @@ def _load_module(name: str, path: Path):
 cindy_script = _load_module("cindy_script", PR_REVIEW_DIR / "cindy_script.py")
 scan = _load_module("xdial_pr_scan", PR_REVIEW_DIR / "scan.py")
 watch = _load_module("xdial_pr_watch", PR_REVIEW_DIR / "watch.py")
+
+_evaluate_pr = partial(scan.evaluate_pr, reviewer="review-bot", maintainers={"review-bot"})
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -233,7 +236,7 @@ def _make_pr(
 
 def _review(
     *,
-    author: str = "dashhuang",
+    author: str = "review-bot",
     author_association: str = "MEMBER",
     state: str = "COMMENTED",
     commit_oid: str = SHA_A,
@@ -255,23 +258,224 @@ class ReviewMarkerContractTests(TestCase):
         marker_line = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
         reviews = [
             _review(author="attacker", state="COMMENTED", body=f"LGTM\n{marker_line}"),
-            _review(author="dashhuang", state="PENDING", body=marker_line),
-            _review(author="dashhuang", state="COMMENTED", body=f"{marker_line}\nextra trailing text"),
-            _review(author="dashhuang", state="COMMENTED", commit_oid=SHA_B, body=marker_line),
+            _review(author="review-bot", state="PENDING", body=marker_line),
+            _review(author="review-bot", state="COMMENTED", body=f"{marker_line}\nextra trailing text"),
+            _review(author="review-bot", state="COMMENTED", commit_oid=SHA_B, body=marker_line),
             _review(
-                author="dashhuang",
+                author="review-bot",
                 state="COMMENTED",
                 body=f"<!-- xdial-review head={SHA_A} base=xdial-beta kind=bug verdict=pass -->",
             ),
         ]
-        self.assertIsNone(scan.parse_review_marker(reviews, head_sha=SHA_A, base_ref="main"))
+        self.assertIsNone(scan.parse_review_marker(reviews, head_sha=SHA_A, base_ref="main", reviewer="review-bot"))
 
-        reviews.append(_review(author="dashhuang", state="APPROVED", body=f"审核通过\n\n{marker_line}\n  \n"))
-        parsed = scan.parse_review_marker(reviews, head_sha=SHA_A, base_ref="main")
+        reviews.append(_review(author="review-bot", state="APPROVED", body=f"审核通过\n\n{marker_line}\n  \n"))
+        parsed = scan.parse_review_marker(reviews, head_sha=SHA_A, base_ref="main", reviewer="review-bot")
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed.kind, "bug")
         self.assertEqual(parsed.verdict, "pass")
         self.assertEqual(parsed.review_state, "APPROVED")
+
+
+class MaintainerTests(TestCase):
+    @staticmethod
+    def _page(permission, login, total=1, more=False):
+        return {"repository": {"collaborators": {
+            "edges": [{"permission": permission, "node": {"login": login}}],
+            "totalCount": total,
+            "pageInfo": {"hasNextPage": more, "endCursor": "next" if more else None},
+        }}}
+
+    def test_admins_are_resolved_live_and_paginated(self):
+        pages = [self._page("MAINTAIN", "writer", 2, True), self._page("ADMIN", "Alex", 2),
+                 self._page("ADMIN", "Blair")]
+        with mock.patch.object(scan, "run_graphql", side_effect=pages) as query:
+            self.assertEqual(scan.fetch_maintainers("org/repo"), {"alex"})
+            self.assertEqual(query.call_args.args[1], {"owner": "org", "repo": "repo", "after": "next"})
+            self.assertEqual(scan.fetch_maintainers("org/repo"), {"blair"})
+
+    def test_no_personal_fallback_for_missing_or_partial_admin_data(self):
+        for data in ({}, self._page("WRITE", "writer"), self._page("ADMIN", "alex", 2)):
+            with mock.patch.object(scan, "run_graphql", return_value=data):
+                with self.assertRaises(scan.CommandError):
+                    scan.fetch_maintainers("org/repo")
+        with self.assertRaises(scan.CommandError):
+            scan.configured_reviewer({}, None)
+
+    def test_admins_authorize_but_cannot_forge_automation_markers(self):
+        wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
+        marker = _review(body=wait, submitted_at="2026-12-01T11:00:00Z")
+        for login in ("alice", "bob", "review-bot", "colleague", "guest"):
+            with self.subTest(login=login):
+                pr = _make_pr(reviews=[marker, _review(author=login, state="APPROVED")])
+                result = _evaluate_pr(pr, maintainers={"alice", "bob", "colleague"}, now=NOW)
+                self.assertEqual(result["maintainer_approved_on_head"], login in {"alice", "bob"})
+        forged = _make_pr(reviews=[_review(author="alice", body=wait)])
+        self.assertEqual(_evaluate_pr(forged, maintainers={"alice"}, now=NOW)["action"], "needs_review")
+
+    def test_admin_objection_or_dismissal_prevents_approval(self):
+        approval = _review(author="alice", state="APPROVED")
+        for login, state in (("bob", "CHANGES_REQUESTED"), ("alice", "DISMISSED")):
+            pr = _make_pr(reviews=[approval, _review(author=login, state=state, submitted_at="2026-12-01T11:50:00Z")])
+            self.assertFalse(_evaluate_pr(pr, maintainers={"alice", "bob"}, now=NOW)["maintainer_approved_on_head"])
+
+    def test_admin_objection_blocks_clean_bug_until_same_admin_resolves_it(self):
+        final = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
+        for login in ("alice", "review-bot"):
+            with self.subTest(login=login):
+                reviewers = {"alice", "bob", "review-bot"}
+                reviews = [
+                    _review(author=login, state="CHANGES_REQUESTED", submitted_at="2026-12-01T11:10:00Z"),
+                    _review(author="bob", state="APPROVED"),
+                    _review(state="APPROVED", body=final),
+                ]
+                result = _evaluate_pr(_make_pr(reviews=reviews), maintainers=reviewers, now=NOW)
+                self.assertEqual(result["action"], "waiting_author")
+                self.assertFalse(result["merge_eligibility"]["eligible"])
+                self.assertTrue(any("CHANGES_REQUESTED" in b for b in result["merge_eligibility"]["blockers"]))
+                for state in ("APPROVED", "DISMISSED"):
+                    resolved = _review(author=login, state=state, submitted_at="2026-12-01T11:45:00Z")
+                    result = _evaluate_pr(_make_pr(reviews=reviews + [resolved]), maintainers=reviewers, now=NOW)
+                    self.assertTrue(result["merge_eligibility"]["eligible"])
+
+    def test_bug_approval_rechecks_objections_before_posting(self):
+        args = scan.build_parser().parse_args([
+            "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", "bug",
+            "--event", "APPROVE", "--verdict", "pass", "--body", "ok",
+        ])
+        pr = _make_pr(reviews=[_review(author="alice", state="CHANGES_REQUESTED")])
+        with (
+            mock.patch.object(scan, "load_local_config", return_value={}),
+            mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+            mock.patch.object(scan, "run_gh") as run,
+        ):
+            with self.assertRaisesRegex(scan.CommandError, "CHANGES_REQUESTED"):
+                scan.cmd_post_review(args)
+            run.assert_not_called()
+
+    def test_old_handoff_stays_binding_even_after_automation_pass(self):
+        wait = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=needs_dash -->"
+        final = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
+        reviews = [_review(body=wait, submitted_at="2026-12-01T11:00:00Z")]
+        result = _evaluate_pr(_make_pr(reviews=reviews, labels=["review:needs-dash"]), now=NOW)
+        self.assertEqual(result["action"], "needs_maintainer")
+        reviews.append(_review(body=final, state="APPROVED"))
+        self.assertFalse(_evaluate_pr(_make_pr(reviews=reviews), now=NOW)["merge_eligibility"]["eligible"])
+        reviews.append(_review(author="bob", state="APPROVED", submitted_at="2026-12-01T11:10:00Z"))
+        self.assertTrue(_evaluate_pr(_make_pr(reviews=reviews), maintainers={"bob"}, now=NOW)["merge_eligibility"]["eligible"])
+        with self.assertRaises(ValueError):
+            scan.build_review_body_with_marker("update", head_sha=SHA_A, base_ref="main", kind="bug", verdict="needs_dash")
+
+    def test_non_admin_automation_cannot_authorize_fork_exception(self):
+        final = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
+        pr = _make_pr(
+            merge_state_status="BLOCKED", checks=_all_ci_checks(include_codeql=False),
+            reviews=[_review(state="APPROVED", body=final)],
+        )
+        result = _evaluate_pr(
+            pr, maintainers={"alice"}, branch_rules=_xdial_main_rules(),
+            classic_branch_protection=False, now=NOW,
+        )
+        self.assertFalse(result["merge_eligibility"]["eligible"])
+        self.assertEqual(result["action"], "needs_maintainer")
+
+    def test_legacy_sla_reminder_is_not_sent_again(self):
+        with sqlite3.connect(":memory:") as db:
+            watch.init_db(db)
+            watch._record_sent_sla_kinds(db, 72, SHA_A, ["dash_sla_48h"], NOW.isoformat())
+            self.assertEqual(watch._get_sent_sla_kinds(db, 72, SHA_A), {"maintainer_sla_48h"})
+
+    def test_product_confirmation_flag_alone_cannot_approve(self):
+        args = scan.build_parser().parse_args([
+            "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", "product",
+            "--event", "APPROVE", "--verdict", "pass", "--maintainer-confirmed", "--body", "ok",
+        ])
+        with (
+            mock.patch.object(scan, "load_local_config", return_value={}),
+            mock.patch.object(scan, "fetch_single_pr", return_value=_make_pr()),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"review-bot"}),
+            mock.patch.object(scan, "run_gh") as run,
+        ):
+            with self.assertRaisesRegex(scan.CommandError, "missing explicit"):
+                scan.cmd_post_review(args)
+            run.assert_not_called()
+
+
+class AuthorDecisionTests(TestCase):
+    @staticmethod
+    def own_pr(login="review-bot", **kwargs):
+        actor = {"__typename": "User", "id": "user-1", "login": login}
+        review = _review(author=login, body=f"<!-- xdial-maintainer-decision head={SHA_A} base=main decision=merge -->")
+        review["author"] = dict(actor)
+        pr = _make_pr(author=login, reviews=[review], **kwargs)
+        pr["author"] = actor
+        return pr
+
+    def test_skipped_author_can_opt_in_through_scan_and_normal_merge(self):
+        pr = self.own_pr()
+        unsigned = self.own_pr()
+        unsigned["reviews"]["nodes"] = []
+        config = {"reviewer": "review-bot", "skip_authors": ["review-bot"]}
+        parser = scan.build_parser()
+        output = io.StringIO()
+        with (
+            mock.patch.object(scan, "load_local_config", return_value=config),
+            mock.patch.object(scan, "fetch_open_prs", return_value=[pr, unsigned]),
+            mock.patch.object(scan, "fetch_action_required_runs", return_value={}),
+            mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"review-bot"}) as admins,
+            mock.patch.object(scan, "fetch_branch_rules_state", return_value=([], False)),
+            mock.patch.object(scan, "run_gh") as run,
+            mock.patch.object(sys, "stdout", output),
+        ):
+            scan.cmd_scan(parser.parse_args(["scan"]))
+            item, = json.loads(output.getvalue())["prs"]
+            self.assertEqual(item["action"], "ready_to_merge")
+            prompt = watch.build_dispatch_prompt(item, ROOT)
+            self.assertIn(f"scan.py merge 72 {SHA_A}", prompt)
+            self.assertNotIn("post-review", prompt)
+            scan.cmd_merge(parser.parse_args(["merge", "72", SHA_A]))
+            self.assertIn("--match-head-commit", run.call_args.args[0])
+            self.assertNotIn("--admin", run.call_args.args[0])
+            admins.return_value = {"other"}
+            with self.assertRaises(scan.CommandError):
+                scan.cmd_merge(parser.parse_args(["merge", "72", SHA_A]))
+            self.assertEqual(run.call_count, 1)
+
+    def test_admin_author_decision_with_other_automation_login_and_strict_binding(self):
+        pr = self.own_pr("alice")
+        item = _evaluate_pr(pr, maintainers={"alice"}, now=NOW)
+        self.assertTrue(item["merge_eligibility"]["eligible"])
+        self.assertFalse(_evaluate_pr(pr, now=NOW)["merge_eligibility"]["eligible"])
+        review = pr["reviews"]["nodes"][0]
+        for field, invalid in [
+            ("author", {**review["author"], "__typename": "Bot"}),
+            ("author", {**review["author"], "id": "different"}),
+            ("commit", {"oid": SHA_B}), ("state", "PENDING"), ("state", "APPROVED"),
+            ("body", review["body"].replace("main ", "dev ")),
+            ("body", review["body"].replace(SHA_A, SHA_B)),
+            ("body", review["body"] + " extra"), ("submittedAt", "bad"),
+            ("submittedAt", "2099-01-01T00:00:00Z"), ("submittedAt", "2026-12-01T09:00:00Z"),
+        ]:
+            with self.subTest(field=field), mock.patch.dict(review, {field: invalid}):
+                self.assertFalse(_evaluate_pr(pr, maintainers={"alice"}, now=NOW)["merge_eligibility"]["eligible"])
+        with self.assertRaises(ValueError):
+            scan.build_review_body_with_marker(review["body"], head_sha=SHA_A, base_ref="main", kind="bug", verdict="pass")
+
+    def test_author_decision_does_not_clear_merge_gates(self):
+        for kwargs in [
+            {"review_decision": "REVIEW_REQUIRED"}, {"merge_state_status": "BLOCKED"},
+            {"labels": ["on-hold"]}, {"unresolved_threads": 1}, {"checks": []},
+            {"is_draft": True}, {"reviews_has_next": True},
+        ]:
+            with self.subTest(kwargs=kwargs):
+                self.assertFalse(_evaluate_pr(self.own_pr(**kwargs), now=NOW)["merge_eligibility"]["eligible"])
+        pr = self.own_pr()
+        pr["reviews"]["nodes"].append(_review(author="bob", state="CHANGES_REQUESTED"))
+        item = _evaluate_pr(pr, maintainers={"review-bot", "bob"}, now=NOW)
+        self.assertFalse(item["merge_eligibility"]["eligible"])
+        self.assertEqual(item["action"], "waiting_author")
 
 
 class ForkCISafetyTests(TestCase):
@@ -365,7 +569,7 @@ class StateMachineAndMergeGateTests(TestCase):
             checks=_all_ci_checks(include_codeql=False),
             reviews=[_review(state="COMMENTED", body=marker)],
         )
-        ev_unapproved = scan.evaluate_pr(
+        ev_unapproved = _evaluate_pr(
             pr_unapproved,
             branch_rules=rules,
             classic_branch_protection=False,
@@ -381,7 +585,7 @@ class StateMachineAndMergeGateTests(TestCase):
             checks=_all_ci_checks(include_codeql=False),
             reviews=[_review(state="APPROVED", body=marker)],
         )
-        ev_approved = scan.evaluate_pr(
+        ev_approved = _evaluate_pr(
             pr_approved,
             branch_rules=rules,
             classic_branch_protection=False,
@@ -401,13 +605,13 @@ class StateMachineAndMergeGateTests(TestCase):
         )
 
         # 1. Missing branch rules -> fail closed
-        ev_no_rules = scan.evaluate_pr(base_pr, branch_rules=None, classic_branch_protection=False, now=NOW)
+        ev_no_rules = _evaluate_pr(base_pr, branch_rules=None, classic_branch_protection=False, now=NOW)
         self.assertFalse(ev_no_rules["merge_eligibility"]["eligible"])
         self.assertEqual(ev_no_rules["action"], "blocked_merge_gate")
 
         # 2. Classic branch protection enabled or unknown -> fail closed
         for classic in (True, None):
-            ev_classic = scan.evaluate_pr(
+            ev_classic = _evaluate_pr(
                 base_pr,
                 branch_rules=_xdial_main_rules(),
                 classic_branch_protection=classic,
@@ -416,7 +620,7 @@ class StateMachineAndMergeGateTests(TestCase):
             self.assertFalse(ev_classic["merge_eligibility"]["eligible"])
 
         # 3. No CodeQL / code_quality rule on base -> BLOCKED must be something else -> fail closed
-        ev_no_cq = scan.evaluate_pr(
+        ev_no_cq = _evaluate_pr(
             base_pr,
             branch_rules=_xdial_main_rules(include_code_scanning=False, include_code_quality=False),
             classic_branch_protection=False,
@@ -425,7 +629,7 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertFalse(ev_no_cq["merge_eligibility"]["eligible"])
 
         # 4. Unpassed required status check in ruleset -> fail closed
-        ev_req_check = scan.evaluate_pr(
+        ev_req_check = _evaluate_pr(
             base_pr,
             branch_rules=_xdial_main_rules(
                 extra_rules=[
@@ -458,7 +662,7 @@ class StateMachineAndMergeGateTests(TestCase):
         )
         # Even when baseRefOid == baseRef.target.oid, behind_by=None or behind_by>0 MUST fail closed
         for behind in (None, 2):
-            ev_strict = scan.evaluate_pr(
+            ev_strict = _evaluate_pr(
                 base_pr,
                 branch_rules=strict_rules,
                 classic_branch_protection=False,
@@ -467,7 +671,7 @@ class StateMachineAndMergeGateTests(TestCase):
             )
             self.assertFalse(ev_strict["merge_eligibility"]["eligible"], f"expected behind_by={behind} to fail closed")
         # Only behind_by == 0 proves base tip is an ancestor of head_sha
-        ev_strict_ok = scan.evaluate_pr(
+        ev_strict_ok = _evaluate_pr(
             base_pr,
             branch_rules=strict_rules,
             classic_branch_protection=False,
@@ -483,11 +687,11 @@ class StateMachineAndMergeGateTests(TestCase):
             merge_state_status="BLOCKED",
             checks=_all_ci_checks(include_codeql=False),
             reviews=[
-                _review(author="dashhuang", author_association="MEMBER", state="APPROVED", body=marker),
+                _review(author="review-bot", author_association="MEMBER", state="APPROVED", body=marker),
                 _review(author="stranger", author_association="NONE", state="APPROVED", body="LGTM"),
             ],
         )
-        ev_two_needed = scan.evaluate_pr(
+        ev_two_needed = _evaluate_pr(
             pr_outside_approver,
             branch_rules=_xdial_main_rules(required_approvals=1, extra_unattributed=True),
             classic_branch_protection=False,
@@ -496,7 +700,7 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertFalse(ev_two_needed["merge_eligibility"]["eligible"])
 
         # 7. Unsupported branch rule (e.g. required_signatures) -> fail closed even for unapproved bug PR
-        ev_sig = scan.evaluate_pr(
+        ev_sig = _evaluate_pr(
             _make_pr(
                 from_fork=True,
                 merge_state_status="BLOCKED",
@@ -516,11 +720,11 @@ class StateMachineAndMergeGateTests(TestCase):
             merge_state_status="BLOCKED",
             checks=_all_ci_checks(include_codeql=False),
             reviews=[
-                _review(author="dashhuang", author_association="MEMBER", state="APPROVED", body=marker),
+                _review(author="review-bot", author_association="MEMBER", state="APPROVED", body=marker),
                 _review(author="maintainer2", author_association="MEMBER", state="CHANGES_REQUESTED", body="Fix X"),
             ],
         )
-        ev_cr = scan.evaluate_pr(
+        ev_cr = _evaluate_pr(
             pr_other_cr,
             branch_rules=_xdial_main_rules(),
             classic_branch_protection=False,
@@ -530,7 +734,7 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertTrue(any("CHANGES_REQUESTED" in b for b in ev_cr["merge_eligibility"]["blockers"]))
 
         # 9. Non-CodeQL code_scanning tool -> fail closed
-        ev_semgrep = scan.evaluate_pr(
+        ev_semgrep = _evaluate_pr(
             base_pr,
             branch_rules=_xdial_main_rules(
                 include_code_scanning=False,
@@ -554,7 +758,7 @@ class StateMachineAndMergeGateTests(TestCase):
             checks=_all_ci_checks(include_codeql=False),
             reviews=[_review(state="APPROVED", body=marker)],
         )
-        ev = scan.evaluate_pr(
+        ev = _evaluate_pr(
             pr,
             branch_rules=_xdial_main_rules(),
             classic_branch_protection=False,
@@ -575,7 +779,7 @@ class StateMachineAndMergeGateTests(TestCase):
             ),
         ]
         for field, pr in cases:
-            ev = scan.evaluate_pr(
+            ev = _evaluate_pr(
                 pr,
                 branch_rules=_xdial_main_rules(),
                 classic_branch_protection=False,
@@ -667,7 +871,7 @@ class StateMachineAndMergeGateTests(TestCase):
             hydrated = scan.hydrate_pr_connections("xindong/XDial", pr)
 
         self.assertEqual(scan.detect_pr_truncation(hydrated), [])
-        ev = scan.evaluate_pr(hydrated, now=NOW)
+        ev = _evaluate_pr(hydrated, now=NOW)
         self.assertIn("on-hold", ev["labels"])
         self.assertEqual(ev["unresolved_threads"], 1)
         self.assertTrue(any("Extra Check" in f for f in ev["checks"]["failed_checks"]))
@@ -725,46 +929,46 @@ class StateMachineAndMergeGateTests(TestCase):
         ]
         for label, kwargs, expected in cases:
             with self.subTest(label):
-                ev = scan.evaluate_pr(_make_pr(**kwargs), now=NOW)
+                ev = _evaluate_pr(_make_pr(**kwargs), now=NOW)
                 self.assertEqual(ev["action"], expected)
                 self.assertFalse(ev["needs_agent"])
                 self.assertEqual(ev["sla_alerts"], [])
 
         # Everything cleared and both bots done on a fresh head -> final review dispatched.
-        ev_ready = scan.evaluate_pr(
+        ev_ready = _evaluate_pr(
             _make_pr(pushed_at=t_20m_ago, comments=[greptile_done, codex_done]), now=NOW
         )
         self.assertEqual(ev_ready["action"], "needs_review")
         self.assertTrue(ev_ready["needs_agent"])
 
         # An offline bot never blocks forever: after 60 minutes the final review proceeds.
-        ev_bot_timeout = scan.evaluate_pr(_make_pr(pushed_at=t_70m_ago, comments=[greptile_done]), now=NOW)
+        ev_bot_timeout = _evaluate_pr(_make_pr(pushed_at=t_70m_ago, comments=[greptile_done]), now=NOW)
         self.assertEqual(ev_bot_timeout["action"], "needs_review")
 
         # Waiting on the author past 7 days triggers the one-off reminder.
         t_8d_ago = (NOW - timedelta(days=8)).isoformat().replace("+00:00", "Z")
-        ev_stale = scan.evaluate_pr(
+        ev_stale = _evaluate_pr(
             _make_pr(pushed_at=t_8d_ago, checks=_all_ci_checks(fail_job="Go (lint + vet + test)")), now=NOW
         )
         self.assertEqual([a["kind"] for a in ev_stale["sla_alerts"]], ["author_sla_7d"])
         self.assertTrue(ev_stale["needs_agent"])
         self.assertFalse(ev_stale["retryable"])
 
-    def test_product_needs_dash_and_approval_wait_for_ci(self):
+    def test_product_needs_maintainer_and_approval_wait_for_ci(self):
 
-        # 2. Product PR waiting on Dash while CI is still running stays in needs_dash (with 48h SLA)
+        # 2. Product PR waiting on a maintainer while CI is still running stays in needs_maintainer (with 48h SLA)
         t_49h_ago = (NOW - timedelta(hours=49)).isoformat().replace("+00:00", "Z")
-        marker_wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->"
+        marker_wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
         pr_product_pending = _make_pr(
             checks=_all_ci_checks(pending_job="Go (lint + vet + test)", started_at="2026-12-01T11:55:00Z"),
             reviews=[_review(state="COMMENTED", body=marker_wait, submitted_at=t_49h_ago)],
         )
-        ev_product = scan.evaluate_pr(pr_product_pending, now=NOW)
-        self.assertEqual(ev_product["action"], "needs_dash")
-        self.assertEqual([a["kind"] for a in ev_product["sla_alerts"]], ["dash_sla_48h"])
+        ev_product = _evaluate_pr(pr_product_pending, now=NOW)
+        self.assertEqual(ev_product["action"], "needs_maintainer")
+        self.assertEqual([a["kind"] for a in ev_product["sla_alerts"]], ["maintainer_sla_48h"])
         self.assertTrue(ev_product["needs_agent"])
 
-        # 3. Once Dash approves while CI is still running, PR waits for CI (does not merge prematurely)
+        # 3. Once a maintainer approves while CI is still running, PR waits for CI (does not merge prematurely)
         pr_approved_pending = _make_pr(
             checks=_all_ci_checks(pending_job="Go (lint + vet + test)", started_at="2026-12-01T11:55:00Z"),
             reviews=[
@@ -772,7 +976,7 @@ class StateMachineAndMergeGateTests(TestCase):
                 _review(state="APPROVED", body="LGTM", submitted_at="2026-12-01T11:50:00Z"),
             ],
         )
-        ev_approved_pending = scan.evaluate_pr(pr_approved_pending, now=NOW)
+        ev_approved_pending = _evaluate_pr(pr_approved_pending, now=NOW)
         self.assertEqual(ev_approved_pending["action"], "waiting_ci")
         self.assertFalse(ev_approved_pending["needs_agent"])
         self.assertFalse(ev_approved_pending["merge_eligibility"]["eligible"])
@@ -788,7 +992,7 @@ class StateMachineAndMergeGateTests(TestCase):
             pushed_at=t_45m_ago,
             reviews=[_review(state="APPROVED", body=marker_pass)],
         )
-        ev_missing = scan.evaluate_pr(pr_missing, now=NOW)
+        ev_missing = _evaluate_pr(pr_missing, now=NOW)
         self.assertEqual(ev_missing["action"], "waiting_ci")
         self.assertEqual([a["kind"] for a in ev_missing["sla_alerts"]], ["ci_pending_stale"])
         self.assertTrue(ev_missing["needs_agent"])
@@ -799,7 +1003,7 @@ class StateMachineAndMergeGateTests(TestCase):
             pushed_at=t_45m_ago,
             reviews=[_review(state="APPROVED", body=marker_pass)],
         )
-        ev_queued_no_ts = scan.evaluate_pr(pr_queued_no_ts, now=NOW)
+        ev_queued_no_ts = _evaluate_pr(pr_queued_no_ts, now=NOW)
         self.assertEqual([a["kind"] for a in ev_queued_no_ts["sla_alerts"]], ["ci_pending_stale"])
         self.assertTrue(ev_queued_no_ts["needs_agent"])
 
@@ -810,20 +1014,20 @@ class StateMachineAndMergeGateTests(TestCase):
             pushed_at=t_8d_ago,
             reviews=[_review(state="APPROVED", body=marker_pass)],
         )
-        ev_fresh = scan.evaluate_pr(pr_fresh_queued, now=NOW)
+        ev_fresh = _evaluate_pr(pr_fresh_queued, now=NOW)
         self.assertEqual(ev_fresh["action"], "waiting_ci")
         self.assertEqual(ev_fresh["sla_alerts"], [])
         self.assertFalse(ev_fresh["needs_agent"])
 
-    def test_product_pr_requires_dash_approval_even_if_ci_green(self):
-        marker_wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->"
+    def test_product_pr_requires_maintainer_approval_even_if_ci_green(self):
+        marker_wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
         pr_waiting = _make_pr(
             from_fork=True,
             merge_state_status="CLEAN",
             reviews=[_review(state="COMMENTED", body=marker_wait)],
         )
-        ev_waiting = scan.evaluate_pr(pr_waiting, now=NOW)
-        self.assertEqual(ev_waiting["action"], "needs_dash")
+        ev_waiting = _evaluate_pr(pr_waiting, now=NOW)
+        self.assertEqual(ev_waiting["action"], "needs_maintainer")
         self.assertFalse(ev_waiting["needs_agent"])
         self.assertFalse(ev_waiting["merge_eligibility"]["eligible"])
 
@@ -835,11 +1039,11 @@ class StateMachineAndMergeGateTests(TestCase):
                 _review(state="APPROVED", body="LGTM", submitted_at="2026-12-01T11:45:00Z"),
             ],
         )
-        ev_approved = scan.evaluate_pr(pr_approved, now=NOW)
+        ev_approved = _evaluate_pr(pr_approved, now=NOW)
         self.assertEqual(ev_approved["action"], "needs_post_approval_finalize")
         self.assertTrue(ev_approved["needs_agent"])
 
-    def test_final_review_requires_new_approval_after_needs_dash(self):
+    def test_final_review_requires_new_approval_after_needs_maintainer(self):
         cases = (
             ("2026-12-01T11:20:00Z", "2026-12-01T11:30:00Z", False),
             ("2026-12-01T11:30:00Z", "2026-12-01T11:30:00Z", False),
@@ -848,25 +1052,25 @@ class StateMachineAndMergeGateTests(TestCase):
             ("2026-12-01T11:45:00Z", "2026-12-01T11:30:00Z", True),
         )
         for kind in ("bug", "product"):
-            marker = f"<!-- xdial-review head={SHA_A} base=main kind={kind} verdict=needs_dash -->"
+            marker = f"<!-- xdial-review head={SHA_A} base=main kind={kind} verdict=needs_maintainer -->"
             for approved_at, escalated_at, authorized in cases:
                 with self.subTest(kind=kind, approved_at=approved_at, escalated_at=escalated_at):
-                    result = scan.evaluate_pr(
+                    result = _evaluate_pr(
                         _make_pr(reviews=[
                             _review(state="APPROVED", submitted_at=approved_at),
                             _review(state="COMMENTED", body=marker, submitted_at=escalated_at),
                         ]),
                         now=NOW,
                     )
-                    self.assertEqual(result["dash_approved_on_head"], authorized)
-                    expected_action = "needs_post_approval_finalize" if authorized else "needs_dash"
+                    self.assertEqual(result["maintainer_approved_on_head"], authorized)
+                    expected_action = "needs_post_approval_finalize" if authorized else "needs_maintainer"
                     self.assertEqual(result["action"], expected_action)
                     self.assertEqual(result["needs_agent"], authorized)
                     self.assertFalse(result["merge_eligibility"]["eligible"])
 
     def test_hold_label_and_unresolved_threads_and_non_main_base_block_merge(self):
         marker = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
-        ev_hold = scan.evaluate_pr(
+        ev_hold = _evaluate_pr(
             _make_pr(labels=["on-hold"], reviews=[_review(state="APPROVED", body=marker)]),
             now=NOW,
         )
@@ -874,7 +1078,7 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertFalse(ev_hold["needs_agent"])
         self.assertFalse(ev_hold["merge_eligibility"]["eligible"])
 
-        ev_threads = scan.evaluate_pr(
+        ev_threads = _evaluate_pr(
             _make_pr(unresolved_threads=1, reviews=[_review(state="APPROVED", body=marker)]),
             now=NOW,
         )
@@ -882,27 +1086,27 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertFalse(ev_threads["merge_eligibility"]["eligible"])
 
         marker_beta = f"<!-- xdial-review head={SHA_A} base=xdial-beta kind=bug verdict=pass -->"
-        ev_beta = scan.evaluate_pr(
+        ev_beta = _evaluate_pr(
             _make_pr(base_ref="xdial-beta", reviews=[_review(state="APPROVED", body=marker_beta)]),
             now=NOW,
         )
-        self.assertEqual(ev_beta["action"], "needs_dash")
+        self.assertEqual(ev_beta["action"], "needs_maintainer")
         self.assertFalse(ev_beta["merge_eligibility"]["eligible"])
 
-    def test_sla_alerts_trigger_after_48h_dash_and_7d_14d_author(self):
+    def test_sla_alerts_trigger_after_48h_maintainer_and_7d_14d_author(self):
         t_49h_ago = (NOW - timedelta(hours=49)).isoformat().replace("+00:00", "Z")
-        marker_dash = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->"
-        ev_dash = scan.evaluate_pr(
-            _make_pr(reviews=[_review(state="COMMENTED", body=marker_dash, submitted_at=t_49h_ago)]),
+        marker_maintainer = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
+        ev_maintainer = _evaluate_pr(
+            _make_pr(reviews=[_review(state="COMMENTED", body=marker_maintainer, submitted_at=t_49h_ago)]),
             now=NOW,
         )
-        self.assertEqual([a["kind"] for a in ev_dash["sla_alerts"]], ["dash_sla_48h"])
-        self.assertTrue(ev_dash["needs_agent"])
-        self.assertFalse(ev_dash["retryable"])
+        self.assertEqual([a["kind"] for a in ev_maintainer["sla_alerts"]], ["maintainer_sla_48h"])
+        self.assertTrue(ev_maintainer["needs_agent"])
+        self.assertFalse(ev_maintainer["retryable"])
 
         t_8d_ago = (NOW - timedelta(days=8)).isoformat().replace("+00:00", "Z")
         marker_cr = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=changes_requested -->"
-        ev_8d = scan.evaluate_pr(
+        ev_8d = _evaluate_pr(
             _make_pr(reviews=[_review(state="CHANGES_REQUESTED", body=marker_cr, submitted_at=t_8d_ago)]),
             now=NOW,
         )
@@ -911,7 +1115,7 @@ class StateMachineAndMergeGateTests(TestCase):
         self.assertFalse(ev_8d["retryable"])
 
         t_15d_ago = (NOW - timedelta(days=15)).isoformat().replace("+00:00", "Z")
-        ev_15d = scan.evaluate_pr(
+        ev_15d = _evaluate_pr(
             _make_pr(reviews=[_review(state="CHANGES_REQUESTED", body=marker_cr, submitted_at=t_15d_ago)]),
             now=NOW,
         )
@@ -927,7 +1131,7 @@ class StateMachineAndMergeGateTests(TestCase):
             checks=_all_ci_checks(pending_job="Go (lint + vet + test)", started_at="2026-12-01T11:55:00Z"),
             reviews=[_review(state="APPROVED", body=marker_pass)],
         )
-        ev = scan.evaluate_pr(
+        ev = _evaluate_pr(
             pr,
             action_required_runs=[
                 {"id": 45125351515, "name": "Claude PR Review", "created_at": "2026-11-23T06:37:26Z"}
@@ -961,7 +1165,7 @@ class WatchDispatcherTests(TestCase):
     def test_dedup_and_reuse_session_and_cleanup_closed(self):
         client, writer = _make_mock_client(2)
 
-        item_v1 = scan.evaluate_pr(_make_pr(number=72), now=NOW)
+        item_v1 = _evaluate_pr(_make_pr(number=72), now=NOW)
         self.assertTrue(item_v1["needs_agent"])
         report_v1 = {"scanned_at": NOW.isoformat(), "prs": [item_v1]}
 
@@ -980,7 +1184,7 @@ class WatchDispatcherTests(TestCase):
             self.assertEqual(r2["skipped"], 1)
 
             # New commit reuses the same session_id
-            item_v2 = scan.evaluate_pr(_make_pr(number=72, head_sha=SHA_B), now=NOW)
+            item_v2 = _evaluate_pr(_make_pr(number=72, head_sha=SHA_B), now=NOW)
             r3 = watch.process_report(
                 db,
                 client,
@@ -1001,8 +1205,8 @@ class WatchDispatcherTests(TestCase):
 
     def test_waiting_state_clears_fingerprint_and_resuming_redispatches_same_session(self):
         client, writer = _make_mock_client(3)
-        item_review = scan.evaluate_pr(_make_pr(number=72), now=NOW)
-        item_hold = scan.evaluate_pr(_make_pr(number=72, labels=["on-hold"]), now=NOW)
+        item_review = _evaluate_pr(_make_pr(number=72), now=NOW)
+        item_hold = _evaluate_pr(_make_pr(number=72, labels=["on-hold"]), now=NOW)
 
         with sqlite3.connect(":memory:") as db:
             r1 = watch.process_report(db, client, {"scanned_at": NOW.isoformat(), "prs": [item_review]}, ROOT)
@@ -1048,8 +1252,8 @@ class WatchDispatcherTests(TestCase):
             cindy_script.RpcError("TRANSPORT_CLOSED", "lost receipt"),
             {"target_session_id": "sess-72"},
         ]
-        item_review = scan.evaluate_pr(_make_pr(number=72), now=NOW)
-        item_hold = scan.evaluate_pr(_make_pr(number=72, labels=["on-hold"]), now=NOW)
+        item_review = _evaluate_pr(_make_pr(number=72), now=NOW)
+        item_hold = _evaluate_pr(_make_pr(number=72, labels=["on-hold"]), now=NOW)
 
         with sqlite3.connect(":memory:") as db:
             def process(item: dict, minutes: int) -> dict:
@@ -1067,7 +1271,7 @@ class WatchDispatcherTests(TestCase):
 
     def test_failed_retryable_dispatch_retries_with_cooldown_and_escalates_once(self):
         client, writer = _make_mock_client(4)
-        item_review = scan.evaluate_pr(_make_pr(number=72), now=NOW)
+        item_review = _evaluate_pr(_make_pr(number=72), now=NOW)
 
         with sqlite3.connect(":memory:") as db:
             # Attempt 1
@@ -1132,9 +1336,9 @@ class WatchDispatcherTests(TestCase):
     def test_non_retryable_sla_reminder_is_not_re_dispatched_after_cooldown(self):
         client, _ = _make_mock_client(1)
         t_49h_ago = (NOW - timedelta(hours=49)).isoformat().replace("+00:00", "Z")
-        marker_dash = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->"
-        item_sla = scan.evaluate_pr(
-            _make_pr(number=65, reviews=[_review(state="COMMENTED", body=marker_dash, submitted_at=t_49h_ago)]),
+        marker_maintainer = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
+        item_sla = _evaluate_pr(
+            _make_pr(number=65, reviews=[_review(state="COMMENTED", body=marker_maintainer, submitted_at=t_49h_ago)]),
             now=NOW,
         )
         self.assertTrue(item_sla["needs_agent"])
@@ -1228,7 +1432,7 @@ class WatchDispatcherTests(TestCase):
             self.assertEqual((ops / "rule.txt").read_text(encoding="utf-8"), "v2\n")
 
     def test_dispatch_prompt_includes_size_and_decision_briefing_requirements(self):
-        item = scan.evaluate_pr(_make_pr(number=65), now=NOW)
+        item = _evaluate_pr(_make_pr(number=65), now=NOW)
         prompt = watch.build_dispatch_prompt(item, ROOT)
         self.assertIn('"additions": 42', prompt)
         self.assertIn('"deletions": 7', prompt)
@@ -1303,6 +1507,42 @@ class CommitBoundSecurityTests(TestCase):
         with mock.patch.object(scan, "run_gh", side_effect=scan.CommandError("boom")):
             self.assertIsNone(scan.fetch_base_behind_by("xindong/XDial", base_sha=BASE_SHA, head_sha=SHA_A))
 
+    def test_sensitive_ci_rechecks_admin_membership_and_reviews_even_when_head_unchanged(self):
+        args = scan.build_parser().parse_args([
+            "--reviewer", "review-bot", "approve-fork-ci", "72", SHA_A, "--force-maintainer-approved",
+        ])
+        approval = _review(author="alice", state="APPROVED")
+        objection = _review(author="bob", state="CHANGES_REQUESTED")
+        admins = {"alice", "bob"}
+        for reviews, current_admins, allowed in [
+            ([approval], {"bob"}, False),
+            ([{**approval, "state": "DISMISSED"}], admins, False),
+            ([approval, objection], admins, False),
+            ([approval], admins, True),
+        ]:
+            with (
+                self.subTest(reviews=reviews, current_admins=current_admins),
+                mock.patch.object(scan, "load_local_config", return_value={}),
+                mock.patch.object(scan, "fetch_single_pr", side_effect=[
+                    _make_pr(reviews=[approval]), _make_pr(reviews=reviews),
+                ]),
+                mock.patch.object(scan, "fetch_maintainers", side_effect=[admins, current_admins]) as lookup,
+                mock.patch.object(scan, "fetch_commit_changed_files", return_value=(["scripts/build.sh"], False)),
+                mock.patch.object(scan, "fetch_action_required_runs", return_value={
+                    SHA_A: [{"head_sha": SHA_A, "id": 23}],
+                }),
+                mock.patch.object(scan, "run_gh") as run,
+                mock.patch.object(sys, "stdout", io.StringIO()),
+            ):
+                if allowed:
+                    scan.cmd_approve_fork_ci(args)
+                    run.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(scan.CommandError, "sensitive CI"):
+                        scan.cmd_approve_fork_ci(args)
+                    run.assert_not_called()
+                self.assertEqual(lookup.call_count, 2)
+
     def test_cmd_approve_fork_ci_aborts_if_pr_head_changes_during_validation(self):
         pr_v1 = _make_pr(number=88, author="alice", author_association="MEMBER", head_sha=SHA_A)
         pr_v2 = _make_pr(number=88, author="alice", author_association="MEMBER", head_sha=SHA_B)
@@ -1311,7 +1551,7 @@ class CommitBoundSecurityTests(TestCase):
             config=None,
             pr_number=88,
             head_sha=SHA_A,
-            force_dash_approved=False,
+            force_maintainer_approved=False,
             dry_run=False,
         )
         with (
@@ -1329,11 +1569,50 @@ class CommitBoundSecurityTests(TestCase):
         self.assertIn("head changed during validation", str(ctx.exception))
         mock_runs.assert_not_called()
 
+    def test_cmd_approve_fork_ci_rechecks_admin_approval_after_revocation(self):
+        sensitive = ["core/config/generator.go"]
+        approved = _make_pr(
+            number=89, author="alice", author_association="NONE", head_sha=SHA_A,
+            reviews=[_review(author="admin1", state="APPROVED", submitted_at="2026-12-01T11:30:00Z")],
+        )
+        revoked = _make_pr(
+            number=89, author="alice", author_association="NONE", head_sha=SHA_A,
+            reviews=[
+                _review(author="admin1", state="APPROVED", submitted_at="2026-12-01T11:30:00Z"),
+                _review(author="admin1", state="CHANGES_REQUESTED", submitted_at="2026-12-01T11:40:00Z"),
+            ],
+        )
+        args = argparse.Namespace(
+            repo="xindong/XDial", config=None, pr_number=89, head_sha=SHA_A,
+            force_maintainer_approved=True, dry_run=False, reviewer="review-bot",
+        )
+
+        def run(second_pr):
+            with (
+                mock.patch.object(scan, "load_local_config", return_value={}),
+                mock.patch.object(scan, "fetch_single_pr", side_effect=[approved, second_pr]),
+                mock.patch.object(scan, "fetch_maintainers", return_value={"admin1"}),
+                mock.patch.object(scan, "fetch_commit_changed_files", return_value=(sensitive, False)),
+                mock.patch.object(scan, "classify_fork_ci_safety", return_value=(False, ["sensitive"])),
+                mock.patch.object(scan, "fetch_action_required_runs", return_value={SHA_A: [
+                    {"id": 5, "name": "CI", "head_sha": SHA_A},
+                ]}) as mock_runs,
+                mock.patch.object(scan, "run_gh") as gh,
+            ):
+                return scan.cmd_approve_fork_ci(args), mock_runs, gh
+
+        with self.assertRaisesRegex(scan.CommandError, "sensitive CI requires explicit repository admin approval"):
+            run(revoked)
+        # Control: approval still standing -> the workflow run is approved.
+        code, _, gh = run(approved)
+        self.assertEqual(code, 0)
+        gh.assert_called_once()
+
 
 class UpgradedWorkflowContractTests(TestCase):
     def test_author_display_resolves_local_aliases_and_org_membership(self):
         pr_member = _make_pr(author="AliceDev", author_association="MEMBER")
-        ev_aliased = scan.evaluate_pr(
+        ev_aliased = _evaluate_pr(
             pr_member,
             author_aliases={"alicedev": "爱丽丝"},
             now=NOW,
@@ -1342,12 +1621,12 @@ class UpgradedWorkflowContractTests(TestCase):
         self.assertEqual(ev_aliased["author_display"], "爱丽丝 (@AliceDev, MEMBER)")
         self.assertTrue(ev_aliased["is_org_member"])
 
-        ev_unaliased = scan.evaluate_pr(pr_member, now=NOW)
+        ev_unaliased = _evaluate_pr(pr_member, now=NOW)
         self.assertIsNone(ev_unaliased["author_alias"])
         self.assertIn("组织成员 MEMBER", ev_unaliased["author_display"])
 
         pr_ext = _make_pr(author="stranger", author_association="NONE")
-        ev_ext = scan.evaluate_pr(pr_ext, external_pr_policy="review", now=NOW)
+        ev_ext = _evaluate_pr(pr_ext, external_pr_policy="review", now=NOW)
         self.assertFalse(ev_ext["is_org_member"])
         self.assertIn("外部账号 NONE", ev_ext["author_display"])
 
@@ -1360,19 +1639,19 @@ class UpgradedWorkflowContractTests(TestCase):
         )
 
         # Default hold policy -> zero-token external action, no LLM dispatch
-        ev_hold = scan.evaluate_pr(pr_ext, now=NOW)
+        ev_hold = _evaluate_pr(pr_ext, now=NOW)
         self.assertEqual(ev_hold["action"], "external_pr_hold")
         self.assertFalse(ev_hold["needs_agent"])
         self.assertTrue(ev_hold["needs_external_action"])
 
         # Close policy -> zero-token external close
-        ev_close = scan.evaluate_pr(pr_ext, external_pr_policy="close", now=NOW)
+        ev_close = _evaluate_pr(pr_ext, external_pr_policy="close", now=NOW)
         self.assertEqual(ev_close["action"], "external_pr_close")
         self.assertFalse(ev_close["needs_agent"])
         self.assertTrue(ev_close["needs_external_action"])
 
         # Trusted fork author bypasses external hold
-        ev_trusted = scan.evaluate_pr(pr_ext, trusted_fork_authors={"outsider"}, now=NOW)
+        ev_trusted = _evaluate_pr(pr_ext, trusted_fork_authors={"outsider"}, now=NOW)
         self.assertEqual(ev_trusted["action"], "needs_review")
         self.assertTrue(ev_trusted["needs_agent"])
         self.assertFalse(ev_trusted["needs_external_action"])
@@ -1388,7 +1667,7 @@ class UpgradedWorkflowContractTests(TestCase):
             from_fork=True,
             checks=[],
         )
-        ev_hold_with_stale_ci = scan.evaluate_pr(
+        ev_hold_with_stale_ci = _evaluate_pr(
             pr_ext_no_checks,
             action_required_runs=stale_action_req,
             now=NOW,
@@ -1405,7 +1684,7 @@ class UpgradedWorkflowContractTests(TestCase):
             labels=["review:external", "on-hold"],
             checks=[],
         )
-        ev_held = scan.evaluate_pr(
+        ev_held = _evaluate_pr(
             pr_held,
             action_required_runs=stale_action_req,
             now=NOW,
@@ -1415,7 +1694,7 @@ class UpgradedWorkflowContractTests(TestCase):
         self.assertFalse(ev_held["needs_agent"])
         self.assertFalse(ev_held["needs_external_action"])
 
-        # If Dash manually removes on-hold while review:external stays, it enters normal review
+        # If a maintainer manually removes on-hold while review:external stays, it enters normal review
         pr_resumed = _make_pr(
             number=90,
             author="outsider",
@@ -1423,13 +1702,13 @@ class UpgradedWorkflowContractTests(TestCase):
             from_fork=True,
             labels=["review:external"],
         )
-        ev_resumed = scan.evaluate_pr(pr_resumed, now=NOW)
+        ev_resumed = _evaluate_pr(pr_resumed, now=NOW)
         self.assertEqual(ev_resumed["action"], "needs_review")
         self.assertTrue(ev_resumed["needs_agent"])
 
     def test_watch_handles_external_pr_at_zero_tokens_without_session_dispatch(self):
         client, writer = _make_mock_client(0)
-        ext_item = scan.evaluate_pr(
+        ext_item = _evaluate_pr(
             _make_pr(number=90, author="outsider", author_association="NONE", from_fork=True),
             external_pr_policy="hold",
             now=NOW,
@@ -1453,26 +1732,26 @@ class UpgradedWorkflowContractTests(TestCase):
         self.assertEqual(handled_calls, [(90, SHA_A, "hold")])
         self.assertEqual(writer.getvalue().strip(), "")
 
-    def test_mergeable_unknown_churn_does_not_retrigger_needs_dash_sla_or_false_block(self):
+    def test_mergeable_unknown_churn_does_not_retrigger_needs_maintainer_sla_or_false_block(self):
         t_49h_ago = (NOW - timedelta(hours=49)).isoformat().replace("+00:00", "Z")
-        marker_dash = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->"
+        marker_maintainer = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
 
-        ev_unknown = scan.evaluate_pr(
+        ev_unknown = _evaluate_pr(
             _make_pr(
                 number=83,
                 mergeable="UNKNOWN",
                 merge_state_status="UNKNOWN",
-                reviews=[_review(state="COMMENTED", body=marker_dash, submitted_at=t_49h_ago)],
+                reviews=[_review(state="COMMENTED", body=marker_maintainer, submitted_at=t_49h_ago)],
             ),
             author_aliases={"colleague": "小明"},
             now=NOW,
         )
-        ev_mergeable = scan.evaluate_pr(
+        ev_mergeable = _evaluate_pr(
             _make_pr(
                 number=83,
                 mergeable="MERGEABLE",
                 merge_state_status="BLOCKED",
-                reviews=[_review(state="COMMENTED", body=marker_dash, submitted_at=t_49h_ago)],
+                reviews=[_review(state="COMMENTED", body=marker_maintainer, submitted_at=t_49h_ago)],
             ),
             author_aliases={"colleague": "小明"},
             now=NOW + timedelta(minutes=5),
@@ -1480,11 +1759,11 @@ class UpgradedWorkflowContractTests(TestCase):
         self.assertEqual(ev_unknown["fingerprint"], ev_mergeable["fingerprint"])
         self.assertFalse(ev_unknown["base_needs_agent"])
 
-        # Sibling PR also waiting on Dash is surfaced in lightweight SLA prompt
-        sibling = scan.evaluate_pr(
+        # Sibling PR also waiting on a maintainer is surfaced in lightweight SLA prompt
+        sibling = _evaluate_pr(
             _make_pr(
                 number=92,
-                reviews=[_review(state="COMMENTED", body=marker_dash, submitted_at=NOW.isoformat().replace("+00:00", "Z"))],
+                reviews=[_review(state="COMMENTED", body=marker_maintainer, submitted_at=NOW.isoformat().replace("+00:00", "Z"))],
             ),
             author_aliases={"colleague": "小明"},
             now=NOW,
@@ -1535,7 +1814,7 @@ class UpgradedWorkflowContractTests(TestCase):
 
         # Transient mergeable=UNKNOWN on an otherwise ready bug PR waits quietly instead of blocked_merge_gate
         marker_pass = f"<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
-        ev_wait_mergeable = scan.evaluate_pr(
+        ev_wait_mergeable = _evaluate_pr(
             _make_pr(
                 mergeable="UNKNOWN",
                 merge_state_status="UNKNOWN",
@@ -1548,7 +1827,7 @@ class UpgradedWorkflowContractTests(TestCase):
 
     def test_normal_dispatch_includes_unsent_sla_instructions_only_once(self):
         item = dict(
-            scan.evaluate_pr(_make_pr(number=83), now=NOW),
+            _evaluate_pr(_make_pr(number=83), now=NOW),
             action="blocked_ci_failed",
             needs_agent=True,
             base_needs_agent=True,
@@ -1568,7 +1847,7 @@ class UpgradedWorkflowContractTests(TestCase):
             json.loads(line)["params"]["message"] for line in writer.getvalue().splitlines()
         ]
         self.assertIn("blocked_ci_failed", first_message)
-        self.assertIn("请 Dash 决定继续等待还是关闭", first_message)
+        self.assertIn("请仓库管理员决定继续等待还是关闭", first_message)
         self.assertNotIn("author_sla_14d", second_message)
 
     def test_post_review_validates_newlines_markers_product_guard_and_syncs_labels(self):
@@ -1579,7 +1858,7 @@ class UpgradedWorkflowContractTests(TestCase):
                 head_sha=SHA_A,
                 base_ref="main",
                 kind="product",
-                verdict="needs_dash",
+                verdict="needs_maintainer",
             )
 
         # Strips duplicate trailing marker and appends exact verified marker
@@ -1588,16 +1867,16 @@ class UpgradedWorkflowContractTests(TestCase):
             head_sha=SHA_A,
             base_ref="main",
             kind="product",
-            verdict="needs_dash",
+            verdict="needs_maintainer",
         )
         lines = [line for line in assembled.splitlines() if line.strip()]
         self.assertEqual(len(lines), 2)
         self.assertEqual(
             lines[-1],
-            f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_dash -->",
+            f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->",
         )
 
-        # Product APPROVE without --dash-confirmed is rejected before touching GitHub
+        # Product APPROVE without --maintainer-confirmed is rejected before touching GitHub
         args_unconfirmed = argparse.Namespace(
             repo="xindong/XDial",
             pr_number=83,
@@ -1607,15 +1886,15 @@ class UpgradedWorkflowContractTests(TestCase):
             verdict="pass",
             body="批准合入",
             body_file=None,
-            dash_confirmed=False,
+            maintainer_confirmed=False,
             sync_labels=True,
             dry_run=False,
         )
         with self.assertRaises(scan.CommandError) as ctx:
             scan.cmd_post_review(args_unconfirmed)
-        self.assertIn("--dash-confirmed", str(ctx.exception))
+        self.assertIn("--maintainer-confirmed", str(ctx.exception))
 
-        # Product APPROVE with --dash-confirmed posts JSON via stdin and syncs review:* labels only
+        # Product APPROVE with --maintainer-confirmed posts JSON via stdin and syncs review:* labels only
         gh_calls: list[tuple[list[str], str | None]] = []
 
         def fake_run_gh(cmd: list[str], timeout: int = 90, *, stdin_text: str | None = None) -> str:
@@ -1623,33 +1902,39 @@ class UpgradedWorkflowContractTests(TestCase):
             if "pulls/83/reviews" in " ".join(cmd):
                 return json.dumps({"id": 999, "html_url": "https://github.com/xindong/XDial/pull/83#r999"})
             if "repos/xindong/XDial/labels?per_page=100" in " ".join(cmd):
-                return "review:product\nreview:approved\nreview:needs-dash\non-hold\n"
+                return "review:product\nreview:approved\nreview:needs-maintainer\non-hold\n"
             return "{}"
 
-        pr_live = _make_pr(number=83, head_sha=SHA_A, labels=["review:product", "review:needs-dash", "custom"])
+        pr_live = _make_pr(
+            number=83, head_sha=SHA_A, labels=["review:product", "review:needs-maintainer", "custom"],
+            reviews=[_review(author="alice", state="APPROVED")],
+        )
         args_confirmed = argparse.Namespace(
+            config=None, reviewer="review-bot",
             repo="xindong/XDial",
             pr_number=83,
             head_sha=SHA_A,
             event="APPROVE",
             kind="product",
             verdict="pass",
-            body="Dash 已确认批准。\n\n认可点：边界清晰。",
+            body="仓库管理员已确认批准。\n\n认可点：边界清晰。",
             body_file=None,
-            dash_confirmed=True,
+            maintainer_confirmed=True,
             sync_labels=True,
             dry_run=False,
         )
         stdout_buf = io.StringIO()
         with (
             mock.patch.object(scan, "fetch_single_pr", return_value=pr_live),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+            mock.patch.object(scan, "load_local_config", return_value={}),
             mock.patch.object(scan, "run_gh", side_effect=fake_run_gh),
             mock.patch.object(sys, "stdout", stdout_buf),
         ):
             rc = scan.cmd_post_review(args_confirmed)
         self.assertEqual(rc, 0)
         receipt = json.loads(stdout_buf.getvalue())
-        self.assertEqual(receipt["labels"], {"added": ["review:approved"], "removed": ["review:needs-dash"]})
+        self.assertEqual(receipt["labels"], {"added": ["review:approved"], "removed": ["review:needs-maintainer"]})
         review_payload = json.loads(gh_calls[0][1])
         self.assertEqual(review_payload["commit_id"], SHA_A)
         self.assertEqual(review_payload["event"], "APPROVE")
@@ -1662,12 +1947,12 @@ class UpgradedWorkflowContractTests(TestCase):
     def test_post_review_retries_label_sync_without_reposting_review(self):
         args = argparse.Namespace(
             repo="xindong/XDial", pr_number=83, head_sha=SHA_A, event="COMMENT",
-            kind="product", verdict="needs_dash", body="请 Dash 确认。", body_file=None,
-            dash_confirmed=False, sync_labels=True, dry_run=False,
+            kind="product", verdict="needs_maintainer", body="请仓库管理员确认。", body_file=None,
+            maintainer_confirmed=False, sync_labels=True, dry_run=False,
         )
         pr_live = _make_pr(number=83, head_sha=SHA_A)
         reviews = pr_live["reviews"]["nodes"]
-        labels_result = {"added": ["review:product", "review:needs-dash"], "removed": []}
+        labels_result = {"added": ["review:product", "review:needs-maintainer"], "removed": []}
 
         def publish_review(cmd, *, stdin_text):
             payload = json.loads(stdin_text)
@@ -1693,7 +1978,7 @@ class UpgradedWorkflowContractTests(TestCase):
         pr_member = _make_pr(number=83, author="colleague", author_association="MEMBER", from_fork=True)
         args = argparse.Namespace(
             repo="xindong/XDial",
-            reviewer="dashhuang",
+            reviewer="review-bot",
             config=None,
             pr_number=83,
             head_sha=SHA_A,
@@ -1720,7 +2005,7 @@ class UpgradedWorkflowContractTests(TestCase):
         stdout_buf = io.StringIO()
         args_ext = argparse.Namespace(
             repo="xindong/XDial",
-            reviewer="dashhuang",
+            reviewer="review-bot",
             config=None,
             pr_number=90,
             head_sha=SHA_A,
@@ -1729,6 +2014,7 @@ class UpgradedWorkflowContractTests(TestCase):
         )
         with (
             mock.patch.object(scan, "load_local_config", return_value={}),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
             mock.patch.object(scan, "fetch_single_pr", return_value=pr_ext),
             mock.patch.object(scan, "run_gh", side_effect=fake_run_gh),
             mock.patch.object(sys, "stdout", stdout_buf),
@@ -1744,7 +2030,7 @@ class UpgradedWorkflowContractTests(TestCase):
     def test_external_close_failure_stays_eligible_without_reposting_notice(self):
         pr_live = _make_pr(number=90, author="outsider", author_association="NONE", from_fork=True)
         args = argparse.Namespace(
-            repo="xindong/XDial", reviewer="dashhuang", config=None, pr_number=90,
+            repo="xindong/XDial", reviewer="review-bot", config=None, pr_number=90,
             head_sha=SHA_A, mode="close", dry_run=False,
         )
         gh_writes = []
@@ -1764,6 +2050,7 @@ class UpgradedWorkflowContractTests(TestCase):
 
         with (
             mock.patch.object(scan, "load_local_config", return_value={}),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
             mock.patch.object(scan, "fetch_single_pr", return_value=pr_live),
             mock.patch.object(scan, "ensure_labels_exist"),
             mock.patch.object(scan, "run_gh", side_effect=apply_write),
@@ -1771,7 +2058,7 @@ class UpgradedWorkflowContractTests(TestCase):
         ):
             with self.assertRaisesRegex(scan.CommandError, "temporary close failure"):
                 scan.cmd_handle_external(args)
-            evaluated = scan.evaluate_pr(pr_live, external_pr_policy="close", now=NOW)
+            evaluated = _evaluate_pr(pr_live, external_pr_policy="close", now=NOW)
             self.assertEqual(evaluated["action"], "external_pr_close")
             self.assertFalse(evaluated["needs_agent"])
             self.assertEqual(scan.cmd_handle_external(args), 0)

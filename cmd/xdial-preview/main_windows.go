@@ -165,7 +165,11 @@ func run(diag bool) error {
 	if diag {
 		fmt.Printf("PREVIEW_READY %s\n", status)
 	}
-	ui, err := start(job, filepath.Join(app, "xdial-desktop.exe"), "--pipe", instance, "--server-sid", identity.UserSID, "--configuration", filepath.Join(root, "configuration"), "ui")
+	args := []string{"--pipe", instance, "--server-sid", identity.UserSID, "--configuration", filepath.Join(root, "configuration")}
+	if diag {
+		args = append(args, "--preview-exit-on-close")
+	}
+	ui, err := start(job, filepath.Join(app, "xdial-desktop.exe"), append(args, "ui")...)
 	if err != nil {
 		return err
 	}

@@ -64,18 +64,19 @@ func (e *dynamicMTUEndpoint) SetMTU(mtu uint32) uint32 {
 }
 
 type VPNBridge struct {
-	s            *stack.Stack
-	ep           *dynamicMTUEndpoint
-	addr         netip.Addr
-	releaseIn    func(*proto.Payload)
-	mtuWatchMu   sync.Mutex
-	stopMTUWatch func()
-	closed       bool
-	upPackets    atomic.Uint64
-	upBytes      atomic.Uint64
-	downPackets  atomic.Uint64
-	downBytes    atomic.Uint64
-	inboundAudit *inboundTCPAudit
+	packetAllowed func([]byte, bool) bool
+	s             *stack.Stack
+	ep            *dynamicMTUEndpoint
+	addr          netip.Addr
+	releaseIn     func(*proto.Payload)
+	mtuWatchMu    sync.Mutex
+	stopMTUWatch  func()
+	closed        bool
+	upPackets     atomic.Uint64
+	upBytes       atomic.Uint64
+	downPackets   atomic.Uint64
+	downBytes     atomic.Uint64
+	inboundAudit  *inboundTCPAudit
 }
 
 type VPNBridgeStats struct {
@@ -206,6 +207,13 @@ func configureBridgeTCP(s *stack.Stack) error {
 // Start bridges sslcon packet channels ↔ gVisor netstack and subscribes to
 // dynamic MTU updates from the AnyConnect session when supported.
 func (b *VPNBridge) Start(cSess *session.ConnSession) {
+	b.StartFiltered(cSess, nil)
+}
+
+// StartFiltered enforces an optional platform capture boundary on the final
+// VPN packets in both directions, including destinations resolved after routing.
+func (b *VPNBridge) StartFiltered(cSess *session.ConnSession, allowed func(packet []byte, inbound bool) bool) {
+	b.packetAllowed = allowed
 	if subscriber, ok := any(cSess).(anyConnectMTUSubscriber); ok {
 		reader, _ := any(cSess).(anyConnectEffectiveMTUReader)
 		b.attachMTUWatcher(subscriber, reader)
@@ -295,7 +303,7 @@ func (b *VPNBridge) vpnToStack(cSess *session.ConnSession) {
 			if pl == nil {
 				continue
 			}
-			if pl.Type != 0x00 || len(pl.Data) == 0 {
+			if pl.Type != 0x00 || len(pl.Data) == 0 || (b.packetAllowed != nil && !b.packetAllowed(pl.Data, true)) {
 				b.releaseIn(pl)
 				continue
 			}
@@ -328,6 +336,9 @@ func (b *VPNBridge) stackToVPN(cSess *session.ConnSession) {
 		data := make([]byte, sz, sz+8)
 		copy(data, view.AsSlice())
 		pkt.DecRef()
+		if b.packetAllowed != nil && !b.packetAllowed(data, false) {
+			continue
+		}
 
 		pl := &proto.Payload{Type: 0x00, Data: data}
 		b.upPackets.Add(1)

@@ -45,6 +45,28 @@ func (c *anyConnectRuntimeCapability) cancelOwner() {
 	c.mu.Unlock()
 }
 
+// observeUnderlay records the latest Underlay snapshot and optional refreshed
+// AnyConnect dial config for platforms that do not run the epoch readiness API
+// (iOS / tvOS). A session established before the first observation was
+// established on that Underlay.
+func (c *anyConnectRuntimeCapability) observeUnderlay(underlay lineNetworkUnderlay, config *engine.VPNConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.observeUnderlayLocked(underlay, config)
+}
+
+func (c *anyConnectRuntimeCapability) observeUnderlayLocked(underlay lineNetworkUnderlay, config *engine.VPNConfig) {
+	if underlay.defaultInterface != "" {
+		c.networkUnderlay = underlay
+		if c.sessionInterface == "" && c.session != nil {
+			c.sessionInterface = underlay.defaultInterface
+		}
+	}
+	if config != nil {
+		c.config = *config
+	}
+}
+
 // observeNetwork records the epoch and its Underlay identity. A session
 // established before the first observation was established on that network.
 func (c *anyConnectRuntimeCapability) observeNetwork(epoch string, underlay lineNetworkUnderlay, config *engine.VPNConfig) {
@@ -54,17 +76,9 @@ func (c *anyConnectRuntimeCapability) observeNetwork(epoch string, underlay line
 		c.networkEpoch = epoch
 		c.lastRecoveryError = nil
 	}
-	if underlay.defaultInterface != "" {
-		c.networkUnderlay = underlay
-		if c.sessionInterface == "" && c.session != nil {
-			c.sessionInterface = underlay.defaultInterface
-		}
-	}
+	c.observeUnderlayLocked(underlay, config)
 	if c.sessionEpoch == "" && c.session != nil {
 		c.sessionEpoch = epoch
-	}
-	if config != nil {
-		c.config = *config
 	}
 }
 
@@ -80,7 +94,7 @@ func (c *anyConnectRuntimeCapability) observeNetwork(epoch string, underlay line
 // transient failure forces a reconnect. So is an interface that kept its name
 // and index but changed address: the snapshot cannot tell, the probe can.
 func (c *anyConnectRuntimeCapability) transportCarrierGoneLocked() bool {
-	return c.networkManaged && c.session != nil &&
+	return c.session != nil &&
 		c.sessionInterface != "" && c.networkUnderlay.interfaces != nil &&
 		!c.networkUnderlay.interfaces[c.sessionInterface]
 }
@@ -89,6 +103,11 @@ func (c *anyConnectRuntimeCapability) transportCarrierGoneLocked() bool {
 // session's age on the current network is unknown. It only has to expose a
 // session left over from an earlier network, so it stays short.
 var anyConnectStaleProbeBudget = 2 * time.Second
+
+// anyConnectSwitchProbeBudget bounds the first prepared-switch AnyConnect
+// outbound probe so a half-open session left over from an earlier network
+// leaves time inside the switch deadline to re-establish and retry once.
+var anyConnectSwitchProbeBudget = 3 * time.Second
 
 // readinessProbeBudget bounds the probe that decides whether the session must
 // be re-established. A session established on this epoch was just
@@ -104,6 +123,34 @@ func (c *anyConnectRuntimeCapability) readinessProbeBudget(epoch string) time.Du
 	budget := anyConnectStaleProbeBudget
 	if c.session != nil && epoch != "" && c.sessionEpoch == epoch && c.sessionConnectTime/2 > budget {
 		budget = c.sessionConnectTime / 2
+	}
+	return budget
+}
+
+// switchProbeBudget splits a prepared-switch probe deadline so a stale
+// AnyConnect session fails fast enough to recover and retry once, while small
+// caller deadlines are not fragmented.
+func (c *anyConnectRuntimeCapability) switchProbeBudget(remaining time.Duration) time.Duration {
+	if remaining <= anyConnectStaleProbeBudget {
+		return 0
+	}
+	c.mu.Lock()
+	connectHalf := c.sessionConnectTime / 2
+	c.mu.Unlock()
+	budget := anyConnectSwitchProbeBudget
+	limit := remaining / 3
+	if budget > limit && limit >= anyConnectStaleProbeBudget {
+		budget = limit
+	}
+	if connectHalf > budget {
+		budget = connectHalf
+		slowLimit := remaining * 2 / 3
+		if budget > slowLimit {
+			budget = slowLimit
+		}
+	}
+	if budget >= remaining {
+		return 0
 	}
 	return budget
 }
@@ -142,10 +189,7 @@ func (c *anyConnectRuntimeCapability) ensureTransport(ctx context.Context, force
 			c.mu.Unlock()
 			return nil
 		}
-		work = &anyConnectRecovery{done: make(chan struct{}), settled: make(chan struct{})}
-		c.lastRecoverySettled = work.settled
-		c.recovery = work
-		go c.runRecovery(work)
+		work = c.startRecoveryLocked()
 	}
 	c.mu.Unlock()
 	select {
@@ -154,6 +198,14 @@ func (c *anyConnectRuntimeCapability) ensureTransport(ctx context.Context, force
 	case <-work.done:
 		return work.err
 	}
+}
+
+func (c *anyConnectRuntimeCapability) startRecoveryLocked() *anyConnectRecovery {
+	work := &anyConnectRecovery{done: make(chan struct{}), settled: make(chan struct{})}
+	c.lastRecoverySettled = work.settled
+	c.recovery = work
+	go c.runRecovery(work)
+	return work
 }
 
 func (c *anyConnectRuntimeCapability) runRecovery(work *anyConnectRecovery) {

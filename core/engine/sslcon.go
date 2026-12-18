@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -151,14 +152,21 @@ func NewVPNClientWithSocketControl(control func(int) error) *VPNClient {
 }
 
 func (c *VPNClient) Connect(cfg VPNConfig) (*VPNInfo, error) {
+	return c.ConnectContext(context.Background(), cfg)
+}
+
+func (c *VPNClient) ConnectContext(ctx context.Context, cfg VPNConfig) (*VPNInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c.clearSessionTokenLocked()
 	if err := c.prepareConnectLocked(cfg); err != nil {
 		return nil, err
 	}
-	return c.connectFullLocked(sessionIdentityForConfig(cfg))
+	return c.connectFullLocked(ctx, sessionIdentityForConfig(cfg))
 }
 
 // Reconnect performs a two-level recovery for the same AnyConnect identity:
@@ -186,7 +194,7 @@ func (c *VPNClient) Reconnect(cfg VPNConfig) (*VPNInfo, error) {
 		return nil, err
 	}
 	if !canHotReconnect {
-		return c.connectFullLocked(wantIdentity)
+		return c.connectFullLocked(context.Background(), wantIdentity)
 	}
 
 	reconnectFn := c.reconnectFunc
@@ -196,7 +204,7 @@ func (c *VPNClient) Reconnect(cfg VPNConfig) (*VPNInfo, error) {
 	if err := reconnectFn(); err != nil {
 		if isAnyConnectSessionCookieRejected(err) {
 			c.clearSessionTokenLocked()
-			return c.connectFullLocked(wantIdentity)
+			return c.connectFullLocked(context.Background(), wantIdentity)
 		}
 		return nil, fmt.Errorf("AnyConnect reconnect: %w", err)
 	}
@@ -234,12 +242,20 @@ func (c *VPNClient) prepareConnectLocked(cfg VPNConfig) error {
 	return nil
 }
 
-func (c *VPNClient) connectFullLocked(identity vpnSessionIdentity) (*VPNInfo, error) {
+func (c *VPNClient) connectFullLocked(ctx context.Context, identity vpnSessionIdentity) (*VPNInfo, error) {
 	connectFn := c.connectFunc
 	if connectFn == nil {
-		connectFn = rpc.Connect
+		connectFn = func() error { return rpc.ConnectContext(ctx) }
 	}
-	if err := connectFn(); err != nil {
+	err := connectFn()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err == nil {
+			c.closeTransportLocked()
+		}
+		c.clearSessionTokenLocked()
+		return nil, ctxErr
+	}
+	if err != nil {
 		c.clearSessionTokenLocked()
 		return nil, fmt.Errorf("AnyConnect connect: %w", err)
 	}

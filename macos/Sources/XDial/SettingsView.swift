@@ -17,10 +17,15 @@ struct SettingsReorderItem: Codable, Equatable {
         guard let data = try? JSONEncoder().encode(self) else {
             return NSItemProvider()
         }
-        return NSItemProvider(
-            item: data as NSData,
-            typeIdentifier: UTType.xdialSettingsEntry.identifier
-        )
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(
+            forTypeIdentifier: UTType.xdialSettingsEntry.identifier,
+            visibility: .ownProcess
+        ) { completion in
+            completion(data, nil)
+            return nil
+        }
+        return provider
     }
 }
 
@@ -107,8 +112,16 @@ private struct SettingsReorderListDropDelegate: DropDelegate {
     let draggedItem: SwiftUI.Binding<SettingsReorderItem?>
     let onDrop: () -> Void
 
+    func validateDrop(info: DropInfo) -> Bool {
+        draggedItem.wrappedValue != nil
+            && info.hasItemsConforming(to: [UTType.xdialSettingsEntry])
+    }
+
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        guard validateDrop(info: info) else {
+            return DropProposal(operation: .forbidden)
+        }
+        return DropProposal(operation: .move)
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -120,6 +133,118 @@ private struct SettingsReorderListDropDelegate: DropDelegate {
         }
         onDrop()
         return true
+    }
+}
+
+@MainActor
+private final class SettingsReorderDragCoordinator: ObservableObject {
+    private static let pollInterval: TimeInterval = 0.1
+
+    private var watchdog = SettingsReorderDragWatchdog()
+    private var startedAt: TimeInterval = 0
+    private var timer: Timer?
+
+    func sync(
+        draggedItem: SettingsReorderItem?,
+        onFinalize: @escaping () -> Void
+    ) {
+        guard draggedItem != nil else {
+            cancel()
+            return
+        }
+        cancel()
+        let mousePressed = Self.isPrimaryMouseButtonPressed()
+        let sessionID = watchdog.beginDrag(mousePressed: mousePressed)
+        startedAt = ProcessInfo.processInfo.systemUptime
+
+        // AppKit runs the drag session in NSEventTrackingRunLoopMode. Scheduling
+        // on .default defers execution until the drag loop exits, cleaning up
+        // cancelled or out-of-bounds drags where performDrop never fires.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.checkDragEnded(
+                    sessionID: sessionID,
+                    onFinalize: onFinalize
+                )
+            }
+        }
+        let timer = Timer(
+            timeInterval: Self.pollInterval,
+            repeats: true
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.checkDragEnded(
+                    sessionID: sessionID,
+                    onFinalize: onFinalize
+                )
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .default)
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+        watchdog.clear()
+    }
+
+    private func checkDragEnded(
+        sessionID: UUID,
+        onFinalize: @escaping () -> Void
+    ) {
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        let shouldFinalize = watchdog.shouldFinalizeOnDefaultRunLoopTick(
+            sessionID: sessionID,
+            mousePressed: Self.isPrimaryMouseButtonPressed(),
+            elapsedSinceStart: elapsed
+        )
+        guard shouldFinalize else { return }
+        timer?.invalidate()
+        timer = nil
+        onFinalize()
+    }
+
+    private static func isPrimaryMouseButtonPressed() -> Bool {
+        (NSEvent.pressedMouseButtons & 1) != 0
+    }
+}
+
+private struct SettingsReorderDropAreaModifier: ViewModifier {
+    let draggedItem: SwiftUI.Binding<SettingsReorderItem?>
+    let onDrop: () -> Void
+    let onCancel: () -> Void
+
+    @StateObject private var coordinator = SettingsReorderDragCoordinator()
+
+    func body(content: Content) -> some View {
+        content
+            .onDrop(
+                of: [UTType.xdialSettingsEntry],
+                delegate: SettingsReorderListDropDelegate(
+                    draggedItem: draggedItem,
+                    onDrop: onDrop
+                )
+            )
+            .onChange(of: draggedItem.wrappedValue) { _, newValue in
+                coordinator.sync(draggedItem: newValue) {
+                    cancelIfStillDragging()
+                }
+            }
+            .onDisappear {
+                coordinator.cancel()
+                cancelIfStillDragging()
+            }
+    }
+
+    private func cancelIfStillDragging() {
+        guard draggedItem.wrappedValue != nil else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            draggedItem.wrappedValue = nil
+        }
+        onCancel()
     }
 }
 
@@ -142,15 +267,14 @@ extension View {
 
     func settingsReorderDropArea(
         draggedItem: SwiftUI.Binding<SettingsReorderItem?>,
-        onDrop: @escaping () -> Void = {}
+        onDrop: @escaping () -> Void = {},
+        onCancel: @escaping () -> Void = {}
     ) -> some View {
-        self.onDrop(
-            of: [UTType.xdialSettingsEntry],
-            delegate: SettingsReorderListDropDelegate(
-                draggedItem: draggedItem,
-                onDrop: onDrop
-            )
-        )
+        modifier(SettingsReorderDropAreaModifier(
+            draggedItem: draggedItem,
+            onDrop: onDrop,
+            onCancel: onCancel
+        ))
     }
 }
 

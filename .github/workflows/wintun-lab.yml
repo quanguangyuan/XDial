@@ -1,0 +1,80 @@
+name: Wintun isolated Windows lab
+on:
+  push:
+    branches: [cindy/windows-wintun]
+    paths:
+      - cmd/xdial-wintun/**
+      - patches/sslcon/**
+      - core/libbox/wintun_windows.go
+      - .github/workflows/wintun-lab.yml
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.event.repository.fork
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prepare workspace
+        shell: bash
+        run: |
+          set -eu
+          bash scripts/prepare-patched-go-mod.sh
+          bash scripts/prepare-patched-go-mod.sh --check
+          echo "GOWORK=$(cygpath -w "$PWD/build/patched-go/xdial.work")" >> "$GITHUB_ENV"
+      - name: Windows tests and executable
+        shell: bash
+        run: |
+          set -eu
+          export CGO_ENABLED=0
+          go test -trimpath -count=1 -timeout 120s -tags with_gvisor,with_utls ./cmd/xdial-wintun ./core/windowsdesktop ./core/windowsservice/... sslcon/auth
+          go version
+          commit=$(git rev-parse HEAD)
+          go build -buildvcs=false -trimpath -ldflags="-buildid= -X main.buildRevision=$commit" -tags with_gvisor,with_utls -o build/xdial-wintun.exe ./cmd/xdial-wintun
+          version=$(build/xdial-wintun.exe -version)
+          test "$version" = "XDial Wintun CLI $commit"
+          echo "$version"
+          go version -m build/xdial-wintun.exe | grep -E '^[[:space:]]+(mod|build)[[:space:]]'
+          sha256sum build/xdial-wintun.exe
+      - name: Edge loopback proxy and browser job membership
+        shell: bash
+        run: |
+          CGO_ENABLED=0 XDIAL_EDGE_LAB=temporary-host go test -trimpath -count=1 -v -timeout 60s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestAccountEdgeLoopbackWindows$'
+      - name: Offline CLI with a temporary DPAPI profile
+        shell: bash
+        run: |
+          CGO_ENABLED=0 XDIAL_WINTUN_OFFLINE_TEST=1 go test -trimpath -count=1 -v -timeout 60s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^(TestOfflineCLI|TestUplinkSocket)$'
+      - name: Wintun adapter, loopback gateway and cleanup
+        shell: pwsh
+        env:
+          XDIAL_WINTUN_LAB: temporary-host
+          CGO_ENABLED: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-DefaultRoutes {
+            @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ForEach-Object { "$($_.InterfaceIndex) $($_.NextHop) $($_.RouteMetric)" } | Sort-Object) -join ','
+          }
+          $before = Get-DefaultRoutes
+          go test -trimpath -count=1 -v -timeout 350s -tags with_gvisor,with_utls ./cmd/xdial-wintun -run '^TestWintunLab$'
+          $result = $LASTEXITCODE
+          if ((Get-DefaultRoutes) -ne $before) { throw 'Default routes changed' }
+          Write-Output 'Default IPv4 routes unchanged'
+          exit $result
+      - name: Verify per-user setup and removal
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS unavailable' }
+          }
+          ./cmd/xdial-wintun/installer/check.ps1 -Compiler $compiler

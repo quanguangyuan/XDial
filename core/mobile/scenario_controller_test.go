@@ -2,6 +2,8 @@ package mobile
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +125,88 @@ func TestIncompleteSelectedScenarioDoesNotBlockPicker(t *testing.T) {
 	}
 	if _, err = c.SelectScenario("good"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNetworkSurveyBounceScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, ssid string
+		at               int64
+		want             bool
+	}{
+		{"same network", "wifi:gw1", "Cafe", 601000, false},
+		{"unchanged after trim", "wifi:gw1", " Cafe ", 61000, false},
+		{"new access point name", "wifi:gw1", "Hotel", 61000, true},
+		{"different gateway", "wifi:gw2", "Cafe", 61000, true},
+		{"cellular", "cell:", "", 61000, true},
+		{"expired", "wifi:gw1", "Cafe", 601001, true},
+		{"unavailable path", "", "Hotel", 61000, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewScenarioController(testProfile, `{"CN":"office","*":"abroad"}`, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = c.SetConnected(true); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := c.CompleteNetworkSurvey(c.BeginSurvey(), "Cafe", "JP", "wifi:gw1", 1000)
+			if err != nil || c.state.Pending == nil {
+				t.Fatal(raw, err)
+			}
+			if strings.Contains(raw, "Cafe") || strings.Contains(raw, "gw1") {
+				t.Fatal("network identity leaked")
+			}
+			if err = c.Commit(c.state.Pending.Token, 1000); err != nil {
+				t.Fatal(err)
+			}
+			raw, err = c.CompleteNetworkSurvey(c.BeginSurvey(), tc.ssid, "CN", tc.path, tc.at)
+			if err != nil || (c.state.Pending != nil) != tc.want || c.state.Active != "abroad" {
+				t.Fatal(raw, err)
+			}
+			if tc.want && c.state.Pending.ScenarioID != "office" {
+				t.Fatal(raw)
+			}
+		})
+	}
+}
+
+func TestNetworkSurveyMatrix(t *testing.T) {
+	const profile = `{"lines":[{"id":"direct","type":"direct","enabled":true}],"scenarios":[{"id":"office","match_ssids":["Office"],"default_line_id":"direct"},{"id":"cn","default_line_id":"direct"},{"id":"hkmo","default_line_id":"direct"},{"id":"abroad","default_line_id":"direct"}],"active_scenario_id":"%s"}`
+	for _, start := range []string{"office", "cn", "hkmo", "abroad"} {
+		for _, live := range []bool{true, false} {
+			for _, tc := range []struct{ ssid, country, want string }{
+				{"Office", "CN", "office"}, {"Office", "JP", "office"}, {"", "CN", "cn"}, {"Cafe", "cn", "cn"},
+				{"Cafe", "HK", "hkmo"}, {"", "MO", "hkmo"}, {"", "JP", "abroad"}, {"Cafe", "US", "abroad"},
+				{"", "", ""}, {"Cafe", "", ""}, {"", "?", ""}, {"office", "CN", "cn"},
+			} {
+				c, err := NewScenarioController(fmt.Sprintf(profile, start), `{"CN":"cn","HK":"hkmo","MO":"hkmo","*":"abroad"}`, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = c.SetConnected(live); err != nil {
+					t.Fatal(err)
+				}
+				if c.NeedsCountrySurvey(tc.ssid) == (tc.ssid == "Office") {
+					t.Fatal(tc)
+				}
+				_, err = c.CompleteNetworkSurvey(c.BeginSurvey(), tc.ssid, tc.country, "wifi:gw", 1000)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p := c.state.Pending; p != nil {
+					if p.ScenarioID == start || c.Commit(p.Token, 1000) != nil {
+						t.Fatal(tc, c.Snapshot())
+					}
+				}
+				want := tc.want
+				if want == "" {
+					want = start
+				}
+				if c.state.Selected != want || live && c.state.Active != want {
+					t.Fatal(start, live, tc, c.Snapshot())
+				}
+			}
+		}
 	}
 }

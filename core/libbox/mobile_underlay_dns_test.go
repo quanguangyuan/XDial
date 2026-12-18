@@ -280,3 +280,43 @@ func TestMobileUnderlayDNSIsolatesAddressAndAuxiliaryRecordPools(t *testing.T) {
 		t.Fatalf("A timeout = %v, want %v", seenAddressTimeout, mobileUnderlayAddressTimeout)
 	}
 }
+
+func TestAndroidDirectCapturedDNSFamilies(t *testing.T) {
+	v4 := netip.MustParsePrefix("192.0.2.7/24")
+	link := netip.MustParsePrefix("fe80::7/64")
+	ula := netip.MustParsePrefix("fd12::7/64")
+	global := netip.MustParsePrefix("2001:db8::7/64")
+	for _, tc := range []struct {
+		name                   string
+		addresses              []netip.Prefix
+		qtype                  uint16
+		wantCalls, wantRecords int
+	}{
+		{"IPv4 and link-local", []netip.Prefix{v4, link}, mDNS.TypeAAAA, 0, 0},
+		{"IPv4 A", []netip.Prefix{v4}, mDNS.TypeA, 1, 1},
+		{"dual stack", []netip.Prefix{v4, global}, mDNS.TypeAAAA, 1, 2},
+		{"IPv6 only", []netip.Prefix{global}, mDNS.TypeAAAA, 1, 2},
+		{"unknown", nil, mDNS.TypeAAAA, 1, 2},
+		{"IPv4 with ULA", []netip.Prefix{v4, ula}, mDNS.TypeAAAA, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := new(mDNS.Msg).SetQuestion("site.example.", tc.qtype)
+			fallback := newFakeMobileDNSTransport("xdial-public-dns")
+			fallback.response = new(mDNS.Msg).SetReply(req)
+			h := mDNS.RR_Header{Name: req.Question[0].Name, Rrtype: tc.qtype, Class: mDNS.ClassINET, Ttl: 60}
+			if tc.qtype == mDNS.TypeA {
+				fallback.response.Answer = []mDNS.RR{&mDNS.A{Hdr: h, A: net.ParseIP("192.0.2.10")}}
+			} else {
+				fallback.response.Answer = []mDNS.RR{&mDNS.AAAA{Hdr: h, AAAA: net.ParseIP("2001:db8::10")}, &mDNS.AAAA{Hdr: h, AAAA: net.ParseIP("fd12::10")}}
+			}
+			tr := &mobileUnderlayDNSTransport{useCapturedDNS: true, fallback: fallback, interfaceIndex: func() int { return 7 }, interfaceAddresses: func() []netip.Prefix { return tc.addresses }}
+			resp, err := tr.Exchange(context.Background(), req)
+			if err != nil || resp.Id != req.Id || resp.Rcode != mDNS.RcodeSuccess || fallback.calls != tc.wantCalls || len(resp.Answer) != tc.wantRecords {
+				t.Fatalf("calls=%d response=%v err=%v", fallback.calls, resp, err)
+			}
+			if tc.qtype == mDNS.TypeAAAA && tc.wantRecords == 1 && !resp.Answer[0].(*mDNS.AAAA).AAAA.Equal(net.ParseIP("fd12::10")) {
+				t.Fatalf("lost ULA: %v", resp)
+			}
+		})
+	}
+}

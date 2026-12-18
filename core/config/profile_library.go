@@ -44,6 +44,8 @@ type profileLibrary struct {
 	// Android pre-library identities used the base directory without a source
 	// namespace. Keep that one encrypted-store namespace, never copy node keys.
 	LegacyIdentitySourceID string `json:"legacyIdentitySourceID,omitempty"`
+	// Stored with the encrypted library, never projected into a runtime profile.
+	SeedFetchRevision int `json:"seedFetchRevision,omitempty"`
 }
 
 func libraryJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }

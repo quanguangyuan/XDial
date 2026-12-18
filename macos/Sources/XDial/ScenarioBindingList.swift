@@ -12,7 +12,7 @@ struct ScenarioBindingList: View {
     }
 
     @State private var draggedItem: SettingsReorderItem?
-    @State private var hasMoved = false
+    @State private var provisionalOrder = SettingsReorderProvisionalOrder<RuleBinding>()
 
     var body: some View {
         // Bindings form the height of one expanded card. A second lazy layout
@@ -40,7 +40,8 @@ struct ScenarioBindingList: View {
         }
         .settingsReorderDropArea(
             draggedItem: $draggedItem,
-            onDrop: commitReorder
+            onDrop: commitReorder,
+            onCancel: cancelReorder
         )
     }
 
@@ -56,16 +57,24 @@ struct ScenarioBindingList: View {
               let target = bindings.firstIndex(where: {
                   $0.ruleSetID == targetID
               }) else { return false }
+        provisionalOrder.recordBeforeMove(current: bindings)
         let binding = bindings.remove(at: source)
         bindings.insert(binding, at: min(target, bindings.endIndex))
-        hasMoved = true
         return true
     }
 
     private func commitReorder() {
-        guard hasMoved else { return }
-        hasMoved = false
+        guard provisionalOrder.commit(current: bindings) else { return }
         onSave()
+    }
+
+    private func cancelReorder() {
+        guard let original = provisionalOrder.cancel() else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            bindings = original
+        }
     }
 
     private func position(of ruleSetID: String) -> Int {

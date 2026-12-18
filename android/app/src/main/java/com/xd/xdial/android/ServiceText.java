@@ -35,6 +35,8 @@ public final class ServiceText {
  private static String message(String value){
   switch(value){
    case "请先为此场景选择默认出口":return "Choose a default exit for this scenario first.";
+   case "请先登录当前场景的 VPN 账号":return "Sign in to the VPN account for this scenario first.";
+   case "请先登录目标场景的 VPN 账号，原连接继续使用":return "Sign in to the target VPN account. Your existing connection is still active.";
    case "未连接":return "Disconnected";
    case "正在启动":return "Starting";
    case "等待可用网络":return "Waiting for a network";
@@ -69,6 +71,7 @@ public final class ServiceText {
    case "正在判断网络地区":return "Checking network region";
    case "网络地区未查到，保留场景":return "Network region unknown. Keeping the current scenario.";
    case "准备配置失败":return "Profile preparation failed";
+   case "规则下载失败":return "Rule download failed";
    case "Tailscale 账号设置（未接管流量）":return "Tailscale account setup (traffic is not routed)";
    case "启动数据面失败":return "Could not start traffic routing";
    case "配置下载未完成，原配置保留":return "Profile download did not finish. Your previous profile was kept.";
@@ -77,7 +80,8 @@ public final class ServiceText {
    case "暂时无法读取账号状态":return "Account status is temporarily unavailable";
    case "出口连接超时":return "Exit connection timed out";
    case "正在验证出口连接":return "Verifying exit connection";
-   case "出口未就绪，请检查 Tailscale 登录、授权和节点状态":return "Exit not ready. Check Tailscale sign-in, authorization and node status.";
+   case "出口未就绪，请检查线路配置和授权":return "Exit not ready. Check the line configuration and authorization.";
+   case "网络已变化":return "Network changed.";
    case "请等待连接就绪后选择场景":return "Wait for the connection before choosing a scenario.";
    case "已连接 · 手动选择":return "Connected · manual selection";
    case "线路身份变化，正在重新连接":return "Line identity changed. Reconnecting.";

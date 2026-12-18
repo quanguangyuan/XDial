@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -46,7 +49,7 @@ func TestAndroidPreparationProtectsDNSAndRefusesFallback(t *testing.T) {
 	l.SetSocketProtector(protector)
 	l.SetNetworkInterfaces(`[{"name":"test0","index":7,"type":"wifi","facts":{"mtu":1500,"flags":17,"addresses":["192.0.2.10/24"]}}]`)
 	l.SetDefaultInterface("test0", 7)
-	_, err := l.PrepareAndroidConfig(androidRemoteProfile, `["192.0.2.53"]`, t.TempDir())
+	_, err := l.PrepareAndroidConfig(androidRemoteProfile, `["192.0.2.53"]`, t.TempDir(), nil)
 	if err == nil || strings.Contains(err.Error(), "example.invalid") {
 		t.Fatal("failed acquisition not sanitized")
 	}
@@ -59,7 +62,7 @@ func TestAndroidPreparationProtectsDNSAndRefusesFallback(t *testing.T) {
 	// An explicitly selected source must never be replaced with Direct.
 	raw := strings.Replace(androidRemoteProfile, `"format":"source"`, `"format":"source","fetch_line_id":"other"`, 1)
 	protector.fd = 0
-	if _, err = l.PrepareAndroidConfig(raw, `["192.0.2.53"]`, t.TempDir()); err == nil {
+	if _, err = l.PrepareAndroidConfig(raw, `["192.0.2.53"]`, t.TempDir(), nil); err == nil {
 		t.Fatal("unavailable acquisition Line accepted")
 	}
 	if protector.fd != 0 {
@@ -129,7 +132,7 @@ func TestAndroidStopRetiresPreparationBeforeReuse(t *testing.T) {
 	l.SetDefaultInterface("test0", 7)
 	done := make(chan error, 1)
 	go func() {
-		_, err := l.PrepareAndroidConfig(androidRemoteProfile, `["192.0.2.53"]`, t.TempDir())
+		_, err := l.PrepareAndroidConfig(androidRemoteProfile, `["192.0.2.53"]`, t.TempDir(), nil)
 		done <- err
 	}()
 	select {
@@ -162,5 +165,143 @@ func TestAndroidStopRetiresPreparationBeforeReuse(t *testing.T) {
 	}
 	if err := l.SetSocketProtector(&testSocketProtector{}); err != nil {
 		t.Fatal("retired preparation still owns capability")
+	}
+}
+
+func vpnScenarioWithRemoteRule() string {
+	raw := strings.Replace(androidVPNLookupProfile, `"scenarios":`, `"rule_sets":[{"id":"r","enabled":true,"type":"url","url":"https://rules.example.invalid/list","format":"source","fetch_line_id":"vpn"}],"scenarios":`, 1)
+	raw = strings.Replace(raw, `"default_line_id":"vpn"`, `"default_line_id":"vpn","bindings":[{"rule_set_id":"r","line_id":"vpn"}]`, 1)
+	return raw
+}
+
+func TestAndroidColdRuleUsesBoundVPNAndReleasesLease(t *testing.T) {
+	raw := vpnScenarioWithRemoteRule()
+	l := New(nil)
+	protector := &testSocketProtector{err: errors.New("unexpected direct fetch")}
+	if err := l.SetSocketProtector(protector); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	calls := 0
+	resolver := androidLookupFunc(func(host string, answer *AndroidServerAnswer) AndroidLookupCancel {
+		calls++
+		if host != "gateway.example.invalid" {
+			t.Fatal("resource DNS escaped the VPN")
+		}
+		answer.Failure(false)
+		return nil
+	})
+	for i := 1; i <= 2; i++ {
+		result := l.PrepareAndroidConfigResult(raw, `["192.0.2.53"]`, root, resolver)
+		if !result.Retryable || !strings.Contains(result.Message, "no valid local copy") || calls != i || protector.fd != 0 || len(coldVPNLease) != 0 || l.startPreparing {
+			t.Fatalf("cold attempt %d: %+v calls=%d fd=%d", i, result, calls, protector.fd)
+		}
+	}
+	profile, err := config.ParseRuntimeProfile([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = materializeNERuleSets(profile, root, func(string, int64) ([]byte, error) {
+		return []byte(`{"version":3,"rules":[{"domain":["cached.invalid"]}]}`), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := l.PrepareAndroidConfigResult(raw, `["192.0.2.53"]`, root, resolver)
+	if result.Message != "" || calls != 2 || protector.fd != 0 {
+		t.Fatalf("warm rule attempted network: %s, calls=%d", result.Message, calls)
+	}
+}
+
+func TestAndroidColdRuleCancelStalledHandshake(t *testing.T) {
+	client := New(nil)
+	if err := client.SetSocketProtector(&testSocketProtector{}); err != nil {
+		t.Fatal(err)
+	}
+	stalled := make(chan struct{})
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		_, _ = io.Copy(io.Discard, request.Body)
+		close(stalled)
+		<-request.Context().Done()
+	}))
+	defer gateway.Close()
+	defer gateway.CloseClientConnections()
+	profile := strings.Replace(vpnScenarioWithRemoteRule(), `"https://gateway.example.invalid"`, `"`+gateway.URL+`","allow_insecure":true`, 1)
+	root := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.PrepareAndroidConfig(profile, `["192.0.2.53"]`, root, nil)
+		done <- err
+	}()
+	select {
+	case <-stalled:
+	case err := <-done:
+		t.Fatalf("preparation exited before authentication: %v", err)
+	case <-time.After(5 * time.Second):
+		client.CancelPreparation()
+		t.Fatal("gateway never received authentication")
+	}
+	client.CancelPreparation()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || client.startPreparing || len(coldVPNLease) != 0 {
+			t.Fatalf("preparation did not release the temporary VPN: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel did not interrupt authentication")
+	}
+}
+
+func TestAndroidColdRulePreservesOtherVPNIdentity(t *testing.T) {
+	profile, err := config.ParseRuntimeProfile([]byte(androidVPNLookupProfile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := New(nil)
+	if err = l.SetSocketProtector(&testSocketProtector{}); err != nil {
+		t.Fatal(err)
+	}
+	source := &anyConnectRuntimeCapability{}
+	host := &androidRuleSession{activeVPN: source, vpnIdentity: "another-identity"}
+	_, err = l.fetchAndroidRule(context.Background(), host, profile, "vpn", t.TempDir(), []string{"192.0.2.53"}, "https://rules.example.invalid/list", 1024)
+	if !errors.Is(err, config.ErrAndroidAcquisitionProtocolNeedsLease) || source.snapshot().stopped {
+		t.Fatalf("replaced committed VPN: %v", err)
+	}
+}
+
+func TestAndroidDefaultRuleStaysDirectOnVPNScenario(t *testing.T) {
+	raw := strings.Replace(vpnScenarioWithRemoteRule(), `,"fetch_line_id":"vpn"`, "", 1)
+	l := New(nil)
+	protector := &testSocketProtector{err: errors.New("direct denied")}
+	if err := l.SetSocketProtector(protector); err != nil {
+		t.Fatal(err)
+	}
+	l.SetNetworkInterfaces(`[{"name":"test0","index":7,"type":"wifi","facts":{"mtu":1500,"flags":17,"addresses":["192.0.2.10/24"]}}]`)
+	l.SetDefaultInterface("test0", 7)
+	resolver := androidLookupFunc(func(string, *AndroidServerAnswer) AndroidLookupCancel {
+		t.Fatal("Direct failure must not fall back to the scenario VPN")
+		return nil
+	})
+	if _, err := l.PrepareAndroidConfig(raw, `["192.0.2.53"]`, t.TempDir(), resolver); err == nil || protector.fd == 0 {
+		t.Fatalf("missing Direct attempt or unexpected success: %v", err)
+	}
+}
+
+func TestAndroidPreparationEntrypointsUseSameResolver(t *testing.T) {
+	l := New(nil)
+	if err := l.SetSocketProtector(&testSocketProtector{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	resolver := androidLookupFunc(func(_ string, answer *AndroidServerAnswer) AndroidLookupCancel {
+		calls++
+		answer.Failure(false)
+		return nil
+	})
+	raw, root := vpnScenarioWithRemoteRule(), t.TempDir()
+	const dns = `["192.0.2.53"]`
+	_, err := l.PrepareAndroidConfig(raw, dns, root, resolver)
+	result := l.PrepareAndroidConfigResult(raw, dns, root, resolver)
+	if err == nil || calls != 2 || result.Message != err.Error() {
+		t.Fatalf("inconsistent resolver or errors: calls=%d err=%v result=%v", calls, err, result.Message)
 	}
 }

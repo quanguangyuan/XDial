@@ -1068,6 +1068,10 @@ func activeSubscriptionOutbounds(
 	profile *config.Profile,
 	plan *config.ConnectionPlan,
 ) (map[string][]string, error) {
+	return subscriptionOutboundsForPlatform(profile, plan, config.PlatformTransparentProxy)
+}
+
+func subscriptionOutboundsForPlatform(profile *config.Profile, plan *config.ConnectionPlan, platform config.Platform) (map[string][]string, error) {
 	if profile == nil {
 		return nil, fmt.Errorf("active Subscription capability profile is missing")
 	}
@@ -1079,7 +1083,7 @@ func activeSubscriptionOutbounds(
 	conflictingRuntimeTags := make(map[string]bool)
 	for _, subscription := range config.BuildSubscriptionRuntimeCatalog(
 		profile,
-		config.PlatformTransparentProxy,
+		platform,
 	).Subscriptions {
 		subscriptionID := strings.TrimSpace(subscription.ID)
 		if subscriptionID == "" {
@@ -1515,6 +1519,14 @@ func materializeNERuleSetsWithRefreshEvents(
 	return materializeNERuleSetsWithFetchForRule(profile, basePath, func(*config.RuleSet) neRuleSetFetcher { return fetch }, progress)
 }
 
+// ruleLabel names a rule set the way the user sees it.
+func ruleLabel(rule *config.RuleSet) string {
+	if name := strings.TrimSpace(rule.Name); name != "" {
+		return name
+	}
+	return rule.ID
+}
+
 func materializeNERuleSetsWithFetchForRule(profile *config.Profile, basePath string, fetchForRule func(*config.RuleSet) neRuleSetFetcher, progress connectionPreparationSink) ([]pendingNERuleSetRefresh, error) {
 	scenario := profile.ActiveScenario()
 	if scenario == nil {
@@ -1604,7 +1616,7 @@ func materializeNERuleSetsWithFetchForRule(profile *config.Profile, basePath str
 					taskID,
 					"rule-set-unavailable",
 				)
-				return nil, redactedFailure{fmt.Sprintf("rule set %q is unavailable and has no valid local copy", rule.ID), errNERuleCacheMiss}
+				return nil, redactedFailure{fmt.Sprintf("rule set %q is unavailable and has no valid local copy", ruleLabel(rule)), errNERuleCacheMiss}
 			}
 			var fetchErr error
 			content, matchKind, fetchErr = loadOrFetchNERuleSet(
@@ -1632,7 +1644,7 @@ func materializeNERuleSetsWithFetchForRule(profile *config.Profile, basePath str
 					taskID,
 					"rule-set-unavailable",
 				)
-				return nil, redactedFailure{fmt.Sprintf("rule set %q is unavailable and has no valid local copy", rule.ID), fetchErr}
+				return nil, redactedFailure{fmt.Sprintf("rule set %q is unavailable and has no valid local copy", ruleLabel(rule)), fetchErr}
 			}
 		}
 		if cachedErr != nil && len(content) == 0 {
@@ -1641,7 +1653,7 @@ func materializeNERuleSetsWithFetchForRule(profile *config.Profile, basePath str
 				taskID,
 				"rule-set-unavailable",
 			)
-			return nil, fmt.Errorf("rule set %q is unavailable and has no valid local copy", rule.ID)
+			return nil, fmt.Errorf("rule set %q is unavailable and has no valid local copy", ruleLabel(rule))
 		}
 		remaining -= int64(len(content))
 		rule.URL = "file://" + localPath
@@ -1733,6 +1745,14 @@ func validateNERuleSet(
 }
 
 func writeNERuleSetCache(localPath string, content []byte) error {
+	return storeNERuleSetCache(localPath, content, false)
+}
+
+// Serialize publication with the final bundled-copy check. A concurrent
+// refresh or user import always wins, regardless of which write began first.
+var ruleCachePublish sync.Mutex
+
+func storeNERuleSetCache(localPath string, content []byte, bundled bool) error {
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o700); err != nil {
 		return fmt.Errorf("prepare local rule-set directory: %w", err)
 	}
@@ -1756,6 +1776,17 @@ func writeNERuleSetCache(localPath string, content []byte) error {
 	}
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("store local rule set: %w", err)
+	}
+	if bundled {
+		stale := time.Now().Add(-2 * neRuleSetCacheFreshFor)
+		if err := os.Chtimes(tempPath, stale, stale); err != nil {
+			return err
+		}
+	}
+	ruleCachePublish.Lock()
+	defer ruleCachePublish.Unlock()
+	if bundled && !emptyRuleCache(localPath) {
+		return nil
 	}
 	if err := os.Rename(tempPath, localPath); err != nil {
 		return fmt.Errorf("store local rule set: %w", err)

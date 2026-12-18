@@ -605,9 +605,6 @@ func generateSingBox(
 	}
 	ruleSetResources := sbCollectRuleSets(profile, scenario, subTagMap, validTags)
 	neDirectResolverTag := mobileDirectDNSTag
-	if systemDNS != nil {
-		neDirectResolverTag = mobilePublicDNSTag
-	}
 	acceptanceScenarioRules, ordinaryScenarioRules := buildScenarioRouteRules(
 		profile,
 		scenario,
@@ -1410,9 +1407,6 @@ func buildNEDNS(
 		mobilePublicDNSTag: true,
 	}
 	directResolverTag := mobileDirectDNSTag
-	if useCapturedSystemDNS {
-		directResolverTag = mobilePublicDNSTag
-	}
 
 	var rules []map[string]interface{}
 	for _, endpointTag := range tailscaleTags {
@@ -1429,11 +1423,16 @@ func buildNEDNS(
 		seenResolver[resolverTag] = true
 		switch resolverTag {
 		case mobileDirectDNSTag:
-			servers = append(servers, map[string]interface{}{
+			direct := map[string]interface{}{
 				"type":     "xdial-underlay",
 				"tag":      mobileDirectDNSTag,
 				"fallback": mobilePublicDNSTag,
-			})
+			}
+			if useCapturedSystemDNS {
+				// Keep bootstrap DNS independent of Direct traffic's family filter.
+				direct["use_captured_dns"] = true
+			}
+			servers = append(servers, direct)
 		case transparentEnterpriseDNSTag:
 			servers = append(servers, map[string]interface{}{
 				"type": "xdial-anyconnect",

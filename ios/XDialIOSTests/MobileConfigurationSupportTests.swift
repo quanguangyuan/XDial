@@ -475,4 +475,31 @@ final class MobileConfigurationSupportTests: XCTestCase {
             XCTAssertThrowsError(try MobileSeed.decode(Data(mutated.utf8)), badHistory)
         }
     }
+
+    func testSystemOnDemandStatusTextDistinguishesDisconnectedPendingFromActivePending() {
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .pending, tunnelActiveOrBusy: false, isChinese: true),
+            "已开启（连接后生效）"
+        )
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .pending, tunnelActiveOrBusy: false, isChinese: false),
+            "On (active once connected)"
+        )
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .pending, tunnelActiveOrBusy: true, isChinese: true),
+            "等待系统接管"
+        )
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .pending, tunnelActiveOrBusy: true, isChinese: false),
+            "Waiting for system reconnect"
+        )
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .active, tunnelActiveOrBusy: false, isChinese: true),
+            "系统已启用"
+        )
+        XCTAssertEqual(
+            MobileDiagnosticsService.systemOnDemandStatusText(state: .disabled, tunnelActiveOrBusy: false, isChinese: true),
+            "未启用"
+        )
+    }
 }

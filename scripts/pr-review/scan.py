@@ -31,8 +31,7 @@ from typing import Any
 from urllib.parse import quote
 
 DEFAULT_REPO = "xindong/XDial"
-DEFAULT_REVIEWER = "dashhuang"
-DEFAULT_SKIP_AUTHORS = frozenset({"dashhuang"})
+LEGACY_LABEL = "review:needs-dash"
 
 RATE_LIMIT_EXIT = 3
 
@@ -40,9 +39,9 @@ HOLD_LABELS = frozenset({"on-hold", "hold", "do-not-merge"})
 
 MANAGED_LABELS: tuple[tuple[str, str, str], ...] = (
     ("review:bug", "0e8a16", "Auto-review classified as bug fix / maintenance"),
-    ("review:product", "fbca04", "Product or architecture boundary change; requires Dash approval"),
+    ("review:product", "fbca04", "Product or architecture boundary change; requires maintainer approval"),
     ("review:changes-requested", "d93f0b", "Waiting on PR author to fix review, CI, or conflicts"),
-    ("review:needs-dash", "5319e7", "Waiting on Dash confirmation or decision"),
+    ("review:needs-maintainer", "5319e7", "Waiting on maintainer confirmation or decision"),
     ("review:approved", "1d76db", "Review and authorization complete; ready once checks pass"),
     ("review:external", "cfd3d7", "Non-org external fork PR; internal-only repository policy applied"),
     ("on-hold", "6e7781", "Paused; automation must not merge while this label is present"),
@@ -53,7 +52,8 @@ MANAGED_REVIEW_LABEL_NAMES = frozenset(
         "review:bug",
         "review:product",
         "review:changes-requested",
-        "review:needs-dash",
+        "review:needs-maintainer",
+        LEGACY_LABEL,
         "review:approved",
     }
 )
@@ -73,7 +73,7 @@ CODEQL_WORKFLOW_NAMES = frozenset({"CodeQL", "CodeQL - Code Quality"})
 
 BOT_REVIEW_WAIT_SECONDS = 60 * 60
 CI_STUCK_SECONDS = 30 * 60
-DASH_SLA_SECONDS = 48 * 3600
+MAINTAINER_SLA_SECONDS = 48 * 3600
 AUTHOR_REMIND_SLA_SECONDS = 7 * 24 * 3600
 AUTHOR_ESCALATE_SLA_SECONDS = 14 * 24 * 3600
 
@@ -117,7 +117,7 @@ MARKER_RE = re.compile(
     r"head=(?P<head>[0-9a-f]{40})\s+"
     r"base=(?P<base>\S+)\s+"
     r"kind=(?P<kind>bug|product)\s+"
-    r"verdict=(?P<verdict>pass|changes_requested|needs_dash)\s*"
+    r"verdict=(?P<verdict>pass|changes_requested|needs_maintainer|needs_dash)\s*"
     r"-->$"
 )
 
@@ -186,7 +186,7 @@ isCrossRepository
 mergeable
 mergeStateStatus
 reviewDecision
-author { login }
+author { __typename login ... on User { id } }
 labels(first: 100) {
   pageInfo { hasNextPage endCursor }
   nodes { name }
@@ -206,7 +206,7 @@ reviews(first: 100) {
     body
     submittedAt
     authorAssociation
-    author { login }
+    author { __typename login ... on User { id } }
     commit { oid }
   }
 }
@@ -216,7 +216,7 @@ comments(first: 100) {
     createdAt
     updatedAt
     body
-    author { login }
+    author { __typename login ... on User { id } }
   }
 }
 commits(last: 1) {
@@ -319,7 +319,7 @@ query($owner: String!, $repo: String!, $number: Int!, $after: String!) {
           body
           submittedAt
           authorAssociation
-          author { login }
+          author { __typename login ... on User { id } }
           commit { oid }
         }
       }
@@ -338,7 +338,7 @@ query($owner: String!, $repo: String!, $number: Int!, $after: String!) {
           createdAt
           updatedAt
           body
-          author { login }
+          author { __typename login ... on User { id } }
         }
       }
     }
@@ -403,7 +403,7 @@ class ReviewMarker:
 def find_gh_binary() -> str:
     for candidate in (
         os.environ.get("XDIAL_GH_BIN"),
-        "/Users/dash/.local/bin/gh",
+        str(Path.home() / ".local/bin/gh"),
         shutil.which("gh"),
         "/opt/homebrew/bin/gh",
         "/usr/local/bin/gh",
@@ -522,7 +522,8 @@ def parse_review_marker(
     *,
     head_sha: str,
     base_ref: str,
-    reviewer: str = DEFAULT_REVIEWER,
+    reviewer: str,
+    escalation_only: bool = False,
 ) -> ReviewMarker | None:
     """Return the latest valid marker submitted by reviewer bound to head_sha & base_ref."""
     best: ReviewMarker | None = None
@@ -548,13 +549,18 @@ def parse_review_marker(
             continue
         if match.group("base") != base_ref:
             continue
+        verdict = match.group("verdict")
+        if verdict == "needs_dash":
+            verdict = "needs_maintainer"
+        if escalation_only and verdict != "needs_maintainer":
+            continue
         submitted_at = str(review.get("submittedAt") or "")
         if best is None or submitted_at >= best_ts:
             best = ReviewMarker(
                 head=match.group("head").lower(),
                 base=match.group("base"),
                 kind=match.group("kind"),
-                verdict=match.group("verdict"),
+                verdict=verdict,
                 review_state=state,
                 submitted_at=submitted_at,
             )
@@ -562,36 +568,149 @@ def parse_review_marker(
     return best
 
 
-def has_reviewer_approval_on_head(
-    reviews: list[dict[str, Any]],
-    *,
-    head_sha: str,
-    reviewer: str = DEFAULT_REVIEWER,
-    submitted_after: str | None = None,
-) -> tuple[bool, str | None]:
-    """Check whether the latest decisive review is APPROVED and, if required, newer than an escalation."""
-    latest_state: str | None = None
-    latest_ts: str | None = None
+def configured_reviewer(config: dict[str, Any], cli_reviewer: str | None) -> str:
+    reviewer = str(config.get("reviewer") or cli_reviewer or "").strip()
+    if not reviewer:
+        raise CommandError("configure the automation login via reviewer or --reviewer")
+    return reviewer
+
+
+def fetch_maintainers(repo: str) -> set[str]:
+    """Resolve effective repository admins, including inherited access, on every run."""
+    owner, name = repo.split("/", 1)
+    after = None
+    seen: set[str] = set()
+    admins: set[str] = set()
+    for _ in range(MAX_GRAPHQL_PAGES):
+        data = run_graphql(
+            """
+            query($owner: String!, $repo: String!, $after: String) {
+              repository(owner: $owner, name: $repo) {
+                collaborators(affiliation: ALL, first: 100, after: $after) {
+                  totalCount pageInfo { hasNextPage endCursor } edges { permission node { login } }
+                }
+              }
+            }
+            """,
+            {"owner": owner, "repo": name, "after": after},
+        )
+        conn = (data.get("repository") or {}).get("collaborators") or {}
+        for edge in conn.get("edges") or []:
+            login = str((edge.get("node") or {}).get("login") or "").strip().lower()
+            if not login or not edge.get("permission") or login in seen:
+                raise CommandError(f"invalid collaborator data for {repo}")
+            seen.add(login)
+            if edge["permission"] == "ADMIN":
+                admins.add(login)
+        info = conn.get("pageInfo") or {}
+        if info.get("hasNextPage") is False:
+            if admins and len(seen) == conn.get("totalCount"):
+                return admins
+            break
+        after = info.get("endCursor")
+        if not after:
+            break
+    raise CommandError(f"cannot establish complete repository admin list for {repo}")
+
+
+def author_decision_at(
+    pr: dict[str, Any], maintainers: set[str], reviewer: str, now: datetime,
+) -> str | None:
+    """Recognize only an explicit COMMENT review by this PR's current administrator author."""
+    actor = pr.get("author") or {}
+    login = (actor.get("login") or "").lower()
+    if actor.get("__typename") != "User" or not actor.get("id") or login not in maintainers:
+        return None
+    sha = (pr.get("headRefOid") or "").lower()
+    base = pr.get("baseRefName")
+    if not re.fullmatch(r"[a-f0-9]{40}", sha) or not base or "reviews" in detect_pr_truncation(pr):
+        return None
+    reviews = (pr.get("reviews") or {}).get("nodes") or []
+    handoff = parse_review_marker(reviews, head_sha=sha, base_ref=base, reviewer=reviewer, escalation_only=True)
+    after = parse_iso8601(handoff.submitted_at) if handoff else None
+    created = parse_iso8601(pr.get("createdAt"))
+    commits = (pr.get("commits") or {}).get("nodes") or []
+    commit = (commits[-1].get("commit") or {}) if commits else {}
+    pushed = parse_iso8601(commit.get("pushedDate") or commit.get("committedDate"))
+    if commit.get("oid") != sha or not pushed or not created or (handoff and not after):
+        return None
+    expected = f"<!-- xdial-maintainer-decision head={sha} base={base} decision=merge -->"
+    for review in reviews:
+        user = review.get("author") or {}
+        if (review.get("state") != "COMMENTED" or user.get("__typename") != "User"
+                or user.get("id") != actor["id"] or (user.get("login") or "").lower() != login
+                or (review.get("commit") or {}).get("oid") != sha):
+            continue
+        lines = (review.get("body") or "").strip().splitlines()
+        if not lines or lines[-1].strip() != expected:
+            continue
+        submitted = parse_iso8601(review.get("submittedAt"))
+        if submitted and max(created, pushed) <= submitted <= now and (not after or submitted > after):
+            return review["submittedAt"]
+    return None
+
+
+@dataclass(frozen=True)
+class MaintainerDecision:
+    approved_at: str | None = None
+    changes_requested_at: str | None = None
+    incomplete: bool = False
+
+    @property
+    def approved(self) -> bool:
+        return self.approved_at is not None
+
+
+def maintainer_decision(
+    pr: dict[str, Any], *, maintainers: set[str], reviewer: str, require_manual: bool = False,
+) -> MaintainerDecision:
+    """One admin can approve, but another admin's active objection takes precedence."""
+    author = ((pr.get("author") or {}).get("login") or "").lower()
+    head_sha = (pr.get("headRefOid") or "").lower()
+    base_ref = pr.get("baseRefName") or ""
+    reviews = (pr.get("reviews") or {}).get("nodes") or []
+    if not author or not head_sha or "reviews" in detect_pr_truncation(pr):
+        return MaintainerDecision(incomplete=True)
+    # Keep enforcing the hand-off even after the automation posts its final pass.
+    escalation = parse_review_marker(
+        reviews, head_sha=head_sha, base_ref=base_ref, reviewer=reviewer, escalation_only=True,
+    )
+    latest: dict[tuple[str, bool], tuple[datetime, str, str]] = {}
+    priority = {"APPROVED": 0, "DISMISSED": 1, "CHANGES_REQUESTED": 2}
     for review in reviews:
         state = str(review.get("state") or "").upper()
         if state not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             continue
-        author = ((review.get("author") or {}).get("login") or "").strip()
-        if author.lower() != reviewer.lower():
+        login = ((review.get("author") or {}).get("login") or "").strip().lower()
+        if login == author or login not in maintainers:
             continue
-        commit_oid = ((review.get("commit") or {}).get("oid") or "").strip().lower()
-        if commit_oid != head_sha.lower():
+        if ((review.get("commit") or {}).get("oid") or "").lower() != head_sha:
+            continue
+        # A shared login's automated pass must never override a personal objection.
+        auto_pass = state in ("APPROVED", "DISMISSED") and parse_review_marker(
+            [review], head_sha=head_sha, base_ref=base_ref, reviewer=reviewer,
+        ) is not None
+        if auto_pass and (require_manual or escalation):
             continue
         submitted_at = str(review.get("submittedAt") or "")
-        if latest_ts is None or submitted_at >= latest_ts:
-            latest_state = state
-            latest_ts = submitted_at
-    if submitted_after is not None:
-        escalation_time = parse_iso8601(submitted_after)
-        review_time = parse_iso8601(latest_ts)
-        if not escalation_time or not review_time or review_time <= escalation_time:
-            return False, None
-    return (latest_state == "APPROVED", latest_ts)
+        timestamp = parse_iso8601(submitted_at)
+        if timestamp is None:
+            return MaintainerDecision(incomplete=True)
+        key = login, auto_pass
+        previous = latest.get(key)
+        if previous is None or (timestamp, priority[state]) > (previous[0], priority[previous[1]]):
+            latest[key] = timestamp, state, submitted_at
+    objection = max((entry for entry in latest.values() if entry[1] == "CHANGES_REQUESTED"), default=None)
+    if objection:
+        return MaintainerDecision(changes_requested_at=objection[2])
+    approval = max((entry for entry in latest.values() if entry[1] == "APPROVED"), default=None)
+    if approval is None:
+        return MaintainerDecision()
+    if escalation:
+        since = parse_iso8601(escalation.submitted_at)
+        if since is None or approval[0] <= since:
+            return MaintainerDecision()
+    return MaintainerDecision(approved_at=approval[2])
 
 
 def extract_changed_paths(file_entries: list[dict[str, Any]]) -> list[str]:
@@ -914,7 +1033,7 @@ def _collect_eligible_reviewer_states(
     pr_author: str,
     head_sha: str,
     assume_reviewer_approved: bool = False,
-    reviewer: str = DEFAULT_REVIEWER,
+    reviewer: str,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return latest decisive review state per eligible reviewer (all commits, current head)."""
     latest_all: dict[str, tuple[str, str]] = {}
@@ -977,7 +1096,7 @@ def verify_admin_fork_codeql_rules(
     checks: dict[str, Any],
     base_behind_by: int | None = None,
     assume_reviewer_approved: bool = False,
-    reviewer: str = DEFAULT_REVIEWER,
+    reviewer: str,
 ) -> list[str]:
     """Verify every active base-branch rule so --admin can ONLY bypass missing fork CodeQL."""
     blockers: list[str] = []
@@ -1090,7 +1209,10 @@ def compute_merge_eligibility(
     unresolved_threads: int,
     checks: dict[str, Any],
     marker: ReviewMarker | None,
-    dash_approved_on_head: bool,
+    decision: MaintainerDecision,
+    requires_decision: bool,
+    author_decided: bool,
+    bots_settled: bool,
     reviews: list[dict[str, Any]] | None = None,
     head_sha: str = "",
     review_decision: str | None = None,
@@ -1098,7 +1220,7 @@ def compute_merge_eligibility(
     branch_rules: list[dict[str, Any]] | None = None,
     classic_branch_protection: bool | None = None,
     base_behind_by: int | None = None,
-    reviewer: str = DEFAULT_REVIEWER,
+    reviewer: str,
 ) -> dict[str, Any]:
     """Determine whether a PR can merge right now and whether narrow fork-CodeQL bypass applies."""
     blockers: list[str] = []
@@ -1107,7 +1229,7 @@ def compute_merge_eligibility(
         blockers.append(f"PR state is {pr_state}")
     if is_draft:
         blockers.append("PR is draft")
-    if author.lower() == reviewer.lower():
+    if author.lower() == reviewer.lower() and not author_decided:
         blockers.append("PR authored by reviewer")
     if base_ref != "main":
         blockers.append(f"base branch is {base_ref!r} (auto-merge only targets main)")
@@ -1129,16 +1251,27 @@ def compute_merge_eligibility(
             pending = checks["pending_required"] + checks["pending_other"]
             blockers.append("pending checks: " + ", ".join(pending))
 
-    if marker is None:
+    if decision.incomplete:
+        blockers.append("incomplete maintainer review data")
+    if decision.changes_requested_at:
+        blockers.append("active maintainer CHANGES_REQUESTED on current head")
+    if author_decided:
+        if not bots_settled:
+            blockers.append("waiting for bot reviews")
+        if review_decision not in (None, "APPROVED"):
+            blockers.append(f"GitHub reviewDecision={review_decision}")
+        if marker and marker.verdict == "changes_requested":
+            blockers.append("reviewer requested changes")
+    elif marker is None:
         blockers.append("missing valid xdial-review marker on current head")
     elif marker.verdict != "pass":
         blockers.append(f"review verdict is {marker.verdict}")
-    elif marker.kind == "product" and not dash_approved_on_head:
-        blockers.append("product PR lacks Dash APPROVED review on current head")
+    elif requires_decision and not decision.approved:
+        blockers.append("escalated PR lacks maintainer APPROVED review on current head")
 
     # Narrow fork-CodeQL exception:
     # Only when every substantive gate above passed, PR is from a fork, GitHub
-    # did not run default CodeQL on the fork PR, Dash has APPROVED this head,
+    # did not run default CodeQL on the fork PR, maintainer has APPROVED this head,
     # AND live branch rules + classic branch protection confirm no other rule is unsatisfied.
     merge_mode = "blocked"
     needs_approval_only = False
@@ -1146,14 +1279,14 @@ def compute_merge_eligibility(
         ms = merge_state_status.upper()
         if ms == "CLEAN":
             merge_mode = "normal"
-        elif ms == "BLOCKED":
+        elif ms == "BLOCKED" and not author_decided:
             if (
                 from_fork
                 and not checks["codeql_present"]
                 and not checks["codeql_failed"]
                 and not checks["codeql_pending"]
             ):
-                if dash_approved_on_head:
+                if decision.approved:
                     rule_blockers = verify_admin_fork_codeql_rules(
                         branch_rules=branch_rules,
                         classic_branch_protection=classic_branch_protection,
@@ -1213,7 +1346,7 @@ def evaluate_sla(
     anchor_time: datetime | None,
     checks: dict[str, Any],
     action_required_runs: list[dict[str, Any]],
-    needs_dash_label_present: bool = False,
+    needs_maintainer_label_present: bool = False,
 ) -> list[dict[str, Any]]:
     """Compute SLA flags for stalled PRs so no PR stalls silently."""
     alerts: list[dict[str, Any]] = []
@@ -1227,11 +1360,11 @@ def evaluate_sla(
             default=None,
             key=lambda d: d or now,
         )
-        if action == "needs_dash_ci_approval" and needs_dash_label_present:
-            if oldest and (now - oldest).total_seconds() >= DASH_SLA_SECONDS:
+        if action == "needs_maintainer_ci_approval" and needs_maintainer_label_present:
+            if oldest and (now - oldest).total_seconds() >= MAINTAINER_SLA_SECONDS:
                 alerts.append(
                     {
-                        "kind": "dash_sla_48h",
+                        "kind": "maintainer_sla_48h",
                         "age_hours": round((now - oldest).total_seconds() / 3600, 1),
                     }
                 )
@@ -1244,7 +1377,7 @@ def evaluate_sla(
             )
 
     if (
-        action in ("waiting_ci", "waiting_bots", "needs_dash")
+        action in ("waiting_ci", "waiting_bots", "needs_maintainer")
         and not action_required_runs
         and not checks["all_required_green"]
         and not checks["failed_checks"]
@@ -1266,8 +1399,8 @@ def evaluate_sla(
         return alerts
 
     age_sec = (now - anchor_time).total_seconds()
-    if action == "needs_dash" and age_sec >= DASH_SLA_SECONDS:
-        alerts.append({"kind": "dash_sla_48h", "age_hours": round(age_sec / 3600, 1)})
+    if action == "needs_maintainer" and age_sec >= MAINTAINER_SLA_SECONDS:
+        alerts.append({"kind": "maintainer_sla_48h", "age_hours": round(age_sec / 3600, 1)})
     elif action in ("waiting_author", "blocked_conflict", "blocked_ci_failed"):
         if age_sec >= AUTHOR_ESCALATE_SLA_SECONDS:
             alerts.append({"kind": "author_sla_14d", "age_hours": round(age_sec / 3600, 1)})
@@ -1289,7 +1422,8 @@ def evaluate_pr(
     branch_rules: list[dict[str, Any]] | None = None,
     classic_branch_protection: bool | None = None,
     base_behind_by: int | None = None,
-    reviewer: str = DEFAULT_REVIEWER,
+    reviewer: str,
+    maintainers: set[str],
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Evaluate a single open PR into a deterministic state, action, SLA, and fingerprint."""
@@ -1320,7 +1454,7 @@ def evaluate_pr(
     labels = {str(n["name"]) for n in ((pr.get("labels") or {}).get("nodes") or []) if n.get("name")}
     labels_lower = {lbl.lower() for lbl in labels}
     held = sorted(HOLD_LABELS.intersection(labels_lower))
-    needs_dash_label_present = "review:needs-dash" in labels_lower
+    needs_maintainer_label_present = bool({"review:needs-maintainer", LEGACY_LABEL} & labels_lower)
 
     truncated_fields = detect_pr_truncation(pr)
     threads = (pr.get("reviewThreads") or {}).get("nodes") or []
@@ -1328,12 +1462,19 @@ def evaluate_pr(
 
     reviews = (pr.get("reviews") or {}).get("nodes") or []
     marker = parse_review_marker(reviews, head_sha=head_sha, base_ref=base_ref, reviewer=reviewer)
-    dash_approved, dash_approved_at = has_reviewer_approval_on_head(
-        reviews,
-        head_sha=head_sha,
-        reviewer=reviewer,
-        submitted_after=marker.submitted_at if marker and marker.verdict == "needs_dash" else None,
+    escalation = parse_review_marker(
+        reviews, head_sha=head_sha, base_ref=base_ref, reviewer=reviewer, escalation_only=True,
     )
+    requires_decision = bool(escalation or (marker and marker.kind == "product"))
+    decision = maintainer_decision(
+        pr, maintainers=maintainers, reviewer=reviewer, require_manual=requires_decision,
+    )
+    # Merge-only consent never grants fork CI approval or an admin merge exception.
+    self_approval = author_decision_at(pr, maintainers, reviewer, now)
+    if decision.changes_requested_at or decision.incomplete:
+        self_approval = None
+    maintainer_approved = decision.approved or bool(self_approval)
+    maintainer_approved_at = self_approval or decision.approved_at
     checks = summarize_checks(pr)
     bots = summarize_bot_reviews(pr, head_sha)
     blocking_action_required = action_required_runs if checks["missing_required"] else []
@@ -1366,7 +1507,10 @@ def evaluate_pr(
         unresolved_threads=unresolved_threads,
         checks=checks,
         marker=marker,
-        dash_approved_on_head=dash_approved,
+        decision=decision,
+        requires_decision=requires_decision,
+        author_decided=bool(self_approval),
+        bots_settled=bots_settled,
         reviews=reviews,
         head_sha=head_sha,
         review_decision=review_decision,
@@ -1388,7 +1532,9 @@ def evaluate_pr(
         and not is_org_member
         and author.lower() not in trusted_lower
         and marker is None
-        and not dash_approved
+        and not maintainer_approved
+        and not decision.changes_requested_at
+        and not decision.incomplete
     )
 
     if is_draft:
@@ -1411,16 +1557,25 @@ def evaluate_pr(
             f"non-org external fork PR ({author}, association={author_association or 'NONE'}); "
             f"internal-only repository policy={policy}"
         )
+    elif decision.incomplete and marker is None:
+        action = "blocked_merge_gate"
+        needs_agent = True
+        reason = "incomplete maintainer review data"
+    elif decision.changes_requested_at:
+        action = "waiting_author"
+        needs_agent = False
+        reason = "maintainer requested changes on current head; waiting for author update"
+        anchor_time = parse_iso8601(decision.changes_requested_at) or anchor_time
     elif blocking_action_required:
         if fork_ci_safe:
             action = "needs_ci_approval"
             needs_agent = True
             reason = f"{len(blocking_action_required)} safe fork workflow run(s) waiting for CI approval"
         else:
-            action = "needs_dash_ci_approval"
-            already_escalated = needs_dash_label_present or (marker is not None and marker.verdict == "needs_dash")
+            action = "needs_maintainer_ci_approval"
+            already_escalated = needs_maintainer_label_present or (marker is not None and marker.verdict == "needs_maintainer")
             needs_agent = not already_escalated
-            reason = "fork CI requires Dash approval: " + "; ".join(fork_ci_block_reasons)
+            reason = "fork CI requires maintainer approval: " + "; ".join(fork_ci_block_reasons)
     elif mergeable.upper() == "CONFLICTING":
         # Authors resolve conflicts on their own; only the author SLA speaks up.
         action = "blocked_conflict"
@@ -1428,6 +1583,20 @@ def evaluate_pr(
         reason = "PR has merge conflicts with base branch; waiting for author"
         if marker and marker.submitted_at:
             anchor_time = parse_iso8601(marker.submitted_at) or anchor_time
+    elif self_approval:
+        needs_agent = merge_check["eligible"]
+        if needs_agent:
+            action, reason = "ready_to_merge", "administrator author explicitly approved this head"
+        elif checks["failed_checks"]:
+            action, reason = "blocked_ci_failed", "CI failed; waiting for author"
+        elif not checks["all_required_green"]:
+            action, reason = "waiting_ci", "waiting for CI"
+        elif not bots_settled:
+            action, reason = "waiting_bots", "waiting for bot reviews"
+        elif unresolved_threads > 0 or (marker and marker.verdict == "changes_requested"):
+            action, reason = "waiting_author", "outstanding review feedback"
+        else:
+            action, reason = "blocked_merge_gate", "; ".join(merge_check["blockers"])
     elif marker is None:
         # The final review only starts after the author has cleared every CI failure
         # and reviewer thread and the bots have finished. Until then stay silent and
@@ -1458,35 +1627,35 @@ def evaluate_pr(
         needs_agent = False
         reason = "changes requested on current head; waiting for author update"
         anchor_time = parse_iso8601(marker.submitted_at) or anchor_time
-    elif marker.verdict == "needs_dash":
-        if not dash_approved:
-            action = "needs_dash"
+    elif marker.verdict == "needs_maintainer":
+        if not maintainer_approved:
+            action = "needs_maintainer"
             needs_agent = False  # First transition notifies when marker is posted; SLA re-triggers at 48h.
-            reason = "product/boundary change waiting for Dash confirmation"
+            reason = "product/boundary change waiting for maintainer confirmation"
             anchor_time = parse_iso8601(marker.submitted_at) or anchor_time
         elif checks["failed_checks"]:
             action = "blocked_ci_failed"
             needs_agent = False
-            reason = "Dash approved, but CI failed; waiting for author: " + ", ".join(checks["failed_checks"])
-            anchor_time = parse_iso8601(dash_approved_at) or parse_iso8601(marker.submitted_at) or anchor_time
+            reason = "maintainer approved, but CI failed; waiting for author: " + ", ".join(checks["failed_checks"])
+            anchor_time = parse_iso8601(maintainer_approved_at) or parse_iso8601(marker.submitted_at) or anchor_time
         elif not checks["all_required_green"]:
             action = "waiting_ci"
             needs_agent = False
             pending = checks["pending_required"] + checks["pending_other"] + checks["missing_required"]
-            reason = "Dash approved; waiting for CI: " + ", ".join(pending[:5])
+            reason = "maintainer approved; waiting for CI: " + ", ".join(pending[:5])
         else:
             action = "needs_post_approval_finalize"
             needs_agent = True
-            reason = "Dash approved on current head and CI is green; ready to finalize and merge"
+            reason = "maintainer approved on current head and CI is green; ready to finalize and merge"
     elif marker.verdict == "pass":
-        if marker.kind == "product" and not dash_approved:
-            action = "needs_dash"
+        if requires_decision and not maintainer_approved:
+            action = "needs_maintainer"
             needs_agent = True
-            reason = "product PR marked pass without Dash APPROVED review on current head"
+            reason = "escalated PR marked pass without maintainer APPROVED review on current head"
         elif base_ref != "main":
-            action = "needs_dash"
+            action = "needs_maintainer"
             needs_agent = True
-            reason = f"base branch is {base_ref}; escalate to Dash instead of auto-merging"
+            reason = f"base branch is {base_ref}; escalate to maintainer instead of auto-merging"
         elif checks["failed_checks"]:
             action = "blocked_ci_failed"
             needs_agent = False
@@ -1506,6 +1675,10 @@ def evaluate_pr(
             action = "ready_to_merge"
             needs_agent = True
             reason = f"all gates satisfied ({merge_check['merge_mode']})"
+        elif merge_check["needs_approval_only"] and reviewer.lower() not in maintainers:
+            action = "needs_maintainer"
+            needs_agent = not needs_maintainer_label_present
+            reason = "fork-CodeQL exception requires repository admin approval on current head"
         elif merge_check["needs_approval_only"] and marker.kind == "bug":
             action = "ready_to_merge"
             needs_agent = True
@@ -1532,7 +1705,7 @@ def evaluate_pr(
         anchor_time=anchor_time,
         checks=checks,
         action_required_runs=blocking_action_required,
-        needs_dash_label_present=needs_dash_label_present,
+        needs_maintainer_label_present=needs_maintainer_label_present,
     )
     sla_kinds = sorted({a["kind"] for a in sla_alerts})
     if sla_kinds:
@@ -1540,7 +1713,7 @@ def evaluate_pr(
 
     # Only include GitHub's mergeable/mergeStateStatus in the fingerprint when the
     # action actually depends on mergeability, so pushes to main flipping
-    # MERGEABLE <-> UNKNOWN never churn waiting/needs_dash/SLA fingerprints.
+    # MERGEABLE <-> UNKNOWN never churn waiting/needs_maintainer/SLA fingerprints.
     include_merge_state = action in MERGEABILITY_SENSITIVE_ACTIONS
     fingerprint_payload = {
         "number": number,
@@ -1557,7 +1730,8 @@ def evaluate_pr(
             if marker
             else None
         ),
-        "dash_approved": dash_approved,
+        "maintainer_approved": maintainer_approved,
+        "author_decision_at": self_approval,
         "unresolved_threads": unresolved_threads,
         "mergeable": mergeable if include_merge_state else None,
         "merge_state_status": merge_state_status if include_merge_state else None,
@@ -1604,8 +1778,9 @@ def evaluate_pr(
             if marker
             else None
         ),
-        "dash_approved_on_head": dash_approved,
-        "dash_approved_at": dash_approved_at,
+        "maintainer_approved_on_head": maintainer_approved,
+        "author_decision_at": self_approval,
+        "maintainer_approved_at": maintainer_approved_at,
         "action_required_runs": [
             {"id": r["id"], "name": r.get("name"), "created_at": r.get("created_at")}
             for r in blocking_action_required
@@ -1875,20 +2050,24 @@ def fetch_base_behind_by(repo: str, *, base_sha: str, head_sha: str) -> int | No
 
 def cmd_scan(args: argparse.Namespace) -> int:
     config = load_local_config(args.config)
-    skip_authors = {a.lower() for a in config.get("skip_authors", list(DEFAULT_SKIP_AUTHORS))}
+    skip_authors = {a.lower() for a in config.get("skip_authors", [])}
     trusted_fork_authors = set(config.get("trusted_fork_authors", []))
     raw_aliases = config.get("author_aliases", {})
     if not isinstance(raw_aliases, dict):
         raise ValueError("config field 'author_aliases' must be a JSON object")
     author_aliases = {str(k): str(v) for k, v in raw_aliases.items()}
     external_pr_policy = normalize_external_pr_policy(config.get("external_pr_policy"))
-    reviewer = str(config.get("reviewer") or args.reviewer)
+    reviewer = configured_reviewer(config, args.reviewer)
 
+    skip_authors.add(reviewer.lower())
     open_prs = fetch_open_prs(args.repo)
+    maintainers = fetch_maintainers(args.repo) if open_prs else set()
+    now = datetime.now(timezone.utc)
     candidates = [
         pr
         for pr in open_prs
         if ((pr.get("author") or {}).get("login") or "").lower() not in skip_authors
+        or author_decision_at(pr, maintainers, reviewer, now)
     ]
 
     action_req_by_sha = fetch_action_required_runs(args.repo) if candidates else {}
@@ -1939,6 +2118,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 classic_branch_protection=classic_protection,
                 base_behind_by=base_behind_by,
                 reviewer=reviewer,
+                maintainers=maintainers,
             )
         )
 
@@ -2016,13 +2196,13 @@ def cmd_ensure_labels(args: argparse.Namespace) -> int:
 def canonical_review_labels(kind: str, verdict: str) -> set[str]:
     if kind not in ("bug", "product"):
         raise ValueError(f"unsupported kind: {kind}")
-    if verdict not in ("pass", "changes_requested", "needs_dash"):
+    if verdict not in ("pass", "changes_requested", "needs_maintainer"):
         raise ValueError(f"unsupported verdict: {verdict}")
     labels = {f"review:{kind}"}
     if verdict == "pass":
         labels.add("review:approved")
-    elif verdict == "needs_dash":
-        labels.add("review:needs-dash")
+    elif verdict == "needs_maintainer":
+        labels.add("review:needs-maintainer")
     elif verdict == "changes_requested":
         labels.add("review:changes-requested")
     return labels
@@ -2038,6 +2218,8 @@ def build_review_body_with_marker(
 ) -> str:
     """Normalize review body and append a verified single-line xdial-review marker."""
     cleaned = raw_body.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if "xdial-maintainer-decision" in cleaned:
+        raise ValueError("only an administrator author may submit their own decision on GitHub")
     if not cleaned:
         raise ValueError("review body must not be empty")
     if "\n" not in cleaned and "\\n" in cleaned:
@@ -2056,6 +2238,8 @@ def build_review_body_with_marker(
             lines.pop()
     if not lines:
         raise ValueError("review body must include human-readable review text before the marker")
+    if verdict == "needs_dash":
+        raise ValueError("legacy verdict is read-only")
     marker_line = f"<!-- xdial-review head={head_sha.lower()} base={base_ref} kind={kind} verdict={verdict} -->"
     if not MARKER_RE.match(marker_line):
         raise ValueError(f"assembled marker failed validation: {marker_line}")
@@ -2119,9 +2303,9 @@ def cmd_post_review(args: argparse.Namespace) -> int:
         raise CommandError(f"event=REQUEST_CHANGES requires verdict=changes_requested, got {verdict}")
     if event == "COMMENT" and verdict == "pass":
         raise CommandError("event=COMMENT cannot use verdict=pass; use event=APPROVE instead")
-    if kind == "product" and (verdict == "pass" or event == "APPROVE") and not args.dash_confirmed:
+    if kind == "product" and (verdict == "pass" or event == "APPROVE") and not args.maintainer_confirmed:
         raise CommandError(
-            "refusing to approve/pass a product PR without explicit --dash-confirmed flag"
+            "refusing to approve/pass a product PR without explicit --maintainer-confirmed flag"
         )
 
     if args.body_file:
@@ -2145,6 +2329,23 @@ def cmd_post_review(args: argparse.Namespace) -> int:
     base_ref = str(pr.get("baseRefName") or "")
     if not base_ref:
         raise CommandError(f"PR #{args.pr_number} missing baseRefName")
+
+    if event == "APPROVE":
+        reviewer = configured_reviewer(load_local_config(args.config), args.reviewer)
+        author = ((pr.get("author") or {}).get("login") or "").lower()
+        if not author or author == reviewer.lower():
+            raise CommandError("refusing self-approval or approval of an unknown author")
+        escalation = parse_review_marker(
+            (pr.get("reviews") or {}).get("nodes") or [], head_sha=live_sha,
+            base_ref=base_ref, reviewer=reviewer, escalation_only=True,
+        )
+        decision = maintainer_decision(
+            pr, maintainers=fetch_maintainers(args.repo), reviewer=reviewer, require_manual=True,
+        )
+        if decision.incomplete or decision.changes_requested_at:
+            raise CommandError("incomplete maintainer data or active CHANGES_REQUESTED on current head")
+        if (kind == "product" or escalation) and not decision.approved:
+            raise CommandError("missing explicit repository admin approval on current head")
 
     final_body = build_review_body_with_marker(
         raw_body,
@@ -2259,7 +2460,7 @@ def build_external_pr_notice(mode: str) -> str:
 def cmd_handle_external(args: argparse.Namespace) -> int:
     config = load_local_config(args.config)
     trusted_fork_authors = {a.lower() for a in config.get("trusted_fork_authors", [])}
-    reviewer = str(config.get("reviewer") or args.reviewer)
+    reviewer = configured_reviewer(config, args.reviewer)
     mode = normalize_external_pr_policy(args.mode or config.get("external_pr_policy"))
     if mode == "review":
         raise CommandError("external_pr_policy=review does not perform automatic external PR handling")
@@ -2284,8 +2485,8 @@ def cmd_handle_external(args: argparse.Namespace) -> int:
     base_ref = str(pr.get("baseRefName") or "")
     reviews = (pr.get("reviews") or {}).get("nodes") or []
     marker = parse_review_marker(reviews, head_sha=live_sha, base_ref=base_ref, reviewer=reviewer)
-    dash_approved, _ = has_reviewer_approval_on_head(reviews, head_sha=live_sha, reviewer=reviewer)
-    if marker is not None or dash_approved:
+    decision = maintainer_decision(pr, maintainers=fetch_maintainers(args.repo), reviewer=reviewer)
+    if marker is not None or decision.approved or decision.changes_requested_at or decision.incomplete:
         raise CommandError(f"PR #{args.pr_number} already has reviewer activity on current head; refusing")
 
     current_labels = {
@@ -2407,12 +2608,24 @@ def cmd_approve_fork_ci(args: argparse.Namespace) -> int:
         trusted_fork_authors=trusted_fork_authors,
         files_truncated=files_truncated,
     )
-    if not safe and not args.force_dash_approved:
+
+    def require_live_approval(snapshot: dict[str, Any]) -> None:
+        decision = maintainer_decision(
+            snapshot, maintainers=fetch_maintainers(args.repo),
+            reviewer=configured_reviewer(config, args.reviewer), require_manual=True,
+        )
+        if not decision.approved:
+            raise CommandError("sensitive CI requires explicit repository admin approval on current head")
+
+    if not safe and not args.force_maintainer_approved:
         raise CommandError(
             f"refusing automatic fork CI approval for PR #{args.pr_number}: {'; '.join(reasons)}"
         )
 
-    # Re-verify PR head/state right before approving workflow runs to close TOCTOU window.
+    if not safe:
+        require_live_approval(pr)
+
+    # The head can stay unchanged while an admin leaves or a review is withdrawn.
     pr_recheck = fetch_single_pr(args.repo, args.pr_number)
     recheck_sha = str(pr_recheck.get("headRefOid") or "").lower()
     if recheck_sha != live_sha:
@@ -2421,6 +2634,9 @@ def cmd_approve_fork_ci(args: argparse.Namespace) -> int:
         )
     if str(pr_recheck.get("state") or "").upper() != "OPEN" or pr_recheck.get("isDraft"):
         raise CommandError(f"PR #{args.pr_number} became closed or draft during validation; refusing CI approval")
+
+    if not safe:
+        require_live_approval(pr_recheck)
 
     runs = [
         r
@@ -2460,7 +2676,7 @@ def cmd_approve_fork_ci(args: argparse.Namespace) -> int:
 
 def cmd_merge(args: argparse.Namespace) -> int:
     config = load_local_config(args.config)
-    reviewer = str(config.get("reviewer") or args.reviewer)
+    reviewer = configured_reviewer(config, args.reviewer)
     pr = fetch_single_pr(args.repo, args.pr_number)
     live_sha = str(pr.get("headRefOid") or "").lower()
     if live_sha != args.head_sha.lower():
@@ -2480,6 +2696,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
     evaluated = evaluate_pr(
         pr,
+        maintainers=fetch_maintainers(args.repo),
         branch_rules=branch_rules,
         classic_branch_protection=classic_protection,
         base_behind_by=base_behind_by,
@@ -2526,7 +2743,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="xindong/XDial automated PR review helper")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub owner/repo")
-    parser.add_argument("--reviewer", default=DEFAULT_REVIEWER, help="Trusted reviewer GitHub login")
+    parser.add_argument("--reviewer", default=None, help="Trusted reviewer GitHub login")
     parser.add_argument("--config", default=None, help="Optional local config JSON path")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2540,7 +2757,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci = sub.add_parser("approve-fork-ci", help="Approve action_required workflow runs for a safe fork PR")
     p_ci.add_argument("pr_number", type=int)
     p_ci.add_argument("head_sha")
-    p_ci.add_argument("--force-dash-approved", action="store_true", help="Override safety check after explicit Dash approval")
+    p_ci.add_argument("--force-maintainer-approved", action="store_true", help="Override safety check after explicit maintainer approval")
     p_ci.add_argument("--dry-run", action="store_true")
     p_ci.set_defaults(func=cmd_approve_fork_ci)
 
@@ -2558,14 +2775,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument("head_sha")
     p_review.add_argument("--event", required=True, choices=["APPROVE", "REQUEST_CHANGES", "COMMENT"])
     p_review.add_argument("--kind", required=True, choices=["bug", "product"])
-    p_review.add_argument("--verdict", required=True, choices=["pass", "changes_requested", "needs_dash"])
+    p_review.add_argument("--verdict", required=True, choices=["pass", "changes_requested", "needs_maintainer"])
     body_group = p_review.add_mutually_exclusive_group(required=True)
     body_group.add_argument("--body", default=None, help="Review body text (real newlines)")
     body_group.add_argument("--body-file", default=None, help="UTF-8 file containing review body, or '-' for stdin")
     p_review.add_argument(
-        "--dash-confirmed",
+        "--maintainer-confirmed",
         action="store_true",
-        help="Required when approving/passing a product PR after explicit Dash confirmation",
+        help="Required when approving/passing a product PR after explicit maintainer confirmation",
     )
     p_review.add_argument(
         "--sync-labels",

@@ -545,6 +545,16 @@ final class ConnectionTimelineTests: XCTestCase {
         XCTAssertEqual(reconnecting?.timelineDetail, "anyconnect attempt=1/3 tls-dpd-timeout")
         XCTAssertFalse(reconnecting?.timelineDetail?.lowercased().contains("vpn") ?? true)
 
+        let health = TunnelEngineStatusEvent.parse(
+            #"{"status":"line_health","health":"unavailable","reason":"dns-timeout"}"#
+        )
+        XCTAssertEqual(health?.timelineStage, "line_health")
+        XCTAssertEqual(health?.timelineResult, .failed)
+        XCTAssertEqual(health?.timelineDetail, "anyconnect dns-timeout unavailable")
+        XCTAssertNil(TunnelEngineStatusEvent.parse(
+            #"{"status":"line_health","health":"ok","reason":"internal.example"}"#
+        ))
+
         let connected = TunnelEngineStatusEvent.parse(
             #"{"status":"line_connected","line_type":"vpn","attempt":2,"max_attempts":3}"#
         )
@@ -680,5 +690,22 @@ final class ConnectionTimelineTests: XCTestCase {
         let en = try XCTUnwrap(ConnectionTimelineReport.reconnectSummary(file, isChinese: false))
         XCTAssertTrue(en.contains("Engine disconnected code=22 dpd,tls"), en)
         XCTAssertFalse(en.contains("stop reason unknown"), en)
+    }
+
+    func testRenderEventFormatsNegativeAndZeroOffsetsWithoutDoubleSign() {
+        let earlier = ConnectionTimeline.Event(t: 9_700, src: .app, stage: "app.connection_established")
+        let renderedEarlier = ConnectionTimelineReport.renderEvent(earlier, sessionStart: 10_000)
+        XCTAssertTrue(renderedEarlier.hasPrefix("-0.3s "), renderedEarlier)
+        XCTAssertFalse(renderedEarlier.contains("+-"), renderedEarlier)
+
+        let tinyNegative = ConnectionTimeline.Event(t: 9_990, src: .app, stage: "app.connection_established")
+        let renderedTiny = ConnectionTimelineReport.renderEvent(tinyNegative, sessionStart: 10_000)
+        XCTAssertTrue(renderedTiny.hasPrefix("+0.0s "), renderedTiny)
+        XCTAssertFalse(renderedTiny.contains("-0.0s"), renderedTiny)
+
+        let later = ConnectionTimeline.Event(t: 13_100, src: .tunnel, stage: "tunnel.scenario_decision", occurrences: 2, lastAt: 25_000)
+        let renderedLater = ConnectionTimelineReport.renderEvent(later, sessionStart: 10_000)
+        XCTAssertTrue(renderedLater.hasPrefix("+3.1s "), renderedLater)
+        XCTAssertTrue(renderedLater.contains("×2 → +15.0s"), renderedLater)
     }
 }

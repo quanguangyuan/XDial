@@ -28,6 +28,7 @@ func (l *Libbox) RefreshAndroidRuleSets(profileJSON, systemDNSJSON, basePath str
 	parent, cancel := context.WithTimeout(l.runtimeCtx, 60*time.Second)
 	l.androidRefreshCancel = cancel
 	generation := l.boxGeneration
+	host := &androidRuleSession{activeVPN: l.activeAnyConnectCapability, vpnIdentity: l.anyConnectRuntimeIdentity}
 	l.runtimeUsers.Add(1)
 	l.mu.Unlock()
 	defer l.runtimeUsers.Done()
@@ -41,6 +42,18 @@ func (l *Libbox) RefreshAndroidRuleSets(profileJSON, systemDNSJSON, basePath str
 		return "", fmt.Errorf("rule refresh cache unavailable")
 	}
 	result := refreshAndroidRuleCopies(parent, pending, func(item pendingNERuleSetRefresh) ([]byte, error) {
+		// A refresh may overlap a switch. Only borrow an already active
+		// AnyConnect session, never start a competing sslcon owner here.
+		if line := profile.FindLine(item.FetchLineID); line != nil && line.Type == config.LineTypeVPN {
+			if host.activeVPN == nil {
+				return nil, config.ErrAndroidAcquisitionProtocolNeedsLease
+			}
+			var servers []string
+			if json.Unmarshal([]byte(systemDNSJSON), &servers) != nil {
+				return nil, fmt.Errorf("invalid system DNS snapshot")
+			}
+			return l.fetchAndroidRule(parent, host, profile, item.FetchLineID, basePath, servers, item.URL, maxNERuleSetBytes)
+		}
 		resource, err := l.newAndroidAcquisition(parent, profile, item.FetchLineID, systemDNSJSON, basePath)
 		if err != nil {
 			return nil, err

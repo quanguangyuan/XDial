@@ -32,6 +32,19 @@
 	<string>XDial uses Wi-Fi names for automatic scenario selection.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>XDial uses Wi-Fi names for automatic scenario selection.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>XDial Settings Reorder Item</string>
+			<key>UTTypeIdentifier</key>
+			<string>$(XDIAL_SETTINGS_ENTRY_IDENTIFIER)</string>
+		</dict>
+	</array>
 	<key>XDialBuildFlavor</key>
 	<string>store</string>
 	<key>XDialCloudContainer</key>

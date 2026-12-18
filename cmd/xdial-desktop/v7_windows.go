@@ -164,7 +164,7 @@ func drawV7Item(p uintptr) bool {
 	if p == 0 {
 		return false
 	}
-	d := (*drawItem)(unsafe.Pointer(p))
+	d := readDrawItem(p)
 	h, ok := widgets[uintptr(d.id)]
 	if !ok {
 		return false

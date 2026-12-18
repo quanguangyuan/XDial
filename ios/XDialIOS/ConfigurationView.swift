@@ -11,9 +11,15 @@ struct ConfigurationView: View {
     @State private var editingLineID: String?
     @State private var refreshingSubscriptionIDs: Set<String> = []
     @State private var subscriptionErrors: [String: String] = [:]
+    @State private var ruleEditMode: EditMode = .inactive
 
     private var section: Binding<ConfigSection> { sectionSelection ?? $localSection }
     private var activeSection: ConfigSection { section.wrappedValue }
+    private var canReorderRules: Bool {
+        activeSection == .rules
+            && app.canMutateConfiguration
+            && app.profile.ruleSets.filter { !$0.isConnectivityTestRule }.count > 1
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,9 +51,22 @@ struct ConfigurationView: View {
         .navigationTitle(showsSectionPicker ? app.tr("线路与规则", "Lines & Rules") : activeSection.fullTitle(app))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if canReorderRules {
+                    Button(ruleEditMode.isEditing ? app.tr("完成", "Done") : app.tr("排序", "Reorder")) {
+                        withAnimation {
+                            ruleEditMode = ruleEditMode.isEditing ? .inactive : .active
+                        }
+                    }
+                    .accessibilityIdentifier("config-rules-reorder-toggle")
+                }
                 addControl
                     .disabled(app.hasActiveTunnel || app.isBusy)
+            }
+        }
+        .onChange(of: canReorderRules) { _, allowed in
+            if !allowed && ruleEditMode.isEditing {
+                ruleEditMode = .inactive
             }
         }
         .sheet(isPresented: $showCloudHostSetup) {
@@ -214,6 +233,8 @@ struct ConfigurationView: View {
                         .disabled(app.hasActiveTunnel || app.isBusy)
                     }
                 }
+                .deleteDisabled(true)
+                .moveDisabled(ruleSet.isConnectivityTestRule || !canReorderRules)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     if !ruleSet.isConnectivityTestRule {
                         Button(role: .destructive) {
@@ -225,7 +246,11 @@ struct ConfigurationView: View {
                     }
                 }
             }
+            .onMove { source, destination in
+                app.moveRuleSets(fromOffsets: source, toOffset: destination)
+            }
         }
+        .environment(\.editMode, $ruleEditMode)
         .xdialGroupedBackground()
         .overlay {
             if app.profile.ruleSets.isEmpty {
@@ -351,12 +376,7 @@ struct ConfigurationView: View {
     }
 
     private func deleteRule(_ ruleSet: RuleSet) {
-        guard !app.hasActiveTunnel, !app.isBusy else { return }
-        app.profile.ruleSets.removeAll { $0.id == ruleSet.id }
-        for index in app.profile.scenarios.indices {
-            app.profile.scenarios[index].bindings.removeAll { $0.ruleSetID == ruleSet.id }
-        }
-        app.save()
+        app.deleteRuleSet(id: ruleSet.id)
     }
 
     private func setRuleEnabled(_ id: String, enabled: Bool) {
@@ -1370,11 +1390,7 @@ private struct RuleEditorView: View {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         let id = app.profile.ruleSets[index].id
-        app.profile.ruleSets.remove(at: index)
-        for scenarioIndex in app.profile.scenarios.indices {
-            app.profile.scenarios[scenarioIndex].bindings.removeAll { $0.ruleSetID == id }
-        }
-        app.save()
+        app.deleteRuleSet(id: id)
         dismiss()
     }
 }

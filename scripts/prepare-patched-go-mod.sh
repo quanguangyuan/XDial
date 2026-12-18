@@ -123,8 +123,14 @@ paths_equal() {
 		# through a mount alias, for example /tmp and a drive-letter path.
 		left="$(cygpath -u -- "${left%$'\r'}")" || return 1
 		right="$(cygpath -u -- "${right}")" || return 1
+		[[ -d "${left}" && -d "${right}" && "${left}" -ef "${right}" ]]
+		return
 	fi
-	[[ -d "${left}" && -d "${right}" && "${left}" -ef "${right}" ]]
+	if command -v cygpath >/dev/null 2>&1; then
+		left="$(cygpath -u -- "${left}")"
+		right="$(cygpath -u -- "${right}")"
+	fi
+	[[ "${left}" == "${right}" ]]
 }
 
 apply_tree_patch() {

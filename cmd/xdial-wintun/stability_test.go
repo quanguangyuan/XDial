@@ -1,0 +1,78 @@
+package main
+
+import (
+	"net/netip"
+	"testing"
+	"time"
+)
+
+func TestStabilityMonitor(t *testing.T) {
+	start := time.Unix(5000, 0)
+	p := networkPath{1, "network", netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.1")}
+	m := pathMonitor{original: p}
+	for i := range 24 * 60 * 60 {
+		if m.check(start.Add(time.Duration(i)*time.Second), p, false) != nil || m.pending() {
+			t.Fatal("stable simulated day interrupted")
+		}
+	}
+	now := start.Add(24 * time.Hour)
+	for _, wake := range []bool{true, false} {
+		if !wake {
+			now = now.Add(time.Hour)
+		}
+		if m.check(now, p, wake) != nil || !m.pending() {
+			t.Fatal("resume bypassed recheck")
+		}
+		now = now.Add(time.Second)
+		if m.check(now, p, false) != nil || m.pending() {
+			t.Fatal("stable path failed to recover")
+		}
+	}
+	for i := range 4 {
+		other := p
+		switch i {
+		case 0:
+			other.luid++
+		case 1:
+			other.network = "other"
+		case 2:
+			other.source = p.hop
+		case 3:
+			other.hop = p.source
+		}
+		if m.check(now, other, false) != errMoved {
+			t.Fatal("accepted network handoff", i)
+		}
+	}
+	for i := range 8 {
+		s := networkPath{}
+		if i%2 == 1 {
+			s = p
+		}
+		if m.check(now.Add(time.Duration(i)*time.Second), s, i == 4) != nil || !m.pending() {
+			t.Fatal("flap ended grace early")
+		}
+	}
+	if m.check(now.Add(recoveryWindow), p, true) != errOffline {
+		t.Fatal("wake extended timeout")
+	}
+}
+
+func TestStabilityOutcomes(t *testing.T) {
+	for _, code := range []uint32{exitOffline, exitMoved} {
+		now := time.Now()
+		var d diagnostics
+		d.record(workerStarted, now)
+		d.record(routeReady, now)
+		missing := d
+		if missing.finish(code, now) != exitCleanup {
+			t.Fatal("missing cleanup ignored")
+		}
+		d.record(cleanupVerified, now)
+		var v trayView
+		v.finish(d.finish(code, now))
+		if !v.canStart() || v.phase != trayFailed || v.detail == "" || d.code != code {
+			t.Fatal("manual reconnection unavailable")
+		}
+	}
+}

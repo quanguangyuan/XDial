@@ -40,8 +40,12 @@ python3 scripts/build-android.py --mode ci
 Gradle 的 `embedPrivateSeed` 把其中的 `Seed.json` 放进 APK 的 `assets/PrivateConfig/`；未设置时只读取
 被忽略的 `ios/PrivateConfig/Seed.json`，两处都没有就不带预置，App 从空配置开始。指定的目录不存在时构建失败。
 
-- App 只在首次安装时采用预置；预置无效时记录日志并从空配置开始，不阻断启动。「恢复默认配置」重新采用包内预置；包内没有预置时清空为初始配置，与 iOS 一致。
-- 地区映射写入配置的 `region_scenarios`，由场景控制器使用；包内不附带预置目录中的 `RuleSets/`，也不做按 `revision` 的升级合并。
+- App 在首次安装时采用完整预置；预置无效时记录日志并从空配置开始，不阻断启动。「恢复默认配置」重新采用包内预置；包内没有预置时清空为初始配置，与 iOS 一致。
+- 地区映射写入配置的 `region_scenarios`，由场景控制器使用。
+- 员工包可与 iOS 共用预置目录中的 `RuleSets/manifest.json`（规则 URL 到同目录 SRS 文件名的映射）和 `*.srs`。只有同时提供预置和清单时才打入这些文件。更新随包副本无需调整预置版本。公开包不含这些资源。
+- 首次连接、重连和场景切换准备时，按启用规则的 URL 和二进制格式匹配随包副本。只填充缺失或空的缓存，写入前校验内容并标记为两天前。连接成功后按规则配置的下载线路尝试刷新，失败保留原副本。未提供有效随包副本时沿用原有下载流程。
+- 升级只迁移远程规则的下载线路。修改预置规则的 `fetch_line_id` 时，递增 `revision` 并在 `rule_set_fetch_line_history` 中保留历次线路 ID，未填写过线路的旧版本记为 `direct`。示例见 [移动预置说明](../../ios/Examples/README.md)。
+- 每个预置版本只处理一次。仅更新本机原配置中 ID、URL 一致且获取线路仍匹配历史值的规则。已导入的配置、已删除的规则和不可用的目标线路均跳过。升级前手动选回历史值的情况无法与旧默认值区分。
 - 交付前核对包内预置与授权来源一致：`unzip -p app.apk assets/PrivateConfig/Seed.json | cmp - <授权私有目录>/Seed.json`。
   `cmd/xdial-seed check` 暂不支持 Android 包。
 

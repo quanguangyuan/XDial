@@ -66,7 +66,11 @@ final class ProfileStore {
  /** Like iOS: the bundled preset when present, otherwise an empty configuration. */
  void restoreDefaults()throws Exception{
   synchronized(MobileSelection.class){synchronized(ProfileStore.class){if(TunnelService.active||TunnelService.settingUp)throw new IOException("Connection active");
-   String fresh=Libbox.newProfileLibrary(CompanySeed.bundledProfile(context));Libbox.profileLibrarySummary(fresh);writeLibrary(fresh);}MobileSelection.invalidate();}
+   String fresh=Libbox.newProfileLibrary(CompanySeed.bundledProfile(context));
+   Libbox.profileLibrarySummary(fresh);
+   seedChecked=false;
+   writeLibrary(migrateSeed(fresh));
+   seedChecked=true;}MobileSelection.invalidate();}
  }
  void saveSelection(String text)throws Exception{
   synchronized(ProfileStore.class){String library=readLibrary();writeLibrary(Libbox.applyProfileLibrarySelection(library,text));}
@@ -96,14 +100,44 @@ final class ProfileStore {
   for(String suffix:new String[]{"",".bak",".new"})if(!java.nio.file.Files.notExists(new File(base+suffix).toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))return false;
   return true;
  }
+ // All production stores share one file and are serialized by ProfileStore.class.
+ private static boolean seedChecked;
+ private String migrateSeed(String library){
+  if(context==null||seedChecked)return library;
+  try{
+   String seed=CompanySeed.bundledDocument(context);
+   if(!seed.isEmpty())return Libbox.migrateProfileLibraryFetchLines(library,seed);
+  }catch(Exception invalid){
+   android.util.Log.w("XDialSeed","Cannot migrate rule download lines; keeping existing configuration");
+  }
+  return library;
+ }
  private String readLibrary()throws Exception{
   if(!storeAbsent(file)){
-   String library=decrypt(file.readFully(),true);Libbox.profileLibrarySummary(library);return library;
+   String library=decrypt(file.readFully(),true);Libbox.profileLibrarySummary(library);
+   String migrated=migrateSeed(library);
+   if(!library.equals(migrated)){
+    // Only this optional upgrade can fall back to a verified original.
+    // Do not mark it checked until the replacement is durable.
+    try{
+     writeLibrary(migrated);
+     // AtomicFile.finishWrite can log a failed rename without throwing.
+     if(!migrated.equals(decrypt(file.readFully(),true)))return library;
+    }catch(Exception unavailable){
+     android.util.Log.w("XDialSeed","Cannot save rule download migration; will retry");
+     return library;
+    }
+   }
+   if(context!=null)seedChecked=true;
+   return migrated;
   }
   String initial;
   if(!storeAbsent(legacy))initial=decrypt(readLegacy(),false);
   else initial=context==null?"":CompanySeed.initialProfile(context);
-  String library=Libbox.newProfileLibrary(initial);writeLibrary(library);return library;
+  String library=migrateSeed(Libbox.newProfileLibrary(initial));
+  writeLibrary(library);
+  if(context!=null)seedChecked=true;
+  return library;
  }
  private byte[] readLegacy()throws Exception{
   // AtomicFile.openRead may restore/delete legacy backups. Migration reads the

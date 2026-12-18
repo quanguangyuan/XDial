@@ -34,7 +34,7 @@
   <item>"iOS：连通性检测：每次连接时访问 Cloudflare（1.0.0.1、1.1.1.1）和 www.apple.com 的测试地址，第一处没有回应时再试阿里公共 DNS（223.5.5.5）；连接期间每隔几分钟经代理节点访问 www.gstatic.com，测出可用和最快的节点。"</item>
   <item>"iOS：出口地址：每次连接时，经各条线路访问 checkip.amazonaws.com 和 Cloudflare，查出这条线路对外的 IP 地址，显示在 App 和诊断信息里。"</item>
   <item>"规则和在线配置：配置引用的规则文件（例如托管在 GitHub 上的地区规则）在缺少缓存时下载；在线配置来源的地址只在你添加或刷新来源时访问。这些地址由你或你的服务提供方给出，地址里带的令牌、账号或密码会随请求发给该地址的服务方。"</item>
-  <item>"出口地区：按地区自动选场景时，向 Apple（gspe1-ssl.ls.apple.com）和 Cloudflare 查询当前网络出口所在的国家或地区，只用来选场景。"</item>
+  <item>"出口地区：按地区自动选场景时，先向腾讯（r.inews.qq.com）查询当前网络出口所在的国家或地区。查询失败或 1.5 秒内未返回时，再向 Cloudflare（1.1.1.1）查询。结果仅用于选择场景。腾讯返回的省级信息仅用于区分地区，不保存 IP 地址或城市，不发送 Wi-Fi 名称或定位坐标。"</item>
   <item>"这些服务都会看到你的 IP 地址。发给 DNS 和各项检测、查询服务的请求不含你的账号、密码或配置内容。"</item>
   <item>"Android：域名解析：公共 DNS 可使用 Cloudflare（1.1.1.1，未加密的 UDP 查询）。实际使用的解析服务取决于线路和路由配置。"</item>
   <item>"Android：线路检测可访问 www.gstatic.com；出口 IP 查询可访问 checkip.amazonaws.com 或 Cloudflare。"</item>

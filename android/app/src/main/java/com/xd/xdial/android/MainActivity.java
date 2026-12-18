@@ -13,6 +13,7 @@ public final class MainActivity extends LocalizedActivity {
  private TextView diagnostics;
  private LinearLayout home,settings;
  private ConnectionAlertSettings alertSettings;
+ private AppUpdates updates;
  private ScrollView scroll;
  private LinearLayout settingsBar;
  private DialView dial;
@@ -46,6 +47,7 @@ public final class MainActivity extends LocalizedActivity {
  private Chronometer duration; private TextView hint; private Button importCard;
  private final HomeTraffic traffic=new HomeTraffic();
  private TextView rate;
+ private FrameLayout heroAccessory;
  private boolean companySeed; private Button signIn,problemCard;
  private HomeProblem dismissedProblem;
  private TextView emptyNote;
@@ -72,14 +74,32 @@ public final class MainActivity extends LocalizedActivity {
  }
  private void renderHero(){
   if(removeVpn!=null){boolean enabled=canRemoveVpn();removeVpn.setEnabled(enabled);removeVpn.setAlpha(enabled?1f:.45f);}
-  boolean active=TunnelService.active,ready=active&&TunnelService.connectedSince!=0,needsLogin=!active&&!requiredAccount.isEmpty(),setup=TunnelService.settingUp;
+  boolean active=TunnelService.active,ready=active&&TunnelService.connectedSince!=0,needsLogin=!active&&!requiredAccount.isEmpty()&&(!automatic.isChecked()||TunnelService.homeProblem!=null),setup=TunnelService.settingUp;
   HomeProblem issue=TunnelService.homeProblem;boolean showProblem=!active&&issue!=null&&issue!=dismissedProblem;problemCard.setVisibility(showProblem?View.VISIBLE:View.GONE);if(showProblem)problemCard.setText(issue.title(this)+t("  ·  查看详情  ›","  ·  View details  ›"));
-  dial.show(setup||showProblem?DialView.Phase.ATTENTION:ready?DialView.Phase.CONNECTED:active?DialView.Phase.WORKING:DialView.Phase.IDLE,setup?t("取消 Tailscale 设置","Cancel Tailscale setup"):ready?t("断开连接","Disconnect"):active?t("取消连接","Cancel connection"):needsLogin?t("登录","Sign in to ")+requiredName:t("连接","Connect"));
-  status.setText(setup?t("正在设置 Tailscale","Setting up Tailscale"):needsLogin&&"未连接".equals(TunnelService.state)?t("还没登录","Not signed in"):ServiceText.display(this,TunnelService.state));
-  if(needsLogin){hint.setText(companySeed?t("登录公司账号后就能连接","Sign in to your company account to connect"):t("登录账号后就能连接","Sign in to your account to connect"));}signIn.setVisibility(needsLogin?View.VISIBLE:View.GONE);if(needsLogin)signIn.setText(t("登录","Sign in to ")+requiredName);
   rate.setVisibility(ready?View.VISIBLE:View.GONE);if(ready&&home.getVisibility()==View.VISIBLE){rate.setText(traffic.sample(this,TunnelService.connectedSince));}else traffic.reset();
+  String warning=ready&&!setup&&TunnelService.state.startsWith("已连接")?lineWarning(traffic.health()):null;
+  dial.show(setup||showProblem||warning!=null?DialView.Phase.ATTENTION:ready?DialView.Phase.CONNECTED:active?DialView.Phase.WORKING:DialView.Phase.IDLE,setup?t("取消 Tailscale 设置","Cancel Tailscale setup"):ready?t("断开连接","Disconnect"):active?t("取消连接","Cancel connection"):needsLogin&&!automatic.isChecked()?t("登录","Sign in to ")+requiredName:t("连接","Connect"));
+  status.setText(warning!=null?warning:setup?t("正在设置 Tailscale","Setting up Tailscale"):needsLogin&&"未连接".equals(TunnelService.state)?t("还没登录","Not signed in"):ServiceText.display(this,TunnelService.state));
+  if(needsLogin){hint.setText(companySeed?t("登录公司账号后就能连接","Sign in to your company account to connect"):t("登录账号后就能连接","Sign in to your account to connect"));}signIn.setVisibility(needsLogin?View.VISIBLE:View.GONE);if(needsLogin)signIn.setText(t("登录","Sign in to ")+requiredName);
+
  }
- private void syncDuration(){long since=TunnelService.connectedSince;hint.setVisibility(since==0?View.VISIBLE:View.GONE);hint.setText(TunnelService.active?t("轻点拨盘取消","Tap the dial to cancel"):t("轻点拨盘连接","Tap the dial to connect"));if(since==0){duration.stop();duration.setVisibility(View.GONE);}else if(duration.getVisibility()!=View.VISIBLE||duration.getBase()!=since){duration.setBase(since);duration.setVisibility(View.VISIBLE);duration.start();}}
+ private String lineWarning(String health){
+  switch(health){
+   case "slow":return t("已连接 · 网络较慢","Connected · Slow network");
+   case "recovering":return t("正在恢复线路…","Restoring connection…");
+   case "unavailable":return t("部分线路不可用","Some lines unavailable");
+   case "waiting":return t("等待网络恢复…","Waiting for network…");
+   default:return null;
+  }
+ }
+ /** Says why the last attempt failed, both while retrying and after giving up. */
+ private String hintText(){
+  HomeProblem issue=TunnelService.homeProblem;boolean active=TunnelService.active;
+  String why=FailureReason.describe(active?TunnelService.failureDetail:issue==null?"":issue.cause,AppLanguage.english(this));
+  String action=active?t("轻点拨盘取消","Tap the dial to cancel"):t("轻点拨盘连接","Tap the dial to connect");
+  return why.isEmpty()?action:why+"\n"+action;
+ }
+ private void syncDuration(){long since=TunnelService.connectedSince;hint.setVisibility(since==0?View.VISIBLE:View.GONE);hint.setText(hintText());if(since==0){duration.stop();duration.setVisibility(View.GONE);}else if(duration.getVisibility()!=View.VISIBLE||duration.getBase()!=since){duration.setBase(since);duration.setVisibility(View.VISIBLE);duration.start();}}
  private void option(SettingsForm form,LinearLayout layout,String label,String key){Switch control=form.toggle(layout,label);control.setChecked(ConnectionOptions.enabled(this,key));control.setOnCheckedChangeListener((button,checked)->ConnectionOptions.set(this,key,checked));}
  private boolean lastActive;
  private long lastSelectionRevision;
@@ -92,6 +112,7 @@ public final class MainActivity extends LocalizedActivity {
   reviewingVpnRemoval=saved!=null&&saved.getBoolean("reviewingVpnRemoval");
   connectOnLaunch=saved==null&&Intent.ACTION_MAIN.equals(getIntent().getAction())&&getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)&&ConnectionOptions.enabled(this,ConnectionOptions.OPEN);
   scroll=new ScrollView(this);scroll.setFillViewport(true);
+  scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
   LinearLayout layout = new LinearLayout(this); layout.setOrientation(1);layout.setPadding(dp(20),dp(20),dp(20),dp(24));scroll.addView(layout);
   LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);settingsBar=new LinearLayout(this);settingsBar.setOrientation(LinearLayout.VERTICAL);settingsBar.setPaddingRelative(dp(16),0,dp(16),0);screen.addView(settingsBar);screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   screen.setOnApplyWindowInsetsListener((view,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);}else{view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());}return insets;});
@@ -108,11 +129,14 @@ public final class MainActivity extends LocalizedActivity {
   hint=new TextView(this);hint.setGravity(Gravity.CENTER);hint.setTextSize(15);hint.setPadding(0,dp(6),0,0);hint.setTextColor(getColor(R.color.home_card_secondary));hero.addView(hint);duration=new Chronometer(this);duration.setGravity(Gravity.CENTER);duration.setVisibility(View.GONE);hero.addView(duration);
   dial.setOnClickListener(v -> {
    if (TunnelService.active) { dial.actionStarted();startService(new Intent(this,TunnelService.class).setAction("stop")); return; }
-   if(!requiredAccount.isEmpty()){accountPage(requiredAccount);return;}
+   if(!automatic.isChecked()&&!requiredAccount.isEmpty()){accountPage(requiredAccount);return;}
    Intent consent = VpnService.prepare(this);
    if (consent != null) startActivityForResult(consent, 1); else connect();
   });
-  FrameLayout accessory=new FrameLayout(this);hero.addView(accessory,new LinearLayout.LayoutParams(-1,dp(70)));rate=new TextView(this);rate.setGravity(Gravity.CENTER);rate.setTypeface(android.graphics.Typeface.MONOSPACE);rate.setPadding(dp(16),0,dp(16),0);rate.setBackground(HomeCard.shape(dark?0xff344247:0xfffafcfc,dp(24)));rate.setVisibility(View.GONE);accessory.addView(rate,new FrameLayout.LayoutParams(-2,dp(38),Gravity.CENTER));signIn=new Button(this);signIn.setAllCaps(false);signIn.setTextSize(17);signIn.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));signIn.setTextColor(getColor(R.color.home_card_surface));signIn.setStateListAnimator(null);signIn.setBackgroundTintList(null);signIn.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),HomeCard.shape(getColor(R.color.home_card_accent),dp(16)),null));signIn.setVisibility(View.GONE);signIn.setOnClickListener(view->{if(!requiredAccount.isEmpty())accountPage(requiredAccount);});accessory.addView(signIn,new FrameLayout.LayoutParams(-1,dp(54),Gravity.CENTER));
+  heroAccessory=new FrameLayout(this);
+  heroAccessory.setMinimumHeight(dp(24));
+  hero.addView(heroAccessory,new LinearLayout.LayoutParams(-1,dp(70)));
+  rate=new TextView(this);rate.setGravity(Gravity.CENTER);rate.setTypeface(android.graphics.Typeface.MONOSPACE);rate.setPadding(dp(16),0,dp(16),0);rate.setBackground(HomeCard.shape(dark?0xff344247:0xfffafcfc,dp(24)));rate.setVisibility(View.GONE);heroAccessory.addView(rate,accessoryRow(-2,dp(38),dp(8)));signIn=new Button(this);signIn.setAllCaps(false);signIn.setTextSize(17);signIn.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));signIn.setTextColor(getColor(R.color.home_card_surface));signIn.setStateListAnimator(null);signIn.setBackgroundTintList(null);signIn.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),HomeCard.shape(getColor(R.color.home_card_accent),dp(16)),null));signIn.setVisibility(View.GONE);signIn.setOnClickListener(view->{if(!requiredAccount.isEmpty())accountPage(requiredAccount);});heroAccessory.addView(signIn,accessoryRow(-1,dp(54),dp(4)));
   problemCard=card(hero,t("连接问题  ›","Connection problem  ›"),()->{HomeProblem issue=TunnelService.homeProblem;if(issue!=null)new AlertDialog.Builder(this).setTitle(issue.title(this)).setMessage(issue.detail(this)).setNegativeButton(t("知道了","Got it"),(dialog,which)->{dismissedProblem=issue;renderHero();}).setPositiveButton(t("再试一次","Try again"),(dialog,which)->{if(!TunnelService.active)dial.performClick();}).show();});problemCard.setVisibility(View.GONE);
   LinearLayout routing=new LinearLayout(this);routing.setGravity(Gravity.CENTER_VERTICAL);LinearLayout.LayoutParams routeParams=new LinearLayout.LayoutParams(-1,-2);choices.addView(routing,routeParams);routing.addView(section(t("上网方式","Routing")),new LinearLayout.LayoutParams(0,-2,1));
   automatic=new Switch(this);automatic.setTextSize(14);automatic.setText(t("自动","Auto"));routing.addView(automatic);
@@ -148,7 +172,9 @@ public final class MainActivity extends LocalizedActivity {
   form.icon(help,t("隐私政策","Privacy policy"),R.drawable.settings_doc,false,openPolicy);
 
   String language=AppLanguage.choice(this);form.detail(help,t("语言","Language"),"system".equals(language)?t("跟随系统","System"):"en".equals(language)?"English":"简体中文",R.drawable.settings_globe,this::chooseLanguage);
-  try{android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);form.detail(help,t("版本","Version"),info.versionName+" ("+info.versionCode+")",R.drawable.settings_info,null);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+  try{android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_META_DATA);form.detail(help,t("版本","Version"),UpdateFeed.label(info),R.drawable.settings_info,null);}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+  updates=AppUpdates.attach(this,form,help);
+  if(updates!=null && saved!=null)updates.restore(saved);
   form.foot(t("连接后可验证 DNS 和 HTTPS。系统 VPN 授权与通知由 Android 管理。","Connect to check DNS and HTTPS. Android manages VPN permission and notifications."));
   LinearLayout maintenance=form.group("");
   removeVpn=form.icon(maintenance,t("移除系统 VPN 配置","Remove System VPN Profile"),R.drawable.account_remove,false,this::confirmVpnRemoval);
@@ -168,6 +194,12 @@ public final class MainActivity extends LocalizedActivity {
   }).setNegativeButton(t("取消","Cancel"),null).show();
  }
  private int homeOffset,settingsOffset;
+ // Margins keep the speed and sign-in rows clear of the status text when the accessory wraps them.
+ private FrameLayout.LayoutParams accessoryRow(int width,int height,int gap){
+  FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(width,height,Gravity.CENTER);
+  bounds.topMargin=gap;bounds.bottomMargin=gap;
+  return bounds;
+ }
  private void showSettings(boolean opened){
   if(opened==(settings.getVisibility()==View.VISIBLE))return;
   if(opened){homeOffset=scroll.getScrollY();}else settingsOffset=scroll.getScrollY();
@@ -184,7 +216,16 @@ public final class MainActivity extends LocalizedActivity {
   }});
  }
  @Override public void onBackPressed(){if(settings.getVisibility()==View.VISIBLE){showSettings(false);}else super.onBackPressed();}
- @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("reviewingVpnRemoval",reviewingVpnRemoval);boolean opened=settings.getVisibility()==View.VISIBLE;out.putBoolean("settings",opened);out.putInt("homeOffset",opened?homeOffset:scroll.getScrollY());out.putInt("settingsOffset",opened?scroll.getScrollY():settingsOffset);out.putBoolean("expanded",expanded);}
+ @Override protected void onSaveInstanceState(Bundle out){
+  super.onSaveInstanceState(out);
+  if(updates!=null)updates.save(out);
+  out.putBoolean("reviewingVpnRemoval",reviewingVpnRemoval);
+  boolean opened=settings.getVisibility()==View.VISIBLE;
+  out.putBoolean("settings",opened);
+  out.putInt("homeOffset",opened?homeOffset:scroll.getScrollY());
+  out.putInt("settingsOffset",opened?scroll.getScrollY():settingsOffset);
+  out.putBoolean("expanded",expanded);
+ }
  private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
  private String join(org.json.JSONArray values,String separator)throws Exception{
   StringBuilder result=new StringBuilder();for(int i=0;i<values.length();i++){if(i>0)result.append(separator);result.append(values.getString(i));}return result.toString();
@@ -321,7 +362,10 @@ public final class MainActivity extends LocalizedActivity {
   String reason=TunnelService.homeObservation;
   if(reason.equals("checking"))return t("正在判断当前网络…","Checking the current network…");
   if(reason.equals("wifi"))return t("已连上场景登记的 Wi-Fi","On a Wi-Fi registered for this scenario");
-  if(reason.equals("wifi_pending"))return t("暂时读不到 Wi-Fi 名称，保留当前场景","Wi-Fi name unavailable. Keeping the current scenario.");
+  if(reason.equals("country_failed"))return t("未查到出口地区，沿用「"+current+"」，可手动选择","Region unknown. Keeping “"+current+"”. You can choose manually.");
+  if(reason.equals("no_region"))return t("出口地区未绑定场景，保留当前场景","No scenario matches this region. Keeping the current one.");
+  if(reason.startsWith("suggest:"))return t("为避免反复切换，建议手动选择「","To avoid repeated switches, select “")+reason.substring(8)+t("」","” manually.");
+  if(reason.startsWith("failed:"))return t("自动切换失败，原连接仍在使用。建议检查「","Switch failed. Still connected. Check “")+reason.substring(7)+t("」","”.");
   if(reason.startsWith("region:")){String country=new java.util.Locale("",reason.substring(7)).getDisplayCountry(getResources().getConfiguration().getLocales().get(0));return t("网络出口地区：","Network exit region: ")+country;}
   if(reason.equals("unknown"))return t("未识别当前网络，暂沿用「","Network unidentified. Keeping “")+current+t("」","”");
   return t("等待判断当前网络","Waiting to identify the current network");
@@ -339,9 +383,36 @@ public final class MainActivity extends LocalizedActivity {
     org.json.JSONObject scene=HomeCard.byId(profile.optJSONArray("scenarios"),id);if(!auto||expanded)HomeCard.add(cards,HomeCard.icon(scene,profile),name,(!auto&&selected?t("手动选择 · ","Manual selection · "):"")+HomeCard.summary(this,scene,profile),selected,false,()->{if(selected){return;}if(TunnelService.settingUp){Toast.makeText(this,t("请先结束账号设置","Finish account setup first."),Toast.LENGTH_SHORT).show();return;}if(TunnelService.active){new AlertDialog.Builder(this).setTitle(t("切换到「","Switch to “")+name+t("」？","”?" )).setMessage(t("新场景准备好后接手，正在进行的下载或通话可能会短暂中断。","The new routing takes over once ready. Downloads or calls in progress may be interrupted briefly.")).setNegativeButton(t("取消","Cancel"),null).setPositiveButton(t("切换","Switch"),(d,w)->startService(new Intent(this,TunnelService.class).setAction("switch-scenario").putExtra("scenario",id))).show();}else try{MobileSelection.get(this).select(id);refreshSelection();}catch(Exception error){Toast.makeText(this,t("无法保存场景，原配置保留","Could not save the scenario. Your configuration is unchanged."),Toast.LENGTH_LONG).show();}});}
    chosenScenario.setText(current);selectionNote.setText(autoReason(current));disclosureLabel.setText(expanded?t("收起场景","Hide scenarios"):t("展开场景 · 手动调整","Show scenarios · Adjust manually"));disclosureChevron.setText(expanded?"⌃":"⌄");scenarios.setContentDescription(t("当前选择","Current selection")+" · "+current+" · "+selectionNote.getText()+" · "+disclosureLabel.getText());scenarios.setVisibility(auto&&choices.length()>0?View.VISIBLE:View.GONE);
   } catch(Exception ignored){requiredAccount="";homeAccounts.removeAllViews();settingsAccounts.removeAllViews();emptyNote.setText(t("场景暂不可用，请检查配置来源","Scenarios are unavailable. Check the configuration source."));emptyNote.setVisibility(View.VISIBLE);importCard.setVisibility(View.VISIBLE);cards.removeAllViews();scenarios.setVisibility(View.GONE);automatic.setEnabled(false);}
-  finally{settingsAccountSection.setVisibility(settingsAccounts.getChildCount()==0?View.GONE:View.VISIBLE);refreshingSelection=false;}
+  finally {
+   settingsAccountSection.setVisibility(settingsAccounts.getChildCount()==0?View.GONE:View.VISIBLE);
+   ViewGroup.LayoutParams accessoryBounds = heroAccessory.getLayoutParams();
+   int height = automatic.isChecked() && !expanded ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(70);
+   if(accessoryBounds.height != height){
+    accessoryBounds.height = height;
+    heroAccessory.setLayoutParams(accessoryBounds);
+   }
+   refreshingSelection=false;
+  }
  }
- @Override protected void onPostResume(){super.onPostResume();if(!connectOnLaunch){return;}connectOnLaunch=false;if(TunnelService.active||!requiredAccount.isEmpty()||VpnService.prepare(this)!=null){return;}try{if(MobileSelection.get(this).snapshot().getJSONArray("choices").length()>0)connect();}catch(Exception ignored){}}
  @Override protected void onResume() { super.onResume();boolean report=reviewingVpnRemoval;reviewingVpnRemoval=false;updateVpnRemoval(report); alertSettings.refresh(); refreshSelection(); handler.post(refresh); }
- @Override protected void onPause() { handler.removeCallbacks(refresh);traffic.reset(); super.onPause(); }
+ @Override protected void onNewIntent(Intent intent) {
+  super.onNewIntent(intent);
+  setIntent(intent);
+ }
+ @Override protected void onPostResume() {
+  super.onPostResume();
+  if(updates!=null)updates.resume();
+  if(!connectOnLaunch)return;
+  connectOnLaunch=false;
+  if(TunnelService.active||(!automatic.isChecked()&&!requiredAccount.isEmpty())||VpnService.prepare(this)!=null)return;
+  try{if(MobileSelection.get(this).snapshot().getJSONArray("choices").length()>0)connect();}catch(Exception ignored){}
+ }
+ @Override protected void onDestroy() {
+  if(updates!=null)updates.close();
+  super.onDestroy();
+ }
+ @Override protected void onPause() {
+  if(updates!=null)updates.pause();
+  handler.removeCallbacks(refresh);traffic.reset();super.onPause();
+ }
 }

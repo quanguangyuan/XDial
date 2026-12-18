@@ -485,6 +485,12 @@ func (c *anyConnectRuntimeCapability) available() bool {
 		preparedAnyConnectSessionAlive(snapshot.session)
 }
 
+func (c *anyConnectRuntimeCapability) recovering() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.stopped && c.line != nil && c.recovery != nil
+}
+
 func (c *anyConnectRuntimeCapability) deactivate(
 	expectedBridge *engine.VPNBridge,
 	expectedSession *session.ConnSession,

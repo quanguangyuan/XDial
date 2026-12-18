@@ -1412,7 +1412,7 @@ func TestGenerateNEScenarioSplitsDirectAndAnyConnectDNSWithIPv4OnlyVPN(t *testin
 		t.Fatalf("default VPN catch-all DNS rule must force ipv4_only: %v", r2)
 	}
 
-	// Android NE (systemDNS != nil): Direct uses captured system DNS in mobilePublicDNSTag.
+	// Android NE (systemDNS != nil): Direct filters answers from the captured resolver.
 	androidRaw, err := GenerateSingBoxAndroid(p, t.TempDir(), []string{"202.96.209.133"})
 	if err != nil {
 		t.Fatal(err)
@@ -1425,16 +1425,16 @@ func TestGenerateNEScenarioSplitsDirectAndAnyConnectDNSWithIPv4OnlyVPN(t *testin
 	if len(androidRules) != 3 {
 		t.Fatalf("expected 3 Android DNS rules, got %v", androidRules)
 	}
-	if androidRules[1].(map[string]interface{})["server"] != mobilePublicDNSTag {
-		t.Fatalf("Android direct DNS rule must use captured Underlay DNS %s: %v", mobilePublicDNSTag, androidRules[1])
+	if androidRules[1].(map[string]interface{})["server"] != mobileDirectDNSTag {
+		t.Fatalf("Android direct DNS rule must use captured Underlay DNS %s: %v", mobileDirectDNSTag, androidRules[1])
 	}
 	for _, rawServer := range androidCfg.DNS["servers"].([]interface{}) {
 		server := rawServer.(map[string]interface{})
 		if server["tag"] == mobilePublicDNSTag && server["server"] != "202.96.209.133" {
 			t.Fatalf("Android Underlay DNS server not updated: %v", server)
 		}
-		if server["tag"] == mobileDirectDNSTag {
-			t.Fatalf("Android must not register Darwin underlay transport: %v", server)
+		if server["tag"] == mobileDirectDNSTag && (server["use_captured_dns"] != true || server["fallback"] != mobilePublicDNSTag) {
+			t.Fatalf("Android Direct must delegate to captured DNS: %v", server)
 		}
 	}
 }

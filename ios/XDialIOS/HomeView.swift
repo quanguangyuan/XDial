@@ -16,6 +16,7 @@ struct HomeView: View {
     @State private var isConfirmingReset = false
     @State private var tailscaleLoginLineID: String?
     @State private var tailscaleLoginError: String?
+    @State private var lineHealth: LineHealth?
     @State private var trafficRate = TrafficRate.unavailable
     /// 按当前网络自动选场景；手动点了别的场景就关掉。
     @AppStorage("xdial.auto-scenario") private var autoScenario = true
@@ -435,7 +436,8 @@ struct HomeView: View {
         case "disconnecting": return app.tr("正在断开…", "Disconnecting…")
         case "reconnecting": return app.tr("正在重连…", "Reconnecting…")
         case "action-required": return app.tr("需要登录 Tailscale", "Tailscale Sign-in Required")
-        case "connected": return app.tr("已连接", "Connected")
+        case "connected":
+            return lineHealth?.title(isChinese: app.language == .zh) ?? app.tr("已连接", "Connected")
         default:
             if app.onDemandStandby {
                 let title = app.tr("不需要 VPN", "VPN Not Needed")
@@ -512,7 +514,7 @@ struct HomeView: View {
             DialControl(
                 phase: app.onDemandStandby ? .connected : phase,
                 isDimmed: !app.onDemandStandby && isIdle && !app.canConnect && !app.activeScenarioNeedsSignIn,
-                connectedTint: app.onDemandStandby ? XDialTheme.accent : XDialTheme.success,
+                connectedTint: app.onDemandStandby ? XDialTheme.accent : connectedTint,
                 diameter: dialDiameter,
                 action: dialTapped
             )
@@ -627,10 +629,14 @@ struct HomeView: View {
         .ignoresSafeArea()
     }
 
+    private var connectedTint: Color {
+        lineHealth == nil ? XDialTheme.success : XDialTheme.warning
+    }
+
     private var phaseTint: Color {
         switch phase {
         case .idle, .working: return XDialTheme.accent
-        case .connected: return XDialTheme.success
+        case .connected: return connectedTint
         case .attention: return XDialTheme.warning
         }
     }
@@ -644,6 +650,7 @@ struct HomeView: View {
 
     private func sampleTraffic() async {
         guard samplesTraffic else {
+            lineHealth = nil
             trafficRate = .unavailable
             return
         }
@@ -651,6 +658,9 @@ struct HomeView: View {
         while !Task.isCancelled {
             let totals = await app.trafficTotals()
             guard !Task.isCancelled else { return }
+            if let totals {
+                lineHealth = totals.health.flatMap(LineHealth.init(rawValue:))
+            }
             if let rate = estimator.update(totals, sampledAt: Date()) {
                 trafficRate = rate
             }

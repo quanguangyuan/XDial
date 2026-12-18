@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -935,3 +936,75 @@ func (c *engineTestStatusCallback) OnStatusChanged(statusJSON string) {
 }
 
 func (c *engineTestStatusCallback) OnError(int, string) {}
+
+func TestVPNClientCancelStalledHandshake(t *testing.T) {
+	for _, stage := range []string{"tls", "init", "password", "connect"} {
+		t.Run(stage, func(t *testing.T) {
+			setupEngineSSLConTest(t)
+			cert := testGatewayCertificate(t)
+			ln, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			client := NewVPNClient()
+			cfg := VPNConfig{Server: ln.Addr().String(), Username: "fixture", Password: "fixture", AllowInsecure: true}
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.ConnectContext(ctx, cfg)
+				done <- err
+			}()
+			defer func() {
+				cancel()
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Errorf("want cancellation, got %v", err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Error("handshake did not stop")
+				}
+			}()
+			_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+			raw, err := ln.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+			if stage == "tls" {
+				if _, err := io.ReadFull(raw, make([]byte, 1)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				conn := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{cert}})
+				reader := bufio.NewReader(conn)
+				for _, step := range []string{"init", "password", "connect"} {
+					req, err := http.ReadRequest(reader)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, _ = io.Copy(io.Discard, req.Body)
+					_ = req.Body.Close()
+					if step == stage {
+						break
+					}
+					body := `<config-auth type="auth-request"><auth><form action="/auth"/></auth></config-auth>`
+					if step == "password" {
+						body = `<config-auth type="complete"><session-token>fixture</session-token></config-auth>`
+					}
+					if _, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cancel()
+			_ = raw.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := io.Copy(io.Discard, raw); err != nil && !errors.Is(err, syscall.ECONNRESET) {
+				t.Fatalf("client socket not released: %v", err)
+			}
+		})
+	}
+}

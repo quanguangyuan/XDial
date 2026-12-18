@@ -26,6 +26,8 @@ type anyConnectLineRuntime struct {
 	mu        sync.RWMutex
 	bridge    *engine.VPNBridge
 	dnsServer []netip.Addr
+	dns       *enterpriseResolver
+	health    lineHealth
 }
 
 func newAnyConnectLineRuntime(
@@ -55,6 +57,11 @@ func (l *anyConnectLineRuntime) activate(
 	l.mu.Lock()
 	l.bridge = bridge
 	l.dnsServer = append([]netip.Addr(nil), dnsServer...)
+	l.resetDNSLocked()
+	l.health.failures, l.health.successes = 0, 0
+	if l.health.state != "recovering" {
+		l.health.state = ""
+	}
 	l.mu.Unlock()
 }
 
@@ -68,6 +75,7 @@ func (l *anyConnectLineRuntime) deactivate(
 	}
 	l.bridge = nil
 	l.dnsServer = nil
+	l.dns = nil
 	return true
 }
 
@@ -113,9 +121,28 @@ func (l *anyConnectLineRuntime) Exchange(
 	ctx context.Context,
 	message *mDNS.Msg,
 ) (*mDNS.Msg, error) {
-	bridge, servers := l.snapshot()
-	if bridge == nil || len(servers) == 0 {
+	l.mu.RLock()
+	resolver := l.dns
+	l.mu.RUnlock()
+	if resolver == nil {
 		return nil, errMobileDNSFailed
 	}
-	return newBridgeDNSExchanger(bridge, servers).Exchange(ctx, message)
+	answer, err := resolver.Exchange(ctx, message)
+	l.mu.RLock()
+	current := l.dns == resolver
+	l.mu.RUnlock()
+	if !current {
+		return nil, errMobileDNSFailed
+	}
+	return answer, err
+}
+
+func (l *anyConnectLineRuntime) resetDNSLocked() {
+	if l.bridge == nil || len(l.dnsServer) == 0 {
+		l.dns = nil
+		return
+	}
+	exchange := &bridgeDNSExchanger{bridge: l.bridge}
+	l.dns = newEnterpriseResolver(l.dnsServer, exchange.queryServer)
+	l.dns.observe = l.observeDNS
 }

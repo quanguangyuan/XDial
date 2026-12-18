@@ -379,7 +379,10 @@ func TestLineRecoveryClosedGateExpiresAfterBoundedLease(t *testing.T) {
 	// The host reports sleep and then disappears without a wake.
 	setGate(t, l, true, true, 40)
 	dropActiveSession(t, l)
-	eventually(t, "normal accounting after the lease", func() bool { return !l.IsRunning() })
+	// Detaching marks the Box stopped before cleanup delivers OnError.
+	eventually(t, "normal accounting after the lease", func() bool {
+		return !l.IsRunning() && cb.errorCount() > 0
+	})
 	if vpn.count() != 1+maxAnyConnectReconnectAttempts || cb.errorCount() != 1 {
 		t.Fatalf("expired lease: connects=%d errors=%d", vpn.count(), cb.errorCount())
 	}

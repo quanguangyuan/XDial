@@ -8,48 +8,67 @@ import (
 	"github.com/sagernet/sing/service"
 )
 
-// All cold AnyConnect rule fetches in the Apple host share sslcon's process
-// session. The traffic runtime lives in the separate packet tunnel provider.
-var appleColdVPNLease = make(chan struct{}, 1)
+// sslcon owns one session per process. A temporary session belongs to one
+// rule only. The caller retains ownership of a borrowed traffic session.
+var coldVPNLease = make(chan struct{}, 1)
 
 func fetchAppleColdRule(profile *config.Profile, lineID, basePath, url string, limit int64) ([]byte, error) {
 	data, err := config.GenerateAppleColdRuleAcquisition(profile, lineID, basePath, appleResourceDNS())
 	if err != nil {
 		return nil, err
 	}
+	return fetchColdRule(boxContext(context.Background()), data, profile.FindLine(lineID), url, limit, nil,
+		func(_ context.Context, _ *Libbox, server string) (string, error) { return ResolveServerIPv4(server) })
+}
+
+func fetchColdRule(parent context.Context, data []byte, line *config.Line, url string, limit int64,
+	borrowed *anyConnectLineRuntime, prepareVPN func(context.Context, *Libbox, string) (string, error),
+) ([]byte, error) {
 	outbound, resolver, err := resourceAcquisitionTags(data)
 	if err != nil {
 		return nil, err
 	}
-	line := profile.FindLine(lineID)
 	if line == nil {
 		return nil, fmt.Errorf("rule-set download Line is unavailable")
 	}
-	parent, cancel := context.WithTimeout(context.Background(), lineProfileSourceTimeout)
+	ctx, cancel := context.WithTimeout(parent, lineProfileSourceTimeout)
 	defer cancel()
-	ctx := boxContext(parent)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch line.Type {
 	case config.LineTypeVPN:
+		if borrowed != nil {
+			ctx = service.ContextWith[*anyConnectLineRuntime](ctx, borrowed)
+			break
+		}
 		if line.VPNUsername == "" || line.VPNPassword == "" {
 			return nil, fmt.Errorf("rule-set download AnyConnect credentials are missing")
 		}
 		select {
-		case appleColdVPNLease <- struct{}{}:
-			defer func() { <-appleColdVPNLease }()
+		case coldVPNLease <- struct{}{}:
+			defer func() { <-coldVPNLease }()
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		ip, err := ResolveServerIPv4(line.VPNServer)
+		owner := New(nil)
+		ip, err := prepareVPN(ctx, owner, line.VPNServer)
 		if err != nil {
 			return nil, err
 		}
-		vpn, err := New(nil).createAnyConnectRuntimeCapability(startVPNConfig(
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		vpn, err := owner.createAnyConnectRuntimeCapabilityContext(ctx, startVPNConfig(
 			line.VPNServer, ip, line.VPNUsername, line.VPNPassword, line.AllowInsecure,
 		))
 		if err != nil {
 			return nil, redactedFailure{"rule-set download AnyConnect connection failed", err}
 		}
 		defer vpn.stop()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ctx = service.ContextWith[*anyConnectLineRuntime](ctx, vpn.line)
 	case config.LineTypeTailscale:
 		locks, err := acquireTailscaleStateLocks(string(data))

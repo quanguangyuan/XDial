@@ -10,6 +10,7 @@ struct MobileSettingsView: View {
     @ObservedObject private var location = LocationScenarios.shared
     @State private var timelineSnapshot: ConnectionTimeline.File?
     @State private var runtimeDiagnosticSummary: String?
+    @State private var diagnosticHealth: LineHealth?
     @State private var exportDocument: MobileJSONDocument?
     @State private var isExporting = false
     @State private var isImporting = false
@@ -210,8 +211,10 @@ struct MobileSettingsView: View {
         .task(id: diagnosticsTimelineRefreshKey) {
             async let timeline = app.connectionTimelineSnapshot()
             async let runtime = app.runtimeDiagnosticSummary()
+            async let totals = app.trafficTotals()
             timelineSnapshot = await timeline
             runtimeDiagnosticSummary = await runtime
+            diagnosticHealth = (await totals)?.health.flatMap(LineHealth.init(rawValue:))
         }
     }
 
@@ -268,6 +271,14 @@ struct MobileSettingsView: View {
                     isOn: $app.systemOnDemandEnabled
                 )
                 .accessibilityIdentifier("system-on-demand-reconnect")
+                Toggle(isOn: $app.systemSettingsStartEnabled) {
+                    Text(app.tr("允许从系统设置连接", "Allow connecting from Settings"))
+                    Text(app.tr(
+                        "在 XDial 里连接成功后，账号和当前线路、场景会保存在本机钥匙串，「设置 › VPN」里的开关就能直接连接。关闭后立即删除这份保存。",
+                        "After XDial connects, the account and the current line and scenario are kept in this device's keychain so the switch in Settings › VPN can connect. Turning this off deletes them right away."
+                    ))
+                }
+                .accessibilityIdentifier("settings-system-settings-start")
                 Toggle(
                     MobileDeviceCopy.liveActivityToggleTitle(isChinese: app.language == .zh, isPad: isPad),
                     isOn: Binding(
@@ -457,7 +468,8 @@ struct MobileSettingsView: View {
 
     private var diagnosticStatus: String {
         switch app.engine.status {
-        case "connected": return app.tr("已连接", "Connected")
+        case "connected":
+            return diagnosticHealth?.title(isChinese: app.language == .zh) ?? app.tr("已连接", "Connected")
         case "connecting": return app.tr("正在连接", "Connecting")
         case "action-required": return app.tr("需要登录 Tailscale", "Tailscale sign-in required")
         case "disconnecting": return app.tr("正在断开", "Disconnecting")
@@ -472,16 +484,11 @@ struct MobileSettingsView: View {
     }
 
     private var systemOnDemandStatusText: String {
-        switch app.systemOnDemandState {
-        case .disabled:
-            return app.tr("未启用", "Disabled")
-        case .pending:
-            return app.tr("等待系统接管", "Waiting for system reconnect")
-        case .active:
-            return app.tr("系统已启用", "Enabled by system")
-        case .failed(let message):
-            return systemOnDemandFailureText(message, isChinese: app.language == .zh)
-        }
+        MobileDiagnosticsService.systemOnDemandStatusText(
+            state: app.systemOnDemandState,
+            tunnelActiveOrBusy: app.hasActiveTunnel || app.isBusy,
+            isChinese: app.language == .zh
+        )
     }
 
     private var diagnosticReport: String {

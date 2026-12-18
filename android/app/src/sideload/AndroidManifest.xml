@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+ <application>
+  <meta-data android:name="xdial.updateBase" android:value="${xdialUpdateBase}"/>
+  <meta-data android:name="xdial.displayBuild" android:value="${xdialDisplayBuild}"/>
+  <service android:name=".UpdateJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+  <provider android:name=".UpdateProvider" android:authorities="${applicationId}.update" android:exported="false" android:grantUriPermissions="true"/>
+ </application>
+</manifest>
