@@ -1,4 +1,4 @@
-//go:build with_gvisor && !windows && !android && !ios
+//go:build with_gvisor && linux && !android
 
 package libbox
 

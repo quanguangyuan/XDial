@@ -1,4 +1,4 @@
-//go:build !android && !ios
+//go:build (windows || linux) && !android
 
 package libbox
 

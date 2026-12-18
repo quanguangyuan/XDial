@@ -65,6 +65,9 @@ func TestEndpointEditor(t *testing.T) {
 	}
 }
 func TestPacketProxyBinding(t *testing.T) {
+	if !packetCompiler {
+		t.Skip("Wintun packet engine is built only for Windows and Linux")
+	}
 	p := scopedFixture()
 	p.Lines = append(p.Lines, config.Line{ID: "local-proxy", Name: "proxy", Type: config.LineTypeTrojan, Enabled: true, TrojanServer: "proxy.invalid", TrojanPort: 443, TrojanPassword: "synthetic-only"})
 	p.Scenarios[0].Bindings[0].LineID = "local-proxy"

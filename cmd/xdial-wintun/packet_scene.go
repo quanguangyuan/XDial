@@ -1,14 +1,12 @@
 package main
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
-	"github.com/kafeifei/xdial/core/libbox"
 )
 
 const packetMarker = "+scene:"
@@ -71,21 +69,6 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 		}
 	}
 	return raw, nil
-}
-func compilePacket(raw, dir, name string, dns []string, mtu int, resources map[string]string) (string, error) {
-	data := make(map[string][]byte)
-	for u, encoded := range resources {
-		v, e := base64.StdEncoding.DecodeString(encoded)
-		if e != nil {
-			return "", errPacketRules
-		}
-		data[u] = v
-	}
-	generated, e := libbox.CompileWintunPacket(raw, dir, name, mtu, dns, data)
-	if e != nil {
-		return "", errPacketRules
-	}
-	return generated, nil
 }
 func validatePacket(raw string) error {
 	dir, e := os.MkdirTemp("", "xdial-rules-")

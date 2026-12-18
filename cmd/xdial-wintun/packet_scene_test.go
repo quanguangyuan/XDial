@@ -8,6 +8,9 @@ import (
 
 func checkPacketSeed(t *testing.T, lib string, c catalog) {
 	t.Helper()
+	if !packetCompiler {
+		return // The packet engine is built only for Windows and Linux.
+	}
 	count := 0
 	for _, sc := range c.scenes {
 		if sc.vpnID == "" {
