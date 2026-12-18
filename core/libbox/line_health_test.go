@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -147,6 +148,81 @@ func TestLineHealthDirectFallback(t *testing.T) {
 				t.Fatalf("expected %d rounds, got primary=%d backup=%d vpn=%d", tc.wantRounds, primary.Load(), backup.Load(), vpn.Load())
 			}
 		})
+	}
+}
+
+// A primary target that never answers must not consume the whole direct
+// budget: the real fetchOutboundProbe has to leave time for the fallback.
+type stallingPrimaryOutbound struct {
+	adapter.Outbound
+	target                   string
+	primaryDuration          atomic.Int64
+	backupDialed             atomic.Bool
+	backupHadRemainingBudget atomic.Bool
+}
+
+func (o *stallingPrimaryOutbound) Tag() string { return "direct" }
+
+func (o *stallingPrimaryOutbound) DialContext(ctx context.Context, network string, target M.Socksaddr) (net.Conn, error) {
+	switch target.Addr.String() {
+	case "1.1.1.1":
+		start := time.Now()
+		<-ctx.Done()
+		o.primaryDuration.Store(int64(time.Since(start)))
+		return nil, ctx.Err()
+	case "223.5.5.5":
+		o.backupDialed.Store(true)
+		deadline, ok := ctx.Deadline()
+		o.backupHadRemainingBudget.Store(ok && ctx.Err() == nil && time.Until(deadline) > 500*time.Millisecond)
+		return (&net.Dialer{}).DialContext(ctx, network, o.target)
+	}
+	return nil, errors.New("unexpected direct target")
+}
+
+func TestLineHealthDirectFallbackSharesRealBudget(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+
+	hold := make(chan struct{})
+	client := &gatedRecoveryVPNClient{hold: map[int]chan struct{}{2: hold}}
+	l, _ := startGatedAnyConnect(t, client)
+	defer close(hold)
+	direct := &stallingPrimaryOutbound{target: server.Listener.Addr().String()}
+	l.probeOutboundAddressFunc = func(ctx context.Context, out adapter.Outbound, ep outboundAddressProbeEndpoint, remaining int) (string, error) {
+		if out.Tag() == "vpn" {
+			return "", context.DeadlineExceeded
+		}
+		// Use the real probe over a stalling Direct; only the fallback URL is
+		// redirected to the local TLS server so its certificate verifies.
+		if ep.reachabilityOnly {
+			ep.url = server.URL
+		}
+		ctx = service.ContextWith[adapter.CertificateStore](ctx, &outboundTLSProbeTestCertificateStore{pool: pool})
+		return probeOutboundAddress(ctx, direct, ep, remaining)
+	}
+	line := l.anyConnectLine
+	r := line.dns
+	r.query = func(context.Context, netip.Addr, []byte, *mDNS.Msg) (*mDNS.Msg, error) {
+		return nil, errMobileDNSTimeout
+	}
+	for range 3 {
+		line.observeDNS(r, time.Second, errMobileDNSTimeout)
+	}
+	// Two proofs, each spending half of Direct's budget on the stalled primary.
+	for deadline := time.Now().Add(10 * time.Second); client.count() != 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for reconnect after fallback proof")
+		}
+	}
+	if !direct.backupDialed.Load() || !direct.backupHadRemainingBudget.Load() {
+		t.Fatalf("fallback starved: dialed=%v budget=%v", direct.backupDialed.Load(), direct.backupHadRemainingBudget.Load())
+	}
+	if d := time.Duration(direct.primaryDuration.Load()); d > 2500*time.Millisecond {
+		t.Fatalf("primary used %v of the shared 4s budget", d)
 	}
 }
 
