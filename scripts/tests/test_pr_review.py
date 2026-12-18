@@ -332,7 +332,10 @@ class AlignedReviewTests(TestCase):
                      "AGENTS.md", "macos/Host.entitlements", "android/AndroidManifest.xml",
                      "ios/project.yml", "ios/ExportOptions.plist", "macos/XDial.xcodeproj/project.pbxproj",
                      "scripts/publish-release.py", "scripts/release-contract.sh",
-                     "scripts/check-public-content.sh", "packaging/linux/postinst", ""):
+                     "scripts/check-public-content.sh", "packaging/linux/postinst", "",
+                     "scripts/check-beta-shared-formats.sh", "scripts/verify-release-helper-source.sh",
+                     "scripts/verify-macos-component-names.py", "scripts/verify-macos-deployment-target.py",
+                     "scripts/windows_preview.py"):
             self.assertTrue(scan.requires_manual_review(path), path)
         for files in ([{"filename": "a.md", "status": "renamed", "previous_filename": ".github/workflows/ci.yml"}],
                       [{"filename": "a.md", "status": "renamed"}], [], [{"filename": "a.md"}, {}]):

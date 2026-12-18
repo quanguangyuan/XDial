@@ -2331,7 +2331,10 @@ def requires_manual_review(path: str) -> bool:
         not path
         or path.startswith((".github/", "docs/agent/", ".cindy/", "scripts/pr-review/", "packaging/",
                             "scripts/publish-release", "scripts/release-", "scripts/verify-release",
-                            "scripts/check-public-content", "scripts/verify-macos-identity"))
+                            "scripts/check-public-content", "scripts/verify-macos-identity",
+                            # Checks release.yml, publish-release.py and release-contract.sh gate a release on.
+                            "scripts/check-beta-shared-formats", "scripts/verify-macos-component-names",
+                            "scripts/verify-macos-deployment-target", "scripts/windows_preview.py"))
         or name in {"agents.md", "claude.md", "architecture.md", "product-principles.md", "security.md",
                     "androidmanifest.xml", "project.yml", "store.yml", "exportoptions.plist"}
         or name.endswith((".entitlements", ".manifest", ".xcconfig", ".pbxproj", ".mobileprovision"))
