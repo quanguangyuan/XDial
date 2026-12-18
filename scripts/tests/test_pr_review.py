@@ -322,13 +322,22 @@ class AlignedReviewTests(TestCase):
 
     def test_sensitive_or_incomplete_files_veto_both_automatic_kinds(self):
         for path in ("DESIGN.md", "docs/plans/mobile.md", "core/engine/network_test.go", "ios/View.swift",
-                     "android/MainActivity.java", "macos/Title.swift", "appletv/Label.swift"):
+                     "android/MainActivity.java", "macos/Title.swift", "appletv/Label.swift",
+                     "core/engine/network.go", "core/libbox/service.go", "patches/sing-tun/0002-fix.patch",
+                     "go.mod", "go.sum", "Makefile", "scripts/prepare-patched-go-mod.sh",
+                     "scripts/test-windows-preview.ps1", "ios/XDialIOS/Info.plist"):
             self.assertFalse(scan.requires_manual_review(path), path)
-        for path in ("docs/product-principles.md", ".GITHUB/workflows/ci.yml", "scripts/pr-review/watch.py", "docs/agent/pr-review.md",
+        for path in ("docs/product-principles.md", ".GITHUB/workflows/ci.yml", "./.github/CODEOWNERS",
+                     "scripts/pr-review/watch.py", "docs/agent/pr-review.md", ".cindy/schedule.json",
                      "AGENTS.md", "macos/Host.entitlements", "android/AndroidManifest.xml",
-                     "core/engine/network.go", "patches/tun.patch", "go.mod", "ios/project.yml"):
+                     "ios/project.yml", "ios/ExportOptions.plist", "macos/XDial.xcodeproj/project.pbxproj",
+                     "scripts/publish-release.py", "scripts/release-contract.sh",
+                     "scripts/check-public-content.sh", "packaging/linux/postinst", "",
+                     "scripts/check-beta-shared-formats.sh", "scripts/verify-release-helper-source.sh",
+                     "scripts/verify-macos-component-names.py", "scripts/verify-macos-deployment-target.py",
+                     "scripts/windows_preview.py"):
             self.assertTrue(scan.requires_manual_review(path), path)
-        for files in ([{"filename": "a.md", "status": "renamed", "previous_filename": "Makefile"}],
+        for files in ([{"filename": "a.md", "status": "renamed", "previous_filename": ".github/workflows/ci.yml"}],
                       [{"filename": "a.md", "status": "renamed"}], [], [{"filename": "a.md"}, {}]):
             pr = _make_pr()
             pr["changedFiles"] = len(files)
@@ -1601,7 +1610,8 @@ class WatchDispatcherTests(TestCase):
         self.assertIn("纯方案文档", prompt)
         self.assertIn("核心网络行为", prompt)
         self.assertIn("不得降级", prompt)
-        self.assertIn("不要直接退回作者", prompt)
+        self.assertIn("--event REQUEST_CHANGES --kind", prompt)
+        self.assertIn("不打扰仓库管理员", prompt)
         self.assertNotIn("即使 CI 尚未跑完", prompt)
 
 

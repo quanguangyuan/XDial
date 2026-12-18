@@ -2319,18 +2319,25 @@ def sync_pr_labels(
 
 def requires_manual_review(path: str) -> bool:
     # A path can veto automatic approval, never establish that the diff is safe.
+    # Only governance, workflow, signing/privilege and release surfaces veto here.
+    # Core networking, dependency patches and build/test scripts are reviewed on
+    # their actual behavior and may merge automatically.
     path = path.strip().replace("\\", "/").lower()
+    while path.startswith("./"):
+        path = path[2:]
+    path = path.lstrip("/")
     name = path.rsplit("/", 1)[-1]
     return (
-        is_sensitive_ci_path(path)
-        or path.startswith(("docs/agent/", "packaging/", "patches/", ".cindy/"))
-        or (path.startswith(("core/engine/", "core/libbox/", "core/recovery/", "core/linuxcapture/",
-                             "core/linuxingress/", "core/linuxresolver/", "core/controlpipe/"))
-            and not name.endswith("_test.go"))
+        not path
+        or path.startswith((".github/", "docs/agent/", ".cindy/", "scripts/pr-review/", "packaging/",
+                            "scripts/publish-release", "scripts/release-", "scripts/verify-release",
+                            "scripts/check-public-content", "scripts/verify-macos-identity",
+                            # Checks release.yml, publish-release.py and release-contract.sh gate a release on.
+                            "scripts/check-beta-shared-formats", "scripts/verify-macos-component-names",
+                            "scripts/verify-macos-deployment-target", "scripts/windows_preview.py"))
         or name in {"agents.md", "claude.md", "architecture.md", "product-principles.md", "security.md",
-                    "androidmanifest.xml", "package.swift", "package.json", "go.mod", "go.sum"}
-        or name.endswith((".entitlements", ".plist", ".manifest", ".ps1", ".bat", ".cmd",
-                          ".xcconfig", ".pbxproj", ".mobileprovision", ".lock", ".patch"))
+                    "androidmanifest.xml", "project.yml", "store.yml", "exportoptions.plist"}
+        or name.endswith((".entitlements", ".manifest", ".xcconfig", ".pbxproj", ".mobileprovision"))
     )
 
 
