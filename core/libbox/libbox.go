@@ -591,6 +591,8 @@ type outboundAddressProbeEndpoint struct {
 	// resolver (IPv4 only) before dialing, instead of handing the name to the
 	// outbound.
 	lineResolved bool
+	// A health-only HEAD checks authenticated HTTPS without fetching an exit IP.
+	reachabilityOnly bool
 }
 
 type outboundAddressProbeError struct {
@@ -1183,7 +1185,7 @@ func probeOutboundAddress(
 	remainingEndpoints int,
 ) (string, error) {
 	body, err := fetchOutboundProbe(parentCtx, outbound, endpoint, remainingEndpoints)
-	if err != nil {
+	if err != nil || endpoint.reachabilityOnly {
 		return "", err
 	}
 	var address string
@@ -1198,8 +1200,8 @@ func probeOutboundAddress(
 	return address, nil
 }
 
-// fetchOutboundProbe sends one GET for a fixed probe endpoint through exactly
-// the given outbound and returns the body of a 200 response. The attempt gets
+// fetchOutboundProbe requests a fixed endpoint through exactly the given
+// outbound. Only exit and country probes need a body. The attempt gets
 // an equal share of the remaining time across remainingEndpoints.
 func fetchOutboundProbe(
 	parentCtx context.Context,
@@ -1267,7 +1269,11 @@ func fetchOutboundProbe(
 	})
 	defer stopConn()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.url, nil)
+	method := http.MethodGet
+	if endpoint.reachabilityOnly {
+		method = http.MethodHead
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint.url, nil)
 	if err != nil {
 		return nil, newOutboundAddressProbeError(
 			"request-failed",
@@ -1307,6 +1313,11 @@ func fetchOutboundProbe(
 		)
 	}
 	defer response.Body.Close()
+	// As in the mobile alternate check, even a 404 proves TLS reachability.
+	// Redirects are never followed.
+	if endpoint.reachabilityOnly && response.StatusCode >= 200 && response.StatusCode < 500 {
+		return nil, nil
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, newOutboundAddressProbeError(
 			fmt.Sprintf("http-status-%d", response.StatusCode),
