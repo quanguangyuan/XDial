@@ -330,7 +330,9 @@ func (t *packetFlowTracker) CloseFlow(reason tun.FlowCloseReason) {
 
 func newPacketIngress(options option.Inbound, platform *xdPlatformInterface, generation *packetGeneration) (*packetIngress, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	template, err := jsonext.Marshal(options)
+	// Inbound.MarshalJSONContext has a pointer receiver. Marshaling a value
+	// would omit the TUN options (including MTU) from the switch contract.
+	template, err := jsonext.Marshal(&options)
 	if err != nil {
 		cancel()
 		generation.close()

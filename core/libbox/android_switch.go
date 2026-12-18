@@ -45,7 +45,7 @@ func (l *Libbox) PrepareAndroidSwitch(profileJSON, systemDNSJSON, basePath, inte
 	if len(options.Inbounds) != 1 || options.Inbounds[0].Type != "tun" {
 		return fmt.Errorf("candidate must preserve packet ingress")
 	}
-	target, err := jsonext.Marshal(options.Inbounds[0])
+	target, err := jsonext.Marshal(&options.Inbounds[0])
 	if err != nil {
 		return err
 	}

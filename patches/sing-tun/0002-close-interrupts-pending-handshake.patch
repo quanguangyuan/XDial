@@ -1,0 +1,70 @@
+--- a/stack_gvisor_lazy.go
++++ b/stack_gvisor_lazy.go
+@@ -27,6 +27,8 @@
+ 	handshakeAccess sync.Mutex
+ 	handshakeDone   bool
+ 	handshakeErr    error
++	closeOnce       sync.Once
++	closed          chan struct{}
+ }
+ 
+ func (c *gLazyConn) HandshakeContext(ctx context.Context) error {
+@@ -42,22 +44,26 @@
+ 		wq       waiter.Queue
+ 		endpoint tcpip.Endpoint
+ 	)
+-	var cancel context.CancelFunc
+-	if parentDone := c.parentCtx.Done(); parentDone != nil {
+-		var handshakeCtx context.Context
+-		handshakeCtx, cancel = context.WithCancel(ctx)
+-		go func() {
++	handshakeCtx, cancel := context.WithCancel(ctx)
++	go func() {
++		select {
++		case <-c.parentCtx.Done():
++		case <-c.closed:
++		case <-handshakeCtx.Done():
++			return
++		}
++		// CreateEndpoint registers its waiter after this goroutine starts, so a
++		// single notification could be lost. Repeat it until the wait returns.
++		for handshakeCtx.Err() == nil {
++			wq.Notify(wq.Events())
+ 			select {
+-			case <-parentDone:
+-				wq.Notify(wq.Events())
+ 			case <-handshakeCtx.Done():
++			case <-time.After(10 * time.Millisecond):
+ 			}
+-		}()
+-	}
++		}
++	}()
+ 	endpoint, err := c.request.CreateEndpoint(&wq)
+-	if cancel != nil {
+-		cancel()
+-	}
++	cancel()
+ 	if err != nil {
+ 		gErr := gonet.TranslateNetstackError(err)
+ 		c.handshakeErr = gErr
+@@ -150,6 +156,9 @@
+ }
+ 
+ func (c *gLazyConn) Close() error {
++	// A pending handshake holds handshakeAccess until the peer answers. Wake it
++	// first, or Close waits for a peer that may never send the final ACK.
++	c.closeOnce.Do(func() { close(c.closed) })
+ 	if c.closeBeforeHandshake() {
+ 		return nil
+ 	}
+--- a/stack_gvisor_tcp.go
++++ b/stack_gvisor_tcp.go
+@@ -91,6 +91,7 @@
+ 		request:    r,
+ 		localAddr:  source.TCPAddr(),
+ 		remoteAddr: destination.TCPAddr(),
++		closed:     make(chan struct{}),
+ 	}
+ 	go f.handler.NewConnectionEx(f.ctx, conn, source, destination, nil)
+ }
