@@ -110,7 +110,11 @@ func (t *fakeGVisorTun) injectInbound(ipPacket []byte) {
 	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
 		Payload: buffer.MakeWithData(ipPacket),
 	})
-	t.ep.InjectInbound(header.IPv4ProtocolNumber, pkt)
+	protocol := header.IPv4ProtocolNumber
+	if len(ipPacket) > 0 && header.IPVersion(ipPacket) == header.IPv6Version {
+		protocol = header.IPv6ProtocolNumber
+	}
+	t.ep.InjectInbound(protocol, pkt)
 	pkt.DecRef()
 }
 

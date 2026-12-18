@@ -12,6 +12,8 @@ import (
 	"github.com/kafeifei/xdial/core/windowsdesktop"
 )
 
+var previewExitOnClose bool
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -22,6 +24,7 @@ func main() {
 func run(args []string) error {
 	flags := flag.NewFlagSet("xdial-desktop", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
+	flags.BoolVar(&previewExitOnClose, "preview-exit-on-close", false, "exit disposable preview when its window closes")
 	pipe := flags.String("pipe", "", "installer-published control pipe name")
 	sid := flags.String("server-sid", "", "installer-published service account SID")
 	dirFlag := flags.String("configuration", "", "user configuration directory")

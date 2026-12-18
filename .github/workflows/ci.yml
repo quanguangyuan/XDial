@@ -115,6 +115,12 @@ jobs:
           echo "$PWD/build/tools" >> "$GITHUB_PATH"
       - name: go test
         run: make test
+      - name: Wintun packet engine routing tests
+        # The engine builds only for the Windows transition client. Its gVisor
+        # routing tests run here with an opt-in tag that no product build sets.
+        run: |
+          GOWORK="$PWD/build/patched-go/xdial.work" GOFLAGS= go test -count=1 -timeout 120s \
+            -tags with_gvisor,with_utls,xdial_omit_tailssh,xdial_wintun_engine -run 'TestWintunPacket' -v ./core/libbox/
       - name: package size report contract tests
         run: python3 -m unittest discover -s scripts/tests -p test_package_size.py -v
       - name: PR review automation contract tests
@@ -247,6 +253,19 @@ jobs:
           GOARCH=arm64 go build -o build/windows/arm64/xdial-service.exe ./cmd/xdial-service/
           GOARCH=amd64 go build -o build/windows/amd64/xdial-desktop.exe ./cmd/xdial-desktop/
           GOARCH=arm64 go build -o build/windows/arm64/xdial-desktop.exe ./cmd/xdial-desktop/
+      - name: vet, test, and build the Wintun transition client
+        # Compile and unit tests only. Tests that create an adapter, change
+        # routes or touch the network stay behind explicit lab variables and
+        # run in the separate Wintun lab. The client is not distributed.
+        shell: bash
+        run: |
+          export GOWORK="$(cygpath -w "$PWD/build/patched-go/xdial.work")"
+          export GOFLAGS=
+          export CGO_ENABLED=0
+          go vet -tags with_gvisor,with_utls ./cmd/xdial-wintun/
+          go test -count=1 -timeout 180s -tags with_gvisor,with_utls ./cmd/xdial-wintun/
+          mkdir -p build/windows/amd64
+          GOARCH=amd64 go build -trimpath -tags with_gvisor,with_utls -o build/windows/amd64/xdial-wintun.exe ./cmd/xdial-wintun/
       - name: record the control-plane boundary
         shell: bash
         run: echo "Windows service and unprivileged desktop built. No signed callout is installed, and this job is not tray, install, or transparent-ingress acceptance." >> "$GITHUB_STEP_SUMMARY"

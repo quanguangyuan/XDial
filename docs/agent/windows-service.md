@@ -9,6 +9,7 @@
 - 系统入口是 WFP 事务适配器。签名 callout 不在本仓库，所以生产端口固定返回 ingress_unavailable，不创建 WFP 筛选、路由、DNS 设置或 TUN。ingressScope 为 wfp-absent。不能把 status 里的阶段读成系统流量已被接管。见 [系统入口](windows-ingress.md)。
 - Underlay 身份只来自接口名、索引、MTU、标志和地址的稳定摘要，范围是 interfaces-only。这里没有默认网关、DNS 服务器或路由度量，也不能据此做转发决定。DNS 接管属于后续入口事务。
 - 进程重启生成新的 instance，不恢复连接意图，也不把 Profile 写到磁盘。
+- 安装、切换或断开时如有资源撤销失败，服务返回 `cleanup_required`，暂停自动切换并拒绝新连接。再次调用 `disconnect` 会重试释放未撤销的租约和候选资源。全部清理成功后允许重新连接。
 - 安装、升级和卸载不是本入口。maintenance.lock 被其他进程独占时，连接和切换返回 maintenance_required；查询和断开不受影响。安装器尚未实现。
 
 ## 运行（不注册、不改网络）
@@ -36,6 +37,15 @@ Windows 管道的传输码仍是既有的 ok / request_failed。业务码在 pay
 
 ## 验证
 
+使用项目补丁工作区运行下列测试。VPNBridge 依赖 sslcon 的套接字控制补丁。
+
+    bash scripts/prepare-patched-go-mod.sh
+    GOWORK="$PWD/build/patched-go/xdial.work" go test -count=1 ./core/windowsservice/...
+
+Windows 的 Git Bash 中用 `cygpath -w` 把 GOWORK 转为绝对 Windows 路径。TestWindowsDesktopPipeTunnel 通过真实命名管道连接测试服务。测试入口独占一个 sslcon 会话，VPNClient 使用虚构账号登录本机 TLS 网关。只有测试子进程信任回环证书。测试验证主机名校验失败时不发送认证请求、认证拒绝时不建立隧道，以及 XML 令牌和 HTTP Cookie 两种返回路径。隧道建立后验证 CSTP 心跳、VPNBridge 的 UDP 数据往返、手动断开和网关主动断开。网关关闭后服务释放桥接资源，旧会话的通知不能关闭新连接。TestWindowsDesktopPipeAbsentCallout 单独验证生产 Open 在缺少驱动时拒绝连接。以上测试不访问生产网关，也不验证员工登录或系统流量接管。
+
 共享事务在非 Windows 主机的 go test ./core/windowsservice 中覆盖：无效 Profile 不触达入口、无签名 callout 时不保留连接意图、切换准备期间不撤回旧租约、瞬时失败走共享重试预算、观察器失败后拒绝连接。WFP 事务另用假端口覆盖提交顺序、DNS 失败回滚、事实变化退出旧快照和停止顺序。
 
 windows-latest 编译服务并运行该包及既有管道测试。交叉编译和 CI 编译都不是 Windows 真机上的安装、连接、切换、透明接入或卸载验收。
+
+服务会话使用 StrictLogin。首次认证表单可同时请求用户名和密码，也可先仅请求用户名。在后者中，同一条已验证的 TLS 连接须返回只要求密码的表单。每次握手只写入一次密码，遇到重复密码或额外验证字段即停止。peer-close 回环场景覆盖分步认证、HTTP Cookie、CSTP 收发与关闭。测试数据是虚构的，不能作为正式网关已接受凭据的证据。

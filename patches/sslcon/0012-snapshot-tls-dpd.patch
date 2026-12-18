@@ -1,0 +1,13 @@
+--- a/vpn/tls.go
++++ b/vpn/tls.go
+@@ -18 +18 @@
+-func tlsChannel(conn *tls.Conn, bufR *bufio.Reader, cSess *session.ConnSession, resp *http.Response) {
++func tlsChannel(conn *tls.Conn, bufR *bufio.Reader, cSess *session.ConnSession, resp *http.Response, forceDPD bool) {
+@@ -26 +26 @@
+-	if base.Cfg.XDialForceDPD() > 0 {
++	if forceDPD {
+--- a/vpn/tunnel.go
++++ b/vpn/tunnel.go
+@@ -140 +140 @@
+-	go tlsChannel(auth.Conn, auth.BufR, cSess, resp)
++	go tlsChannel(auth.Conn, auth.BufR, cSess, resp, base.Cfg.XDialForceDPD() > 0)

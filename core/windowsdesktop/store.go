@@ -235,9 +235,10 @@ func (s *Store) writeLocked(text string, creating bool) error {
 }
 
 type Scenario struct {
-	ID     string
-	Name   string
-	Active bool
+	LineName, AccountName, AccountUser string
+	ID                                 string
+	Name                               string
+	Active                             bool
 }
 
 func (s *Store) Scenarios() ([]Scenario, error) {
@@ -251,9 +252,18 @@ func (s *Store) Scenarios() ([]Scenario, error) {
 func scenariosFromRuntime(runtime string) ([]Scenario, error) {
 	var doc struct {
 		Active string `json:"active_scenario_id"`
-		Items  []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+		Lines  []struct {
+			ID, Name, Type string
+			Enabled        bool
+			Username       string `json:"vpn_username"`
+		} `json:"lines"`
+		Items []struct {
+			DefaultLine string `json:"default_line_id"`
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Bindings    []struct {
+				Line string `json:"line_id"`
+			} `json:"bindings"`
 		} `json:"scenarios"`
 	}
 	if err := json.Unmarshal([]byte(runtime), &doc); err != nil {
@@ -268,7 +278,35 @@ func scenariosFromRuntime(runtime string) ([]Scenario, error) {
 		if name == "" {
 			name = item.ID
 		}
-		out = append(out, Scenario{ID: item.ID, Name: name, Active: item.ID == doc.Active})
+		scene := Scenario{ID: item.ID, Name: name, Active: item.ID == doc.Active}
+		// Only a VPN this scenario actually routes to may fill the account
+		// card: the default line first, then rule bindings in match order.
+		refs := []string{item.DefaultLine}
+		for _, b := range item.Bindings {
+			refs = append(refs, b.Line)
+		}
+		for _, line := range doc.Lines {
+			if line.ID == item.DefaultLine {
+				scene.LineName = line.Name
+				if scene.LineName == "" && line.Type == "direct" {
+					scene.LineName = "直连"
+				}
+			}
+		}
+	account:
+		for _, ref := range refs {
+			for _, line := range doc.Lines {
+				if ref != "" && line.ID == ref && line.Enabled && line.Type == "vpn" {
+					scene.AccountName = line.Name
+					if scene.AccountName == "" {
+						scene.AccountName = "VPN 账号"
+					}
+					scene.AccountUser = line.Username
+					break account
+				}
+			}
+		}
+		out = append(out, scene)
 	}
 	return out, nil
 }

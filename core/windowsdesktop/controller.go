@@ -46,7 +46,13 @@ func Explain(code string) string {
 	case "maintenance_required":
 		return "安装维护未完成，请先恢复或完成升级"
 	case "cleanup_required":
-		return "上次系统入口未能完整撤销，需要恢复后再连接"
+		return "上次系统入口未能完整撤销，请先断开并清理后再连接"
+	case "ingress_install_failed":
+		return "系统入口启用失败，请检查服务状态"
+	case "switch_failed":
+		return "场景切换失败，请核对当前连接状态"
+	case "cancelled":
+		return "操作已取消"
 	case "revision_conflict":
 		return "服务状态已变化，请再试一次"
 	case "invalid_profile_or_missing_cache":
@@ -95,6 +101,8 @@ type Service interface {
 
 // View is the desktop snapshot. It does not invent traffic rates or an egress.
 type View struct {
+	Instance              string
+	Revision              uint64
 	ServiceUp             bool
 	Phase                 string
 	Desired               bool
@@ -107,6 +115,9 @@ type View struct {
 }
 
 func (v View) StatusText() string {
+	if v.ServiceUp && v.CleanupRequired {
+		return "待清理"
+	}
 	switch v.Phase {
 	case "unavailable":
 		return "服务未运行"
@@ -115,6 +126,9 @@ func (v View) StatusText() string {
 	case "connecting":
 		return "正在连接"
 	case "connected":
+		if !v.ServiceUp || v.Ingress == "unavailable" || v.Code == "ingress_unavailable" || v.IngressScope == "wfp-absent" || v.IngressScope == "none" {
+			return "未确认连接"
+		}
 		return "已连接"
 	case "waiting_network":
 		return "等待网络"
@@ -143,7 +157,22 @@ func (v View) IngressText() string {
 	return "系统入口：" + v.Ingress
 }
 
+func (v View) CanConnect() bool {
+	return v.ServiceUp && !v.Desired && !v.CleanupRequired && !v.NetworkObserverFailed &&
+		v.Ingress == "ready" && v.IngressScope != "wfp-absent" && v.IngressScope != "none"
+}
+
+func (v View) CanDisconnect() bool {
+	return v.ServiceUp && (v.Desired || v.CleanupRequired)
+}
+
 func (v View) ActionText() string {
+	if v.CleanupRequired {
+		if v.Desired {
+			return "断开并清理"
+		}
+		return "重试清理"
+	}
 	if v.Desired {
 		if v.Phase == "connected" {
 			return "断开"
@@ -222,27 +251,61 @@ func (c *Controller) Disconnect(ctx context.Context) (View, error) {
 	return c.mutate(ctx, "disconnect", "")
 }
 
+// DisconnectFromView binds a click to the session shown when the user chose
+// the action. Never replay cleanup against a newer connection on conflict.
+func (c *Controller) DisconnectFromView(ctx context.Context, observed View) (View, error) {
+	if !observed.CanDisconnect() {
+		return observed, &OpError{Code: "invalid_state"}
+	}
+	expected := Status{Instance: observed.Instance, Revision: observed.Revision}
+	code, next, err := c.service.Call(ctx, "disconnect", expected, "")
+	if err != nil {
+		return c.fail(err)
+	}
+	view := viewFrom(next, observed.Scenarios, code)
+	if code != "ok" {
+		return view, &OpError{Code: code}
+	}
+	return view, nil
+}
+
 // SelectScenario saves a disconnected choice locally. A desired connection
 // submits the new profile to the service; the old connection stays up until
 // that service transaction commits.
 func (c *Controller) SelectScenario(ctx context.Context, id string) (View, error) {
+	return c.SelectFromView(ctx, id, c.Snapshot(ctx))
+}
+
+func (c *Controller) SelectFromView(ctx context.Context, id string, observed View) (View, error) {
+	current := c.Snapshot(ctx)
+	if current.ServiceUp != observed.ServiceUp || current.Desired != observed.Desired || current.Instance != observed.Instance || current.Revision != observed.Revision {
+		return current, &OpError{Code: "revision_conflict"}
+	}
+	if !current.ServiceUp && current.Code != "service_unavailable" {
+		return current, &OpError{Code: current.Code}
+	}
+	if current.CleanupRequired {
+		return current, &OpError{Code: "cleanup_required"}
+	}
 	next, runtime, err := c.store.PreviewScenario(id)
 	if err != nil {
-		return c.fail(err)
+		return current, operationError(err)
 	}
-	current := c.Snapshot(ctx)
 	if !current.ServiceUp || !current.Desired {
 		if err = c.store.Save(next); err != nil {
-			return c.fail(err)
+			return current, operationError(err)
 		}
 		return c.Snapshot(ctx), nil
 	}
-	view, err := c.mutate(ctx, "switch", runtime)
+	code, status, err := c.service.Call(ctx, "switch", Status{Instance: current.Instance, Revision: current.Revision}, runtime)
 	if err != nil {
-		return view, err
+		return c.fail(err)
+	}
+	if code != "ok" {
+		return viewFrom(status, current.Scenarios, code), &OpError{Code: code}
 	}
 	if err = c.store.Save(next); err != nil {
-		return c.fail(err)
+		return viewFrom(status, current.Scenarios, ""), operationError(err)
 	}
 	return c.Snapshot(ctx), nil
 }
@@ -294,28 +357,31 @@ func (c *Controller) fail(err error) (View, error) {
 			view.Phase = "disconnected"
 		}
 	}
-	var op *OpError
-	switch {
-	case errors.As(err, &op):
-		view.Code = op.Code
-		return view, err
-	case errors.Is(err, ErrConflict):
-		view.Code = "configuration_conflict"
-	case errors.Is(err, ErrNoScenario):
-		view.Code = "no_scenario"
-	case errors.Is(err, ErrBusy):
-		view.Code = "configuration_busy"
-	case errors.Is(err, ErrAbsent), errors.Is(err, ErrUnreadable):
-		view.Code = "configuration_unreadable"
-	default:
-		view.Code = "service_unavailable"
+	op := operationError(err)
+	view.Code = op.Code
+	if op.Code == "service_unavailable" {
 		view.Phase = "unavailable"
-		err = &OpError{Code: view.Code, Err: err}
 	}
-	if view.Code != "" {
-		err = &OpError{Code: view.Code, Err: err}
+	return view, op
+}
+
+func operationError(err error) *OpError {
+	var op *OpError
+	if errors.As(err, &op) {
+		return op
 	}
-	return view, err
+	code := "service_unavailable"
+	switch {
+	case errors.Is(err, ErrConflict):
+		code = "configuration_conflict"
+	case errors.Is(err, ErrNoScenario):
+		code = "no_scenario"
+	case errors.Is(err, ErrBusy):
+		code = "configuration_busy"
+	case errors.Is(err, ErrAbsent), errors.Is(err, ErrUnreadable):
+		code = "configuration_unreadable"
+	}
+	return &OpError{Code: code, Err: err}
 }
 
 func viewFrom(status Status, scenes []Scenario, code string) View {
@@ -330,10 +396,18 @@ func viewFrom(status Status, scenes []Scenario, code string) View {
 	if phase == "" {
 		phase = "disconnected"
 	}
-	if code == "" && status.Ingress == "unavailable" {
-		code = "ingress_unavailable"
+	if code == "" {
+		switch {
+		case status.CleanupRequired:
+			code = "cleanup_required"
+		case status.NetworkObserverFailed:
+			code = "network_observer_failed"
+		case status.Ingress == "unavailable":
+			code = "ingress_unavailable"
+		}
 	}
-	view := View{
+	return View{
+		Instance: status.Instance, Revision: status.Revision,
 		ServiceUp:             true,
 		Phase:                 phase,
 		Desired:               state.Desired,
@@ -344,13 +418,6 @@ func viewFrom(status Status, scenes []Scenario, code string) View {
 		NetworkObserverFailed: status.NetworkObserverFailed,
 		CleanupRequired:       status.CleanupRequired,
 	}
-	if status.CleanupRequired && view.Code == "" {
-		view.Code = "cleanup_required"
-	}
-	if status.NetworkObserverFailed && view.Code == "" {
-		view.Code = "network_observer_failed"
-	}
-	return view
 }
 
 // controlProfileCode checks a runtime profile before it crosses the control

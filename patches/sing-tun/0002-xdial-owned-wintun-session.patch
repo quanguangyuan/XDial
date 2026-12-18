@@ -1,0 +1,43 @@
+--- /dev/null
++++ b/xdial_owner_windows.go
+@@ -0,0 +1,40 @@
++package tun
++
++import (
++	"github.com/sagernet/sing-tun/internal/wintun"
++	"os"
++)
++
++// XDialAdapterOwner retains the creating handle without starting a ring.
++// The service serializes sessions and closes the owner last. Never adopt
++// another process's adapter, even when its display name matches.
++type XDialAdapterOwner struct {
++	adapter *wintun.Adapter
++	name    string
++}
++
++func NewXDialAdapterOwner(name string) (*XDialAdapterOwner, error) {
++	a, err := wintun.CreateAdapter(name, TunnelType, generateGUIDByDeviceName(name))
++	if err != nil {
++		return nil, err
++	}
++	return &XDialAdapterOwner{a, name}, nil
++}
++func (o *XDialAdapterOwner) LUID() uint64 { return o.adapter.LUID() }
++func (o *XDialAdapterOwner) Close() error { return o.adapter.Close() }
++func (o *XDialAdapterOwner) OpenSession(mtu uint32) (*NativeTun, error) {
++	a, err := wintun.OpenAdapter(o.name)
++	if err != nil {
++		return nil, err
++	}
++	if a.LUID() != o.LUID() {
++		a.Close()
++		return nil, os.ErrInvalid
++	}
++	session, err := a.StartSession(0x800000)
++	if err != nil {
++		a.Close()
++		return nil, err
++	}
++	return &NativeTun{adapter: a, options: Options{Name: o.name, MTU: mtu, EXP_ExternalConfiguration: true}, session: session, readWait: session.ReadWaitEvent()}, nil
++}

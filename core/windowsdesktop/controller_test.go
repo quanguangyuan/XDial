@@ -107,6 +107,54 @@ func TestDisconnectOmitsProfile(t *testing.T) {
 	}
 }
 
+func TestCleanupActionsTrackServiceState(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeService{status: Status{
+		Instance: "inst", Revision: 8, CleanupRequired: true,
+		Ingress: "unavailable", IngressScope: "wfp-absent",
+	}}
+	controller := New(newStore(t), fake)
+	seen := controller.Snapshot(ctx)
+	if seen.Code != "cleanup_required" || seen.StatusText() != "待清理" || seen.ActionText() != "重试清理" || seen.CanConnect() || !seen.CanDisconnect() {
+		t.Fatalf("cleanup action unavailable: %+v", seen)
+	}
+	if _, err := controller.SelectFromView(ctx, "other", seen); OutcomeCode(seen, err) != "cleanup_required" {
+		t.Fatalf("switch during cleanup: %v", err)
+	}
+	fake.onCall = func(operation, profile string) (string, Status) {
+		if operation != "disconnect" || profile != "" {
+			t.Fatalf("unexpected cleanup request %q", operation)
+		}
+		return "ok", Status{Instance: "inst", Revision: 9, Ingress: "ready", IngressScope: "wfp"}
+	}
+	view, err := controller.DisconnectFromView(ctx, seen)
+	if err != nil || !view.CanConnect() || view.CanDisconnect() || view.ActionText() != "连接" {
+		t.Fatalf("cleanup result %+v err=%v", view, err)
+	}
+}
+
+func TestStaleCleanupDoesNotDisconnectReplacement(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeService{status: Status{Instance: "inst", Revision: 8, Ingress: "ready", IngressScope: "wfp",
+		Connection: json.RawMessage(`{"desired":true,"phase":"connected"}`), CleanupRequired: true}}
+	controller := New(newStore(t), fake)
+	seen := controller.Snapshot(ctx)
+	if seen.StatusText() != "待清理" || seen.ActionText() != "断开并清理" || seen.CanConnect() || !seen.CanDisconnect() {
+		t.Fatalf("unsafe pending state: %+v", seen)
+	}
+	fake.status.Revision++
+	fake.status.CleanupRequired = false
+	fake.ops = nil
+	fake.onCall = func(operation, profile string) (string, Status) {
+		t.Fatal("cleanup reached the replacement session")
+		return "", Status{}
+	}
+	view, err := controller.DisconnectFromView(ctx, seen)
+	if OutcomeCode(view, err) != "revision_conflict" || view.StatusText() != "已连接" || len(fake.ops) != 1 || fake.ops[0] != "disconnect" {
+		t.Fatalf("stale cleanup result %+v ops=%v err=%v", view, fake.ops, err)
+	}
+}
+
 func TestRevisionConflictRetriesOnce(t *testing.T) {
 	store := newStore(t)
 	fake := &fakeService{status: Status{Instance: "inst", Revision: 8, Connection: json.RawMessage(`{"desired":false,"phase":"disconnected"}`), Ingress: "unavailable", IngressScope: "wfp-absent"}}
@@ -146,6 +194,9 @@ func (f *fakeService) Call(_ context.Context, operation string, status Status, p
 	f.ops = append(f.ops, operation)
 	if status.Instance != f.status.Instance {
 		return "", Status{}, errors.New("instance")
+	}
+	if status.Revision != f.status.Revision {
+		return "revision_conflict", f.status, nil
 	}
 	code, next := f.onCall(operation, profile)
 	return code, next, nil
@@ -201,5 +252,29 @@ func TestImportConvertsTwoSingBoxDocuments(t *testing.T) {
 	}
 	if !strings.Contains(runtime, "192.0.2.10") || !strings.Contains(runtime, "192.0.2.11") {
 		t.Fatalf("imported resources missing: %s", runtime)
+	}
+}
+
+func TestScenarioAccountFollowsReferencedVPN(t *testing.T) {
+	runtime := `{"active_scenario_id":"a","lines":[
+{"id":"direct","name":"","type":"direct","enabled":true},
+{"id":"vpn-a","name":"A","type":"vpn","enabled":true,"vpn_username":"alice"},
+{"id":"vpn-b","name":"B","type":"vpn","enabled":true,"vpn_username":"bob"}],
+"scenarios":[
+{"id":"a","name":"A","default_line_id":"direct","bindings":[{"rule_set_id":"r","line_id":"vpn-b"}]},
+{"id":"d","name":"D","default_line_id":"direct","bindings":[]},
+{"id":"v","name":"V","default_line_id":"vpn-a","bindings":[{"rule_set_id":"r","line_id":"vpn-b"}]}]}`
+	scenes, err := scenariosFromRuntime(runtime)
+	if err != nil || len(scenes) != 3 {
+		t.Fatal(err, scenes)
+	}
+	want := []string{"bob", "", "alice"}
+	for i, scene := range scenes {
+		if scene.AccountUser != want[i] {
+			t.Fatalf("%s account %q, want %q", scene.ID, scene.AccountUser, want[i])
+		}
+	}
+	if scenes[1].AccountName != "" || scenes[1].LineName != "直连" {
+		t.Fatalf("direct scenario %+v", scenes[1])
 	}
 }
