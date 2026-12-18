@@ -127,3 +127,67 @@ func TestReachabilityOnSameNetwork(t *testing.T) {
 		t.Fatal("manual disconnect was undone")
 	}
 }
+
+func TestLineDropBudget(t *testing.T) {
+	c := NewConnectionController()
+	c.ObserveUnderlay("wifi")
+	c.RequestConnection(true)
+	var now int64
+	drop := func(duration int64, want bool) {
+		t.Helper()
+		epoch := c.NextAttempt(now)
+		if epoch == 0 || c.RecordLineDrop(epoch, now) {
+			t.Fatal("startup is not an established session", c.Snapshot())
+		}
+		c.CompleteAttempt(epoch, true, false, now)
+		now += duration
+		if c.RecordLineDrop(epoch-1, now) {
+			t.Fatal("stale callback accepted")
+		}
+		// Repeated reports for one lease must not spend another attempt.
+		for range 2 {
+			if got := c.RecordLineDrop(epoch, now); got != want {
+				t.Fatalf("duration %d: redial = %v, want %v", duration, got, want)
+			}
+		}
+		c.CompleteAttempt(epoch, false, want, now)
+		s := connectionSnapshot(c)
+		if want {
+			if !s.Desired || s.Phase != "backoff" || s.RetryAt != now+2000 {
+				t.Fatal(c.Snapshot())
+			}
+			now = s.RetryAt
+		} else if s.Desired || s.Phase != "failed" {
+			t.Fatal(c.Snapshot())
+		}
+	}
+	drop(59_999, true)
+	drop(0, true)
+	drop(60_000, true)
+	drop(1, true)
+	c.ObserveUnderlay("cellular")
+	drop(1, true)
+	drop(1, false)
+	c.RequestConnection(true)
+	drop(1, true)
+	drop(1, true)
+	c.RequestConnection(false)
+	c.RequestConnection(true)
+	drop(1, true)
+}
+
+// Hosts using only CompleteAttempt keep their existing retry policy.
+func TestShortSessionsWithoutLineDropReports(t *testing.T) {
+	c := NewConnectionController()
+	c.ObserveUnderlay("wifi")
+	c.RequestConnection(true)
+	for i := range 5 {
+		now := int64(i * 3000)
+		epoch := c.NextAttempt(now)
+		c.CompleteAttempt(epoch, true, false, now)
+		c.CompleteAttempt(epoch, false, true, now+1)
+		if c.RetryAfter(now+1) != 2000 {
+			t.Fatal(c.Snapshot())
+		}
+	}
+}

@@ -615,6 +615,11 @@ Provider 读取并只在内存中用于选择场景，不写进共享存储或�
 
 ## Android 接入（开发验收阶段）
 
+AnyConnect 线路自行恢复失败后，开启「掉线后自动重连」的 Android 客户端会向 Go 共享控制器申请完整重连。
+控制器按本次连接意图统计短时掉线，连续三次连接均未满 60 秒就掉线时停止重拨。
+重试耗尽但底层网络仍可用时，服务在亮屏时复查连接意图和对应开关，允许再试一轮。
+无网络时等待系统网络回调，不设置周期性唤醒。
+
 Android 原生 VpnService 持有系统建立的 TUN fd，Go dup 后交给 sing-tun；
 宿主和核心分别关闭自己持有的 fd。PlatformInterface 在 Android 不声明自身为
 NetworkExtension。SocketProtector 在拨号前同步 protect 并绑定系统选定的

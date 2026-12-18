@@ -66,6 +66,44 @@ public final class TunnelService extends VpnService {
  private volatile boolean destroyed,stopRequested;
  private long coreEpoch, preparationSockets;
  private ScheduledFuture<?> retry;
+ private boolean screenWatching;
+ private final BroadcastReceiver screenOn=new BroadcastReceiver(){
+  @Override public void onReceive(Context context,Intent intent){
+   if(Intent.ACTION_SCREEN_ON.equals(intent.getAction()))enqueue(TunnelService.this::wakeParkedRecovery);
+  }
+ };
+ private void watchParkedRecovery(){
+  if(screenWatching||settingUp||profileImport!=null||observedPath.isEmpty())return;
+  IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_ON);
+  try{
+   if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOn,filter,RECEIVER_NOT_EXPORTED);
+   else registerReceiver(screenOn,filter);
+   screenWatching=true;
+  }catch(SecurityException unavailable){
+   // Network callbacks can still resume the parked connection.
+   android.util.Log.w("XDialRecovery","Screen-on receiver unavailable");
+  }
+ }
+ private void stopWatchingScreen(){
+  if(!screenWatching)return;
+  screenWatching=false;
+  try{unregisterReceiver(screenOn);}catch(IllegalArgumentException alreadyReleased){}
+ }
+ private boolean recoveryEnabled(){
+  return ConnectionOptions.enabled(this,connectedNetwork==null?ConnectionOptions.HANDOVER:ConnectionOptions.RETRY);
+ }
+ private void wakeParkedRecovery(){
+  if(!screenWatching||destroyed||stopRequested||!active||settingUp||profileImport!=null)return;
+  if(underlay==null||links==null||capabilities==null||blocked||observedPath.isEmpty()||!recoveryEnabled())return;
+  try{
+   JSONObject snapshot=new JSONObject(lifecycle.snapshot());
+   if(!snapshot.getBoolean("desired")||!"waiting_network".equals(snapshot.getString("phase")))return;
+  }catch(JSONException invalid){return;}
+  // Screen-on is a chance to try again, not proof of gateway reachability.
+  // Reuse the controller's wake transition only after backoff is exhausted.
+  lifecycle.networkBecameReachable();
+  reconcile();
+ }
  private ScheduledFuture<?> vpnReleaseTimeout;
  private boolean waitingVpnRelease;
 
@@ -169,7 +207,7 @@ public final class TunnelService extends VpnService {
   return START_NOT_STICKY;
  }
  private enum Notice {
-  STARTING("正在启动"), WAITING("等待可用网络"), RELEASE("等待系统释放 VPN"), CONNECTING("正在连接"),
+  STARTING("正在启动"), WAITING("等待可用网络"), PARKED("等待重连"), RELEASE("等待系统释放 VPN"), CONNECTING("正在连接"),
   VERIFYING("正在验证连接"), RETRYING("正在重试"), SETUP("账号设置 · 未接管流量"),
   IMPORTING("配置导入 · 未接管流量"), CONNECTED("已连接"), STOPPING("正在结束连接");
   final String label;
@@ -241,13 +279,23 @@ public final class TunnelService extends VpnService {
   if(becameValidated)lifecycle.networkBecameReachable();
   reconcile();
  }
+ private void showWaiting(){
+  probeResult="";
+  if(observedPath.isEmpty()){
+   stopWatchingScreen();
+   state="网络已断开，等待恢复";showNotice(Notice.WAITING);setUnderlyingNetworks(new Network[0]);
+  }else{
+   watchParkedRecovery();
+   state="等待重连";showNotice(Notice.PARKED);
+  }
+ }
  private void reconcile(){
   if(destroyed || stopRequested || !active)return;
   try {
    JSONObject snapshot=new JSONObject(lifecycle.snapshot());long epoch=snapshot.getLong("epoch");
    if(core!=null && coreEpoch!=epoch)stopCore();
    String phase=snapshot.getString("phase");
-   if(phase.equals("waiting_network")){probeResult="";state="网络已断开，等待恢复";showNotice(Notice.WAITING);setUnderlyingNetworks(new Network[0]);return;}
+   if(phase.equals("waiting_network")){showWaiting();return;}
    if(phase.equals("failed")){finishProblem(HomeProblem.Kind.SESSION,"连接尝试已结束");return;}
    long attempt=lifecycle.nextAttempt(SystemClock.elapsedRealtime());
    if(attempt!=0)connect(attempt);
@@ -301,6 +349,7 @@ public final class TunnelService extends VpnService {
    });
  }
  private void connect(final long epoch){
+  stopWatchingScreen();
   protectionDenied=null;
   state="正在连接";probeResult="";failureDetail="";coreEpoch=epoch;showNotice(profileImport!=null?Notice.IMPORTING:settingUp?Notice.SETUP:Notice.CONNECTING);
   String stage="配置读取";HomeProblem.Kind kind=HomeProblem.Kind.PROFILE;
@@ -330,10 +379,10 @@ public final class TunnelService extends VpnService {
     public void onStatusChanged(String json){}
     public void onError(long code,String message){enqueue(()->{
      if(core==null || !active || coreEpoch!=epoch)return;
-     boolean transientNetwork=code==Libbox.ErrCodeTransientNetwork;
-     HomeProblem.Kind cause=transientNetwork||code==Libbox.ErrCodeNetwork?HomeProblem.Kind.NETWORK:
+     boolean retryable=lifecycle.recordEngineError(epoch,code,!settingUp&&profileImport==null,SystemClock.elapsedRealtime());
+     HomeProblem.Kind cause=code==Libbox.ErrCodeTransientNetwork||code==Libbox.ErrCodeNetwork?HomeProblem.Kind.NETWORK:
       code==Libbox.ErrCodeConfig?HomeProblem.Kind.PROFILE:HomeProblem.Kind.SESSION;
-     attemptFailed(epoch,cause,transientNetwork,"连接错误（"+code+"）",Libbox.describeFailure(message));
+     attemptFailed(epoch,cause,retryable,"连接错误（"+code+"）",Libbox.describeFailure(message));
     });}
    });
    core.setSecureStateStore(new IdentityStore(this));
@@ -481,10 +530,12 @@ public final class TunnelService extends VpnService {
   stopCore();
   if(stopRequested){state="未连接";finish();return;}
   recordFailure(message,detail);
-  if(retryable&&connectedNetwork==null&&!settingUp&&profileImport==null){
-   if(!ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER)){finishProblem(kind,message,detail);return;}
-   if(tunnel!=null){try{tunnel.close();}catch(java.io.IOException ignored){}tunnel=null;}
-  }else if(retryable&&!settingUp&&profileImport==null&&!ConnectionOptions.enabled(this,ConnectionOptions.RETRY)){finishProblem(kind,message+" · 自动重试已关闭",detail);return;}
+  if(retryable&&!settingUp&&profileImport==null){
+   if(!recoveryEnabled()){
+    finishProblem(kind,connectedNetwork==null?message:message+" · 自动重试已关闭",detail);return;
+   }
+   if(connectedNetwork==null&&tunnel!=null){try{tunnel.close();}catch(java.io.IOException ignored){}tunnel=null;}
+  }
   lifecycle.completeAttempt(epoch,false,retryable,SystemClock.elapsedRealtime());
   try{
    JSONObject result=new JSONObject(lifecycle.snapshot());
@@ -494,7 +545,7 @@ public final class TunnelService extends VpnService {
     if(retry!=null)retry.cancel(false);
     retry=worker.schedule(this::reconcile,Math.max(1,result.getLong("retry_at_ms")-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
    }else if(phase.equals("waiting_network")){
-    state="等待网络恢复";showNotice(Notice.WAITING);
+    showWaiting();
    }else{finishProblem(kind,message,detail);}
   }catch(JSONException invalid){finishProblem(kind,message,detail);}
  }
@@ -762,6 +813,7 @@ public final class TunnelService extends VpnService {
   stopWaitingForVpnRelease();
   lifecycle.requestConnection(false);if(retry!=null){retry.cancel(false);retry=null;}
   if(watching){try{connectivity.unregisterNetworkCallback(networks);}catch(Exception ignored){}watching=false;}
+  stopWatchingScreen();
   stopCore();
   if(tunnel!=null){try{tunnel.close();}catch(Exception ignored){}tunnel=null;}
   logTunnelOwnership("released");
