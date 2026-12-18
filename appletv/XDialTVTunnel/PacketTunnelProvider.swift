@@ -2724,6 +2724,10 @@ extension PacketTunnelProvider {
             } else {
                 recordTimeline("scenario_switch_restored")
             }
+            // 线路验收失败要保持类型，自动切换才会据此暂停重复尝试同一目标。
+            if let unavailable = targetError as? ScenarioLineUnavailable {
+                return .failure(unavailable)
+            }
             return .failure(scenarioError("新场景没能连上：\(targetError.localizedDescription)"))
         }
     }
