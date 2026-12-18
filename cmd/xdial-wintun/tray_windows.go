@@ -343,15 +343,7 @@ func trayMenu() {
 	if !tray.homeSession && recState().desired {
 		add(24, "停止自动重连")
 	}
-	if tray.phase == trayOnline {
-		if tray.options.rules {
-			add(7, "当前网段策略…　F2")
-		} else {
-			add(7, "比较与切换场景…　F2")
-		}
-	} else {
-		add(7, "选择场景…")
-	}
+	add(7, sceneMenuLabel(homeMode(), tray.trayView, tray.options.rules))
 	add(23, "设置…　F10")
 	add(17, "连接诊断…　F11")
 	if !previewOnly() {

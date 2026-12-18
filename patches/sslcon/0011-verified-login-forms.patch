@@ -263,6 +263,110 @@ new file mode 100644
 +		}
 +	}
 +}
+diff --git a/auth/xml_escape_test.go b/auth/xml_escape_test.go
+new file mode 100644
+--- /dev/null
++++ b/auth/xml_escape_test.go
+@@ -0,0 +1,99 @@
++package auth
++
++import (
++	"bufio"
++	"encoding/xml"
++	"fmt"
++	"io"
++	"net/http"
++	"testing"
++	"time"
++
++	"sslcon/proto"
++)
++
++// The auth templates escape every field. This applies to the default login
++// on every platform, not only to StrictLogin, so the gateway must parse back
++// exactly the characters the user typed.
++func TestAuthReplyEscapesCredentials(t *testing.T) {
++	const user = `a&b <c>"d'e 用户 ]]>`
++	const password = `p&w<o>r"d'密码 ]]> &amp;`
++	type sent struct {
++		Username *string `xml:"auth>username"`
++		Password *string `xml:"auth>password"`
++		Group    string  `xml:"group-select"`
++		Tunnel   string  `xml:"opaque>tunnel-group"`
++	}
++	for _, tc := range []struct {
++		name         string
++		strict       bool
++		fields       int
++		user, secret bool
++	}{
++		{"default", false, combined, true, true},
++		{"strict-combined", true, combined, true, true},
++		{"strict-user", true, userOnly, true, false},
++		{"strict-password", true, passwordOnly, false, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			client, server := authenticatedTLSPipe(t)
++			restore := installAuthTestConnection(t, client)
++			defer restore()
++			Prof.Username, Prof.Password = user, password
++			Prof.Group, Prof.TunnelGroup = `g&<"'>`, `t&<"'>`
++			Prof.StrictLogin = tc.strict
++
++			body := `<config-auth type="complete"></config-auth>`
++			got := make(chan sent, 1)
++			serverDone := make(chan error, 1)
++			go func() {
++				req, err := http.ReadRequest(bufio.NewReader(server))
++				if err != nil {
++					serverDone <- err
++					return
++				}
++				var s sent
++				raw, err := io.ReadAll(req.Body)
++				if err == nil {
++					err = xml.Unmarshal(raw, &s)
++				}
++				if err != nil {
++					serverDone <- fmt.Errorf("gateway could not parse the auth reply: %w", err)
++					return
++				}
++				got <- s
++				_, err = fmt.Fprintf(server, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
++				serverDone <- err
++				_, _ = io.Copy(io.Discard, server)
++			}()
++			if err := BeginHandshake(time.Second); err != nil {
++				t.Fatal(err)
++			}
++			var err error
++			if tc.strict {
++				err = postForm(tplAuthReply, "/auth", new(proto.DTD), tc.fields)
++			} else {
++				err = tplPost(tplAuthReply, "/auth", new(proto.DTD))
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err = <-serverDone; err != nil {
++				t.Fatal(err)
++			}
++			s := <-got
++			if (s.Username != nil) != tc.user || (s.Password != nil) != tc.secret {
++				t.Fatalf("fields sent: user %v password %v", s.Username != nil, s.Password != nil)
++			}
++			if tc.user && *s.Username != user {
++				t.Fatalf("username parsed as %q", *s.Username)
++			}
++			if tc.secret && *s.Password != password {
++				t.Fatal("password changed in transit")
++			}
++			if s.Group != Prof.Group || s.Tunnel != Prof.TunnelGroup {
++				t.Fatalf("group fields parsed as %q %q", s.Group, s.Tunnel)
++			}
++		})
++	}
++}
 diff --git a/proto/dtd.go b/proto/dtd.go
 --- a/proto/dtd.go
 +++ b/proto/dtd.go

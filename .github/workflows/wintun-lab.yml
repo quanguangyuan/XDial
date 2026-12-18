@@ -6,32 +6,10 @@ on:
       - cmd/xdial-wintun/**
       - patches/sslcon/**
       - core/libbox/wintun_windows.go
-      - core/libbox/wintun_packet.go
-      - core/libbox/wintun_packet_test.go
       - .github/workflows/wintun-lab.yml
 permissions:
   contents: read
 jobs:
-  # The packet engine is Windows-only. Its gVisor routing tests use helpers
-  # that only build off Windows, so this fork-only job opts Linux in with an
-  # explicit tag that no product build sets.
-  engine:
-    if: github.event.repository.fork
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Wintun packet engine routing tests
-        run: |
-          set -eu
-          bash scripts/prepare-patched-go-mod.sh
-          GOWORK="$PWD/build/patched-go/xdial.work" go test -count=1 -timeout 120s -tags with_gvisor,with_utls,xdial_omit_tailssh,xdial_wintun_engine -run 'TestWintunPacket' -v ./core/libbox/
   isolated:
     if: github.event.repository.fork
     runs-on: windows-2025

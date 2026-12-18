@@ -154,6 +154,11 @@ func catalogMenu(lines bool) {
 		}
 		return
 	}
+	switch sceneEntryAction(homeMode(), tray.trayView, tray.options.rules) {
+	case sceneDisconnectFirst:
+		message("切换场景", errSceneConnected.Error(), 0x40)
+		return
+	}
 	if tray.phase == trayOnline && tray.options.rules {
 		message("当前网段策略", tray.catalog.description()+"\n\n本次使用场景网段顺序，仅接管指定地址。直连将被阻断。请先断开再切换场景。", 0x40)
 		return

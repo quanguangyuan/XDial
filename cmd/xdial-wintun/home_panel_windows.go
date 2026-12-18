@@ -76,8 +76,8 @@ func homeClick(x, y int) {
 	case home.expanded && y >= 317 && y < 317+55*home.rows(c) && x >= 16 && x < 344:
 		sc := c.scenes[(home.offset+(y-317)/55)%len(c.scenes)]
 		if sc.id != c.active || c.automatic {
-			if !tray.canStart() {
-				showError(errLocked)
+			if sceneEntryAction(true, tray.trayView, false) == sceneDisconnectFirst {
+				message("切换场景", errSceneConnected.Error(), 0x40)
 				return
 			}
 			changeOnce(catalogEdit{op: "select", id: sc.id})
