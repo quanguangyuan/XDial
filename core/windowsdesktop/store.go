@@ -261,6 +261,9 @@ func scenariosFromRuntime(runtime string) ([]Scenario, error) {
 			DefaultLine string `json:"default_line_id"`
 			ID          string `json:"id"`
 			Name        string `json:"name"`
+			Bindings    []struct {
+				Line string `json:"line_id"`
+			} `json:"bindings"`
 		} `json:"scenarios"`
 	}
 	if err := json.Unmarshal([]byte(runtime), &doc); err != nil {
@@ -276,6 +279,12 @@ func scenariosFromRuntime(runtime string) ([]Scenario, error) {
 			name = item.ID
 		}
 		scene := Scenario{ID: item.ID, Name: name, Active: item.ID == doc.Active}
+		// Only a VPN this scenario actually routes to may fill the account
+		// card: the default line first, then rule bindings in match order.
+		refs := []string{item.DefaultLine}
+		for _, b := range item.Bindings {
+			refs = append(refs, b.Line)
+		}
 		for _, line := range doc.Lines {
 			if line.ID == item.DefaultLine {
 				scene.LineName = line.Name
@@ -283,12 +292,18 @@ func scenariosFromRuntime(runtime string) ([]Scenario, error) {
 					scene.LineName = "直连"
 				}
 			}
-			if line.Enabled && line.Type == "vpn" && (scene.AccountName == "" || line.ID == item.DefaultLine) {
-				scene.AccountName = line.Name
-				if scene.AccountName == "" {
-					scene.AccountName = "VPN 账号"
+		}
+	account:
+		for _, ref := range refs {
+			for _, line := range doc.Lines {
+				if ref != "" && line.ID == ref && line.Enabled && line.Type == "vpn" {
+					scene.AccountName = line.Name
+					if scene.AccountName == "" {
+						scene.AccountName = "VPN 账号"
+					}
+					scene.AccountUser = line.Username
+					break account
 				}
-				scene.AccountUser = line.Username
 			}
 		}
 		out = append(out, scene)

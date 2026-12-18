@@ -254,3 +254,27 @@ func TestImportConvertsTwoSingBoxDocuments(t *testing.T) {
 		t.Fatalf("imported resources missing: %s", runtime)
 	}
 }
+
+func TestScenarioAccountFollowsReferencedVPN(t *testing.T) {
+	runtime := `{"active_scenario_id":"a","lines":[
+{"id":"direct","name":"","type":"direct","enabled":true},
+{"id":"vpn-a","name":"A","type":"vpn","enabled":true,"vpn_username":"alice"},
+{"id":"vpn-b","name":"B","type":"vpn","enabled":true,"vpn_username":"bob"}],
+"scenarios":[
+{"id":"a","name":"A","default_line_id":"direct","bindings":[{"rule_set_id":"r","line_id":"vpn-b"}]},
+{"id":"d","name":"D","default_line_id":"direct","bindings":[]},
+{"id":"v","name":"V","default_line_id":"vpn-a","bindings":[{"rule_set_id":"r","line_id":"vpn-b"}]}]}`
+	scenes, err := scenariosFromRuntime(runtime)
+	if err != nil || len(scenes) != 3 {
+		t.Fatal(err, scenes)
+	}
+	want := []string{"bob", "", "alice"}
+	for i, scene := range scenes {
+		if scene.AccountUser != want[i] {
+			t.Fatalf("%s account %q, want %q", scene.ID, scene.AccountUser, want[i])
+		}
+	}
+	if scenes[1].AccountName != "" || scenes[1].LineName != "直连" {
+		t.Fatalf("direct scenario %+v", scenes[1])
+	}
+}
