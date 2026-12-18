@@ -140,14 +140,16 @@ func (s *settingsDialog) loadLineDetails() {
 	if lc.detailOK && lc.detailRev == tray.catalog.revision && lc.detailDir == tray.options.dir {
 		return
 	}
-	lc.details, lc.detailOK = nil, true
-	lc.detailRev, lc.detailDir = tray.catalog.revision, tray.options.dir
+	// Remember only a successful read, so a transient failure is retried
+	// on the next refresh instead of leaving every card closed.
+	lc.details, lc.detailOK = nil, false
 	lib, err := currentLibrary()
 	if err != nil || tray.catalog.checkSnapshot(lib) != nil {
 		return
 	}
 	if d, err := lineDetails(lib); err == nil {
-		lc.details = d
+		lc.details, lc.detailOK = d, true
+		lc.detailRev, lc.detailDir = tray.catalog.revision, tray.options.dir
 	}
 }
 

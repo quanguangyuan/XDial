@@ -127,6 +127,9 @@ func checkLineCards(t *testing.T, s *settingsDialog) {
 	tray.sample, tray.catalog = lib, c
 	s.page = settingsLines
 	s.refresh()
+	if !s.lc.detailOK || len(s.lc.details) == 0 {
+		t.Fatal("line details were not reloaded after an unreadable library")
+	}
 	count := func() int { return s.send(prefsRows, 0x18b, 0, 0) }
 	base := count()
 	if base != len(s.rows) || len(s.lc.hwnds) != 0 {
