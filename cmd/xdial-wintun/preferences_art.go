@@ -27,6 +27,8 @@ const (
 	symbolAppearance
 	symbolShield
 	symbolInfo
+	symbolCopy
+	symbolTrash
 )
 
 // Center an isotropic 20-unit drawing in a potentially non-square control.
@@ -136,6 +138,15 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 		path(7, 4, 13, 10, 7, 16)
 	case symbolDown:
 		path(4, 7, 10, 13, 16, 7)
+	case symbolCopy:
+		box(7, 2, 11, 12, 2.5)
+		box(2, 6, 11, 12, 2.5)
+	case symbolTrash:
+		path(3, 5, 17, 5)
+		path(8, 5, 8, 3, 12, 3, 12, 5)
+		path(5, 5, 6, 17.5, 14, 17.5, 15, 5)
+		path(8.5, 8.5, 8.5, 14.5)
+		path(11.5, 8.5, 11.5, 14.5)
 	}
 }
 
@@ -166,6 +177,55 @@ func (s surface) panelRows(radius, stroke float64, edge uint32, shade func(float
 		}
 	}
 }
+
+// cardSegment paints one listbox item of a card spanning several items.
+// Only the first item shows the top edge and only the last the bottom edge.
+func (s surface) cardSegment(radius, stroke float64, fill, edge uint32, top, bottom bool) {
+	w := float64(s.w)
+	ext := radius + stroke + 2
+	y0, h := 0., float64(s.h)
+	if !top {
+		y0, h = -ext, h+ext
+	}
+	if !bottom {
+		h += ext
+	}
+	r := min(radius, w/2, h/2)
+	for y := 0; y < s.h; y++ {
+		dy := math.Abs(float64(y)+.5-y0-h/2) - h/2 + r
+		for x := 0; x < s.w; x++ {
+			i := y*s.w + x
+			dx := math.Abs(float64(x)+.5-w/2) - w/2 + r
+			d := max(dx, dy) - r
+			if dx > 0 && dy > 0 {
+				d = math.Hypot(dx, dy) - r
+			}
+			if d+stroke <= -0.5 {
+				s.pix[i] = fill
+				continue
+			}
+			s.pix[i] = blend(s.pix[i], blend(edge, fill, .5-d-stroke), .5-d)
+		}
+	}
+}
+
+// toggleArt paints a compact 36×20 switch with its left edge at x.
+func (s *surface) toggleArt(x, cy, u float64, on, enabled bool, fill uint32) {
+	track := uint32(panelSwitchOff)
+	if on {
+		track = panelAccent
+	}
+	if !enabled {
+		track = blend(track, fill, .55)
+	}
+	s.round(x, cy-10*u, 36*u, 20*u, 10*u, solid(track))
+	knob := x + 10*u
+	if on {
+		knob += 16 * u
+	}
+	s.circle(knob, cy, 8*u, 0xffffff)
+}
+
 func (s surface) accountMark() {
 	size := float64(min(s.w, s.h))
 	s.scale = size / 40

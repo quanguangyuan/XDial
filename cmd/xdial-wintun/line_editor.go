@@ -228,3 +228,131 @@ func editEndpoint(root editObject, p *config.Profile, src editSources, e catalog
 	root["profiles"] = editJSON(records)
 	return checkedResources(root)
 }
+
+var errLineReferenced = errors.New("此线路仍被场景、线路组或规则下载使用，请先修改引用")
+
+// Read and write the stored lines of one library record. Stored records
+// never carry the runtime owner, so a copy cannot leak identity metadata.
+func storedLines(records []editObject, n int) (editObject, []json.RawMessage, error) {
+	var doc editObject
+	var lines []json.RawMessage
+	if n < 0 || n >= len(records) || json.Unmarshal(records[n]["profile"], &doc) != nil || doc == nil {
+		return nil, nil, editInvalid
+	}
+	if v := doc["lines"]; v != nil && json.Unmarshal(v, &lines) != nil {
+		return nil, nil, editInvalid
+	}
+	return doc, lines, nil
+}
+func storedLineIndex(lines []json.RawMessage, id string) int {
+	return slices.IndexFunc(lines, func(raw json.RawMessage) bool {
+		var key struct {
+			ID string `json:"id"`
+		}
+		return json.Unmarshal(raw, &key) == nil && key.ID == id
+	})
+}
+
+// copyLineName follows the Mac: name + suffix, then "suffix 2", "suffix 3"…
+func copyLineName(name string, existing []string) string {
+	base := name + " 副本"
+	result := base
+	for n := 2; slices.Contains(existing, result); n++ {
+		result = base + " " + strconv.Itoa(n)
+	}
+	return result
+}
+
+// copyLine duplicates an AnyConnect or proxy line, local or subscribed, into
+// the local editing source. Protocol parameters and their secrets are copied
+// inside the library only. Saved AnyConnect credentials and runtime identity
+// stay with the original; the local DPAPI account is per line, so the copy
+// starts without one. Same source: right after the original; else appended.
+func copyLine(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
+	line := p.FindLine(e.id)
+	if e.id == "" || line == nil || !slices.Contains(lineKinds, line.Type) {
+		return "", errChanged
+	}
+	dest := slices.IndexFunc(src.Profiles, func(r editRecord) bool { return r.ID == src.EditingProfileID })
+	if dest < 0 || src.Profiles[dest].Source != nil {
+		return "", errors.New("请先选择本地配置来源")
+	}
+	from := slices.IndexFunc(src.Profiles, func(r editRecord) bool { return r.ID == line.IdentityProfileID })
+	var records []editObject
+	if json.Unmarshal(root["profiles"], &records) != nil || len(records) != len(src.Profiles) {
+		return "", editInvalid
+	}
+	_, origin, err := storedLines(records, from)
+	if err != nil {
+		return "", errChanged
+	}
+	i := storedLineIndex(origin, e.id)
+	if i < 0 {
+		return "", errChanged
+	}
+	doc, lines, err := storedLines(records, dest)
+	if err != nil {
+		return "", err
+	}
+	var copied editObject
+	if json.Unmarshal(origin[i], &copied) != nil || copied == nil {
+		return "", editInvalid
+	}
+	for _, k := range []string{"identity_profile_id", "identity_hostname", "vpn_username", "vpn_password", "tailscale_auth_key", "verified"} {
+		delete(copied, k)
+	}
+	prefix := "line-"
+	if line.Type == config.LineTypeVPN {
+		prefix = "vpn-"
+	}
+	names := make([]string, 0, len(p.Lines))
+	for _, l := range p.Lines {
+		names = append(names, l.Name)
+	}
+	copied["id"] = editJSON(editNewID(prefix))
+	copied["name"] = editJSON(copyLineName(line.Name, names))
+	at := len(lines)
+	if from == dest {
+		at = i + 1
+	}
+	lines = slices.Insert(lines, at, editJSON(copied))
+	doc["lines"] = editJSON(lines)
+	records[dest]["profile"] = editJSON(doc)
+	root["profiles"] = editJSON(records)
+	return checkedResources(root)
+}
+
+// removeEndpoint deletes a self-built proxy line. AnyConnect keeps its own
+// removeVPN path, which also refuses lines with saved library credentials.
+func removeEndpoint(root editObject, p *config.Profile, src editSources, e catalogEdit) (string, error) {
+	line := p.FindLine(e.id)
+	if e.id == "" || line == nil || line.ID == "direct" || line.Type == config.LineTypeDirect || line.Type == config.LineTypeVPN || line.IsGroup() {
+		return "", errChanged
+	}
+	owner := slices.IndexFunc(src.Profiles, func(r editRecord) bool { return r.ID == line.IdentityProfileID })
+	if owner < 0 {
+		return "", errChanged
+	}
+	if src.Profiles[owner].Source != nil {
+		return "", errors.New("订阅线路不可删除")
+	}
+	if editReferenced(p, src.Profiles, e.id) {
+		return "", errLineReferenced
+	}
+	var records []editObject
+	if json.Unmarshal(root["profiles"], &records) != nil || len(records) != len(src.Profiles) {
+		return "", editInvalid
+	}
+	doc, lines, err := storedLines(records, owner)
+	if err != nil {
+		return "", err
+	}
+	i := storedLineIndex(lines, e.id)
+	if i < 0 {
+		return "", errChanged
+	}
+	doc["lines"] = editJSON(slices.Delete(lines, i, i+1))
+	records[owner]["profile"] = editJSON(doc)
+	root["profiles"] = editJSON(records)
+	return checkedResources(root)
+}

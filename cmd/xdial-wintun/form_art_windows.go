@@ -196,7 +196,12 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	var r paintRect
 	user32.NewProc("GetClientRect").Call(h, uintptr(unsafe.Pointer(&r)))
 	height := r.bottom - r.top
-	settingsFill(dc, r, settingsCanvas)
+	// Reference data 1: the combo sits on a white 线路 card.
+	bg, paper := settingsCanvas, uint32(panelPaper)
+	if data == 1 {
+		bg, paper = 0xffffff, 0xffffff
+	}
+	settingsFill(dc, r, bg)
 	focus, _, _ := user32.NewProc("GetFocus").Call()
 	edge, ink := uintptr(settingsEdge), uintptr(settingsInk)
 	if focus == h {
@@ -205,7 +210,7 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	if enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(h); enabled == 0 {
 		ink = settingsMuted
 	}
-	panelRect(dc, r, panelPaper, 0xffffff, rgb(edge), float64(height)/5, 1)
+	panelRect(dc, r, paper, 0xffffff, rgb(edge), float64(height)/5, 1)
 	font, _, _ := user32.NewProc("SendMessageW").Call(h, 0x31, 0, 0)
 	if font != 0 {
 		old, _, _ := gdi.NewProc("SelectObject").Call(dc, font)

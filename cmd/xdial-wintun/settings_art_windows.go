@@ -100,6 +100,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 		panelLabel(dc, r, panelInk, settingsPages[n].title, 0, 14, 400, u)
 		return 1
 	}
+	if s.linesShown() {
+		return s.paintLineItem(it)
+	}
 	settingsFill(dc, r, settingsCanvas)
 	if n < 0 || n >= len(s.cards) {
 		return 1
@@ -148,8 +151,21 @@ var lineListCallback = windows.NewCallback(lineListProc)
 // Keep selection and scrolling native. Require a press and release on the
 // same accessory so a drag across the row cannot open a dialog.
 func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
-	result, _, _ := lineListControls.NewProc("DefSubclassProc").Call(h, uintptr(msg), w, l)
 	s := settingsWindow
+	if s != nil && s.linesShown() {
+		if r, ok := s.cardListMessage(h, msg, w, l); ok {
+			return r
+		}
+	}
+	result, _, _ := lineListControls.NewProc("DefSubclassProc").Call(h, uintptr(msg), w, l)
+	// The expanded card's controls follow the list when it scrolls.
+	switch msg {
+	case 0x100, 0x113, 0x115, 0x200, 0x201, 0x202, 0x20a: // keys, timer, scroll, mouse, wheel
+		if s != nil && s.linesShown() && len(s.lc.hwnds) > 0 && s.send(prefsRows, 0x18e, 0, 0) != s.lc.top {
+			s.placeCardControls()
+			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+	}
 	if s == nil || s.busy || !s.current() || (msg != 0x200 && msg != 0x201 && msg != 0x202 && msg != 0x2a3) {
 		return result
 	}
@@ -163,7 +179,7 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	i := hit & 0xffff
 	var r paintRect
 	x, y := int32(int16(l)), int32(int16(l>>16))
-	if hit>>16 != 0 || i >= len(s.cards) || s.send(prefsRows, 0x198, uintptr(i), uintptr(unsafe.Pointer(&r))) < 0 || y < r.top || y >= r.bottom {
+	if hit>>16 != 0 || i >= s.itemCount() || s.send(prefsRows, 0x198, uintptr(i), uintptr(unsafe.Pointer(&r))) < 0 || y < r.top || y >= r.bottom {
 		i = -1
 	}
 	if msg == 0x200 {
@@ -194,6 +210,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 				s.busy = false
 			}
 		}
+		return result
+	}
+	if s.linesShown() {
+		s.lineCardMouse(msg, i, x)
 		return result
 	}
 	pressed := s.pressedRow

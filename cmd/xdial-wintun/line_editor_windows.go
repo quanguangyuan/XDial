@@ -5,28 +5,6 @@ import (
 	"slices"
 )
 
-func addEndpoint() {
-	var items []menuItem
-	for _, name := range lineTitles {
-		items = append(items, menuItem{title: name})
-	}
-	items = append(items, menuItem{}, menuItem{title: "我的云主机…"})
-	n := pickForWindow(dialogOwner(), items)
-	if n < 0 || n == len(lineKinds) {
-		return
-	}
-	if n == 0 {
-		showVPNForm(lineRow{}, 0, editForm, applyChange)
-		return
-	}
-	if n == len(lineKinds)+1 {
-		endpointForm(config.LineTypeShadowsocks, "", true)
-		return
-	}
-	if n < len(lineKinds) {
-		endpointForm(lineKinds[n], "", false)
-	}
-}
 func endpointForm(k config.LineType, id string, cloud bool) {
 	if !tray.canStart() || !editableEndpoint(k) {
 		return

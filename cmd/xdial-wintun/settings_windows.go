@@ -88,7 +88,9 @@ func settingsTemplate() []uint16 {
 	d.item(0x80, prefsManage, tab|11, 446, 10, 21, 16, "管理配置")
 	d.item(0x81, prefsSearch, tab|0x80, 136, 38, 310, 11, "")
 	d.item(0x80, prefsClear, tab|11, 447, 37, 15, 13, "清除")
-	d.item(0x83, prefsRows, list|0x200000, 116, 58, 352, 168, "")
+	// Variable item heights let a 线路 card span several items. The
+	// expanded card's controls are children of the list, which clips them.
+	d.item(0x83, prefsRows, tab|0x161|0x200000|0x02000000, 116, 58, 352, 168, "")
 	d.item(0x82, prefsCount, 0x4080, 118, 236, 174, 13, "")
 	d.item(0x80, prefsActions, tab|11, 296, 234, 21, 16, "更多操作")
 	d.item(0x80, formSave, tab|11, 322, 234, 60, 16, "打开")
@@ -132,6 +134,8 @@ type settingsDialog struct {
 	general              generalPage // a 通用 page replaces the list page
 	generalRows          []generalRow
 	placed               int // 1 list layout, 2 general layout
+	dpi                  uintptr
+	lc                   lineCardsPage // 线路 cards
 }
 
 // A temporary F3 lookup must not overwrite the user's normal line search.
@@ -214,6 +218,7 @@ func (s *settingsDialog) init() bool {
 	if dpi == 0 {
 		dpi = 96
 	}
+	s.dpi, s.lc.focus = dpi, -1
 	s.headingFont, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-int(22*dpi/96)), 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	if s.headingFont != 0 {
 		s.send(prefsHeading, 0x30, s.headingFont, 1)
@@ -227,7 +232,6 @@ func (s *settingsDialog) init() bool {
 		user32.NewProc("ShowWindow").Call(s.ctrl(id), 0)
 	}
 	s.send(prefsNav, 0x1a0, 0, 35*dpi/96) // LB_SETITEMHEIGHT
-	s.send(prefsRows, 0x1a0, 0, 54*dpi/96)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsSearch), searchCallback, 1, 0)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
@@ -239,7 +243,7 @@ func (s *settingsDialog) current() bool {
 	return !tray.quitting && s.revision == tray.catalog.revision && s.dir == tray.options.dir && s.phase == tray.phase
 }
 func (s *settingsDialog) selection() (settingsSelection, bool) {
-	i := s.send(prefsRows, 0x188, 0, 0) // LB_GETCURSEL
+	i := s.rowIndex(s.send(prefsRows, 0x188, 0, 0)) // LB_GETCURSEL
 	if !s.current() || i < 0 || i >= len(s.rows) {
 		return settingsSelection{}, false
 	}
@@ -251,6 +255,12 @@ func (s *settingsDialog) buttons() {
 		s.selected[s.page] = sel.row.id
 	} else {
 		sel.primary, sel.related = "打开", "查看关联"
+	}
+	if v, open := s.selectedLineCard(); ok && open && v.expandable {
+		sel.primary = "展开"
+		if s.lc.expanded == sel.row.id {
+			sel.primary = "收起"
+		}
 	}
 	s.label(formSave, sel.primary)
 	s.label(prefsRelated, sel.related)
@@ -317,6 +327,9 @@ func (s *settingsDialog) refresh() {
 		s.enable(uintptr(b.id), true)
 		user32.NewProc("InvalidateRect").Call(s.ctrl(uintptr(b.id)), 0, 0)
 	}
+	if !s.linesShown() {
+		s.dropLineCards()
+	}
 	s.layoutPage()
 	if s.general != generalNone {
 		s.refreshGeneral()
@@ -342,7 +355,7 @@ func (s *settingsDialog) refresh() {
 	s.enable(prefsAutomatic, tray.canStart())
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, p.add)
-	s.enable(prefsAdd, tray.canStart())
+	s.enable(prefsAdd, tray.canStart() && (s.page != settingsLines || !tray.previewLocked))
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsSearch), 0, 1)
 	clearState := uintptr(0)
 	if s.queries[s.page] != "" {
@@ -358,18 +371,26 @@ func (s *settingsDialog) refresh() {
 	} else {
 		rows = filterNumberedRows(all, s.queries[s.page], nil, false)
 	}
-	s.send(prefsRows, 0xb, 0, 0)   // WM_SETREDRAW
+	s.send(prefsRows, 0xb, 0, 0) // WM_SETREDRAW
+	top, wasShown := s.send(prefsRows, 0x18e, 0, 0), s.lc.shown
 	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	index := 0
-	for i, row := range rows {
-		title := fmt.Sprintf("  %d.   %s", row.ordinal, row.label)
-		if s.addString(prefsRows, title) != i {
-			s.send(prefsRows, 0x184, 0, 0)
+	if s.page == settingsLines {
+		s.rows = rows
+		if index = s.fillLineItems(rows); s.lc.items == nil {
 			rows = nil
-			break
 		}
-		if row.id == s.selected[s.page] {
-			index = i
+	} else {
+		for i, row := range rows {
+			title := fmt.Sprintf("  %d.   %s", row.ordinal, row.label)
+			if s.addString(prefsRows, title) != i {
+				s.send(prefsRows, 0x184, 0, 0)
+				rows = nil
+				break
+			}
+			if row.id == s.selected[s.page] {
+				index = i
+			}
 		}
 	}
 	s.hoverRow, s.pressedRow = 0, 0
@@ -392,8 +413,15 @@ func (s *settingsDialog) refresh() {
 			s.cards[i].name = fmt.Sprintf("#%d  %s", rows[i].ordinal, v.name)
 		}
 	}
+	if s.page == settingsLines {
+		s.buildLineCards(rows)
+	}
 	if len(rows) > 0 {
 		s.send(prefsRows, 0x186, uintptr(index), 0)
+	}
+	if s.page == settingsLines {
+		s.lc.shown = true
+		s.settleLineItems(top, wasShown)
 	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
@@ -419,6 +447,8 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		switch msg {
 		case 0x2b:
 			return s.paintItem(l)
+		case 0x2c: // WM_MEASUREITEM
+			return s.measureItem(l)
 		case 0x14:
 			return s.paintBackground(w)
 		case 0x138, 0x136:
@@ -459,6 +489,12 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	}
 	id, notification := w&0xffff, w>>16
 	if id == formCancel {
+		// Closing the window commits valid card input, like leaving the card.
+		if s.current() {
+			s.busy = true
+			s.leaveCard(false)
+			s.busy = false
+		}
 		user32.NewProc("EndDialog").Call(hwnd, 0)
 		return 1
 	}
@@ -473,6 +509,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if notification == 1 {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
+				s.leaveCard(false)
 				s.general = generalNone
 				if settingsPage(n) != settingsLines {
 					s.restoreLineSearch()
@@ -517,8 +554,14 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 		} else if notification == 1 {
 			s.buttons()
+			if s.linesShown() {
+				user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 0)
+			}
 		} else if notification == 2 {
-			s.run(formSave)
+			// On 线路 a single click already expands a card.
+			if v, ok := s.selectedLineCard(); !ok || !v.expandable {
+				s.run(formSave)
+			}
 		}
 	default:
 		if notification == 0 {
@@ -668,7 +711,7 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 		switch s.page {
 		case settingsLines:
-			addEndpoint()
+			s.addLineCard()
 		case settingsGroups:
 			groupName(lineRow{})
 		case settingsRules:
@@ -677,6 +720,12 @@ func (s *settingsDialog) run(id uintptr) {
 			showSceneForm(sceneRow{})
 		}
 	case formSave, prefsRelated:
+		if v, ok := s.selectedLineCard(); ok && id == formSave && v.expandable {
+			if sel, ok := s.selection(); ok {
+				s.toggleCard(sel.row.id)
+			}
+			return
+		}
 		if sel, ok := s.selection(); ok {
 			sel.open(tray.catalog, id == prefsRelated)
 		}

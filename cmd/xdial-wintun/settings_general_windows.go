@@ -40,6 +40,7 @@ func (s *settingsDialog) openGeneral(p generalPage) {
 	if p == generalNone {
 		return
 	}
+	s.leaveCard(false)
 	s.restoreLineSearch()
 	s.general = p
 	s.refresh()

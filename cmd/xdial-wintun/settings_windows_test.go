@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/kafeifei/xdial/core/config"
 	"runtime"
 	"strings"
 	"testing"
@@ -57,6 +58,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 		}
 	}
 	checkGeneralPages(t, s)
+	checkLineCards(t, s)
 	s.page = settingsLines
 	s.refresh()
 	s.label(prefsSearch, "Free VPN")
@@ -107,6 +109,51 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	checkHiddenSceneLogin(t, s, instance)
 	checkHiddenLineLogin(t, s, instance)
 	checkHiddenFindScenes(t, s)
+}
+
+// A 线路 card expands into one list item per field plus a footer, hosts
+// native controls only while open, and a new line starts as a draft card.
+func checkLineCards(t *testing.T, s *settingsDialog) {
+	t.Helper()
+	s.page = settingsLines
+	s.refresh()
+	count := func() int { return s.send(prefsRows, 0x18b, 0, 0) }
+	base := count()
+	if base != len(s.rows) || len(s.lc.hwnds) != 0 {
+		t.Fatal("collapsed cards", base, len(s.rows))
+	}
+	key := ""
+	for _, row := range s.rows {
+		if v, ok := tray.catalog.lineCard(row, true, ""); ok && v.expandable {
+			key = row.id
+			break
+		}
+	}
+	if key == "" {
+		t.Fatal("no expandable line in the fixture")
+	}
+	s.toggleCard(key)
+	s.refresh()
+	if s.lc.expanded != key || count() != base+len(s.lc.fields)+1 || len(s.lc.fields) == 0 {
+		t.Fatal("expanded card items", count(), len(s.lc.fields))
+	}
+	s.toggleCard(key)
+	s.refresh()
+	if s.lc.expanded != "" || count() != base || len(s.lc.hwnds) != 0 {
+		t.Fatal("collapsed again", count())
+	}
+	s.lc.serial++
+	s.lc.drafts = append(s.lc.drafts, lineDraftCard{serial: s.lc.serial, kind: config.LineTypeTrojan, fields: lineCardFields(lineDraft(config.LineTypeTrojan), false)})
+	s.lc.expanded = draftKey(s.lc.serial)
+	s.refresh()
+	if count() != base+1+len(s.lc.fields)+1 || s.lc.items[base].draft != 0 {
+		t.Fatal("draft card", count())
+	}
+	s.trashLineCard(s.lc.items[base])
+	s.refresh()
+	if count() != base || len(s.lc.drafts) != 0 {
+		t.Fatal("draft discarded", count())
+	}
 }
 
 // The four 通用 pages replace the list with their rows and hide the list
