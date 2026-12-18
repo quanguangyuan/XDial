@@ -76,7 +76,7 @@ public final class ServiceText {
    case "启动数据面失败":return "Could not start traffic routing";
    case "配置下载未完成，原配置保留":return "Profile download did not finish. Your previous profile was kept.";
    case "网络暂不可用，正在重试":return "Network unavailable. Retrying.";
-   case "等待网络恢复":return "Waiting for the network to return";
+   case "等待重连":return "Waiting to reconnect";
    case "暂时无法读取账号状态":return "Account status is temporarily unavailable";
    case "出口连接超时":return "Exit connection timed out";
    case "正在验证出口连接":return "Verifying exit connection";
