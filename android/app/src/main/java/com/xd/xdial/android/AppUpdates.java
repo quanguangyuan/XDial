@@ -221,8 +221,9 @@ final class AppUpdates {
             }
             Uri uri = new Uri.Builder().scheme("content").authority(activity.getPackageName() + ".update")
                     .appendPath(file.getName()).build();
+            // Keep the system installer's Done/Open screen outside the task being replaced.
             activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, UpdateProvider.TYPE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (RuntimeException unavailable) {
             awaitingPermission = null;
             message(t("无法打开系统安装程序", "Unable to open the system installer"));
