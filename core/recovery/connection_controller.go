@@ -11,6 +11,11 @@ var retrySeconds = [...]int{2, 5, 10, 20, 30}
 
 const RetryLimit = len(retrySeconds)
 
+const (
+	stableSessionMS = 60_000
+	shortDropLimit  = 3
+)
+
 // RetrySeconds returns zero when the budget is exhausted.
 func RetrySeconds(attemptsUsed int) int {
 	if attemptsUsed < 0 || attemptsUsed >= RetryLimit {
@@ -30,6 +35,12 @@ type ConnectionController struct {
 	phase    string
 	failures int
 	retryAt  int64
+
+	// A successful dial clears backoff, but a succession of short sessions
+	// belongs to the same connection intent, even across network changes.
+	connectedAtMS int64
+	shortDrops    int
+	dropEpoch     int64
 }
 
 type connectionState struct {
@@ -49,6 +60,7 @@ func (c *ConnectionController) RequestConnection(enabled bool) {
 		return
 	}
 	c.desired = enabled
+	c.shortDrops = 0
 	c.epoch++
 	c.failures = 0
 	c.retryAt = 0
@@ -109,6 +121,26 @@ func (c *ConnectionController) NextAttempt(nowMS int64) int64 {
 	return c.epoch
 }
 
+// RecordLineDrop reports whether a line that exhausted its own recovery
+// may redial. Hosts still apply user preferences and complete the attempt.
+// Count at most once per established session, never for startup failures.
+func (c *ConnectionController) RecordLineDrop(epoch, nowMS int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if epoch != c.epoch || !c.desired || c.phase != "connected" {
+		return false
+	}
+	if c.dropEpoch != epoch {
+		c.dropEpoch = epoch
+		if nowMS-c.connectedAtMS >= stableSessionMS {
+			c.shortDrops = 0
+		} else {
+			c.shortDrops++
+		}
+	}
+	return c.shortDrops < shortDropLimit
+}
+
 // Stale completions cannot resurrect a stopped connection or affect a newer
 // network. Authentication, permissions and invalid configuration are terminal.
 func (c *ConnectionController) CompleteAttempt(epoch int64, success, retryable bool, nowMS int64) {
@@ -118,6 +150,9 @@ func (c *ConnectionController) CompleteAttempt(epoch int64, success, retryable b
 		return
 	}
 	if success {
+		if c.phase != "connected" {
+			c.connectedAtMS = nowMS
+		}
 		c.phase = "connected"
 		c.failures = 0
 		c.retryAt = 0

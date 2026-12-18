@@ -66,7 +66,6 @@ public final class TunnelService extends VpnService {
  private volatile boolean destroyed,stopRequested;
  private long coreEpoch, preparationSockets;
  private ScheduledFuture<?> retry;
- private final RuntimeRecovery runtimeRecovery=new RuntimeRecovery();
  private boolean screenWatching;
  private final BroadcastReceiver screenOn=new BroadcastReceiver(){
   @Override public void onReceive(Context context,Intent intent){
@@ -91,8 +90,7 @@ public final class TunnelService extends VpnService {
   try{unregisterReceiver(screenOn);}catch(IllegalArgumentException alreadyReleased){}
  }
  private boolean recoveryEnabled(){
-  return RuntimeRecovery.enabled(connectedNetwork!=null,ConnectionOptions.enabled(this,ConnectionOptions.RETRY),
-   ConnectionOptions.enabled(this,ConnectionOptions.HANDOVER));
+  return ConnectionOptions.enabled(this,connectedNetwork==null?ConnectionOptions.HANDOVER:ConnectionOptions.RETRY);
  }
  private void wakeParkedRecovery(){
   if(!screenWatching||destroyed||stopRequested||!active||settingUp||profileImport!=null)return;
@@ -381,15 +379,10 @@ public final class TunnelService extends VpnService {
     public void onStatusChanged(String json){}
     public void onError(long code,String message){enqueue(()->{
      if(core==null || !active || coreEpoch!=epoch)return;
-     boolean transientNetwork=code==Libbox.ErrCodeTransientNetwork;
-     // ErrCodeNetwork after readiness only comes from an established Line whose
-     // local recovery is spent. Re-dial through startup, which still stops on
-     // credentials, certificates and config (see RuntimeRecovery).
-     boolean runtimeDrop=code==Libbox.ErrCodeNetwork&&coreReady&&!settingUp&&profileImport==null;
-     boolean redial=runtimeDrop&&runtimeRecovery.allowRedial(connectedSince==0?0:SystemClock.elapsedRealtime()-connectedSince);
-     HomeProblem.Kind cause=transientNetwork||code==Libbox.ErrCodeNetwork?HomeProblem.Kind.NETWORK:
+     boolean retryable=lifecycle.recordEngineError(epoch,code,!settingUp&&profileImport==null,SystemClock.elapsedRealtime());
+     HomeProblem.Kind cause=code==Libbox.ErrCodeTransientNetwork||code==Libbox.ErrCodeNetwork?HomeProblem.Kind.NETWORK:
       code==Libbox.ErrCodeConfig?HomeProblem.Kind.PROFILE:HomeProblem.Kind.SESSION;
-     attemptFailed(epoch,cause,transientNetwork||redial,"连接错误（"+code+"）",Libbox.describeFailure(message));
+     attemptFailed(epoch,cause,retryable,"连接错误（"+code+"）",Libbox.describeFailure(message));
     });}
    });
    core.setSecureStateStore(new IdentityStore(this));
@@ -819,7 +812,6 @@ public final class TunnelService extends VpnService {
   if(importTimeout!=null){mainHandler.removeCallbacks(importTimeout);importTimeout=null;}
   stopWaitingForVpnRelease();
   lifecycle.requestConnection(false);if(retry!=null){retry.cancel(false);retry=null;}
-  runtimeRecovery.reset();
   if(watching){try{connectivity.unregisterNetworkCallback(networks);}catch(Exception ignored){}watching=false;}
   stopWatchingScreen();
   stopCore();

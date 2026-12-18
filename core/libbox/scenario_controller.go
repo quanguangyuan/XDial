@@ -72,6 +72,14 @@ func (c *ConnectionController) ObserveUnderlay(identity string) {
 }
 func (c *ConnectionController) NetworkBecameReachable()       { c.controller.NetworkBecameReachable() }
 func (c *ConnectionController) NextAttempt(nowMS int64) int64 { return c.controller.NextAttempt(nowMS) }
+
+// RecordEngineError maps callback codes to the shared recovery policy.
+// Only traffic sessions can exhaust an established line's local recovery.
+func (c *ConnectionController) RecordEngineError(epoch, code int64, traffic bool, nowMS int64) bool {
+	return code == ErrCodeTransientNetwork ||
+		(traffic && code == ErrCodeNetwork && c.controller.RecordLineDrop(epoch, nowMS))
+}
+
 func (c *ConnectionController) CompleteAttempt(epoch int64, success, retryable bool, nowMS int64) {
 	c.controller.CompleteAttempt(epoch, success, retryable, nowMS)
 }
