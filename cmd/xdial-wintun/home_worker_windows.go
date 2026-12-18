@@ -33,19 +33,6 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	if err != nil {
 		return errCancelled
 	}
-	if employeeProfile == "" {
-		downloadPacketRules()
-	}
-	raw, err := workerPacket(slot, payload)
-	if err != nil || s.stopped() {
-		windows.SetEvent(s.failed)
-		return windows.SetEvent(s.cleaned)
-	}
-	a, err := readAccount(slot)
-	if err != nil || a.Server != host || s.stopped() {
-		windows.SetEvent(s.failed)
-		return windows.SetEvent(s.cleaned)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watchDone := make(chan struct{})
@@ -60,6 +47,20 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 			}
 		}
 	}()
+	// Watch stop and parent exit before rule preparation, which may download.
+	if employeeProfile == "" {
+		downloadPacketRules(ctx)
+	}
+	raw, err := workerPacket(slot, payload)
+	if err != nil || s.stopped() {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
+	}
+	a, err := readAccount(slot)
+	if err != nil || a.Server != host || s.stopped() {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
+	}
 	var pipe net.Conn
 	var luid winipcfg.LUID
 	if installedHome() {

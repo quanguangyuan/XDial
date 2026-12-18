@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
+	"net"
 	"sync"
+	"time"
 
 	"github.com/kafeifei/xdial/core/libbox"
 	"github.com/kafeifei/xdial/core/subscription"
@@ -16,10 +19,12 @@ const packetCompiler = true
 
 // Nil keeps compilation offline: only the bundled employee rules are used.
 // The public worker sets it before sign-in, so URL rule sets are fetched
-// directly over the original network, once per worker process.
+// directly over the original network, once per worker process. Stopping the
+// worker cancels ctx and any download in progress.
 var packetFetch func(string, int64) ([]byte, error)
 
-func downloadPacketRules() {
+func downloadPacketRules(ctx context.Context) {
+	dial := (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	var mu sync.Mutex
 	cache := make(map[string][]byte)
 	packetFetch = func(url string, limit int64) ([]byte, error) {
@@ -28,7 +33,7 @@ func downloadPacketRules() {
 		if data, ok := cache[url]; ok && int64(len(data)) <= limit {
 			return data, nil
 		}
-		data, e := subscription.FetchStrictBytes(url, limit)
+		data, e := subscription.FetchStrictBytesWithNetworkContext(ctx, url, limit, net.DefaultResolver.LookupNetIP, dial)
 		if e != nil {
 			return nil, e
 		}

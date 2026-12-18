@@ -26,8 +26,11 @@ type systemAdapter struct {
 	added        int
 	address, dns bool
 	v6Added      int
-	v6Address    bool
-	v6Used       bool // the capture address was set during this lease
+	// The adapter service adds IPv6 capture routes in its own process. The
+	// worker records that it observed them, so loss is still detected.
+	v6Leased  bool
+	v6Address bool
+	v6Used    bool // the capture address was set during this lease
 }
 
 func (a *systemAdapter) configure(ctx context.Context) bool {
@@ -108,21 +111,29 @@ func (a *systemAdapter) withdrawV6() {
 
 // Both capture halves must stay on this adapter while IPv6 is active.
 func (a *systemAdapter) healthV6() error {
-	if a.v6Added == 0 {
+	if a.v6Added == 0 && !a.v6Leased {
 		return nil
 	}
+	if !v6Captured(a.id) {
+		return errSystemRouteLost
+	}
+	return nil
+}
+
+// v6Captured reports whether both IPv6 capture halves route to this adapter.
+func v6Captured(id winipcfg.LUID) bool {
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET6)
 	if err != nil {
-		return errSystemRouteLost
+		return false
 	}
 	for _, want := range v6Routes {
 		if !slices.ContainsFunc(rows, func(r winipcfg.MibIPforwardRow2) bool {
-			return r.InterfaceLUID == a.id && r.DestinationPrefix.Prefix() == want
+			return r.InterfaceLUID == id && r.DestinationPrefix.Prefix() == want
 		}) {
-			return errSystemRouteLost
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // v6Clear reports whether no capture route or address remains.
@@ -316,6 +327,8 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 		if lease.activate(newFacts(s, gateway, scope, internet, p)) != nil {
 			return false
 		}
+		// IPv6 is best effort in the service. Watch it only once observed.
+		a.v6Leased = p.v6 && v6Captured(a.id)
 		go func() {
 			select {
 			case <-lease.done:

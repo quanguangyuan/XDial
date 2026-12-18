@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -63,17 +64,45 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 			return "", errSceneUnsupported
 		}
 	}
+	// Check and compile only what this scene can route to. An unrelated
+	// group, proxy or rule set elsewhere in the library must neither block
+	// the connection nor enter the packet engine.
+	lines := map[string]bool{sc.DefaultLineID: true, sel.line: true}
+	rules := map[string]bool{}
+	for _, b := range sc.Bindings {
+		lines[b.LineID] = true
+		rules[b.RuleSetID] = true
+	}
+	scoped := config.Profile{ID: p.ID, ActiveScenarioID: sc.ID, Scenarios: []config.Scenario{*sc}, Lines: []config.Line{}, RuleSets: []config.RuleSet{}}
 	for _, l := range p.Lines {
+		if !lines[l.ID] {
+			continue
+		}
 		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect && !editableEndpoint(l.Type) {
 			return "", errSceneUnsupported
 		}
+		scoped.Lines = append(scoped.Lines, l)
 	}
 	for _, r := range p.RuleSets {
+		if !rules[r.ID] {
+			continue
+		}
 		if len(r.NativeRule) != 0 || len(r.Conditions) != 0 || (r.Type != config.RuleSetTypeManual && r.Type != config.RuleSetTypeURL) {
 			return "", errSceneUnsupported
 		}
+		// The Windows worker fetches missing URL rule sets directly; a fetch
+		// Line would otherwise pull an unrelated outbound into the engine.
+		r.FetchLineID = ""
+		scoped.RuleSets = append(scoped.RuleSets, r)
 	}
-	return raw, nil
+	out, e := json.Marshal(scoped)
+	if e != nil {
+		return "", errLibrary
+	}
+	if _, e = config.ParseRuntimeProfile(out); e != nil {
+		return "", errSceneUnsupported
+	}
+	return string(out), nil
 }
 func validatePacket(raw string) error {
 	dir, e := os.MkdirTemp("", "xdial-rules-")

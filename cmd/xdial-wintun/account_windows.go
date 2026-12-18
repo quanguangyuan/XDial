@@ -169,7 +169,12 @@ func showAccount() {
 		return
 	}
 	if homeMode() {
-		showAccountDialog(homeSelection())
+		sel := homeSelection()
+		if sel.server == "" {
+			noVPNLine()
+			return
+		}
+		showAccountDialog(sel)
 		return
 	}
 	showAccountDialog(tray.catalog.systemSelection(previewOnly()))

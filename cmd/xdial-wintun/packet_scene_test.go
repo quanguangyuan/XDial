@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kafeifei/xdial/core/config"
 )
 
 func checkPacketSeed(t *testing.T, lib string, c catalog) {
@@ -89,5 +92,50 @@ func TestPacketReview(t *testing.T) {
 	}
 	if _, e = reviewedPacket(lib, slot, strings.Replace(body, sel.server, "changed.invalid", 1)); e == nil {
 		t.Fatal("gateway changed")
+	}
+}
+
+func TestPacketProfileIgnoresUnusedResources(t *testing.T) {
+	p := scopedFixture()
+	p.Lines = append(p.Lines,
+		config.Line{ID: "group", Name: "group", Type: config.LineTypeSelector, Enabled: true},
+		config.Line{ID: "spare", Name: "spare", Type: config.LineTypeTrojan, Enabled: true, TrojanServer: "spare.invalid", TrojanPort: 443, TrojanPassword: "synthetic-only"})
+	p.RuleSets = append(p.RuleSets, config.RuleSet{ID: "native", Enabled: true, Type: config.RuleSetTypeManual, NativeRule: json.RawMessage(`{"domain":["unused.invalid"]}`)})
+	p.RuleSets[1].FetchLineID = "spare"
+	p.Scenarios = append(p.Scenarios, config.Scenario{ID: "other", DefaultLineID: "group", Bindings: []config.RuleBinding{{RuleSetID: "native", LineID: "spare"}}})
+	lib, e := initialLibrary(string(editJSON(p)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := projectLibrary(lib)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := packetProfile(lib, c.systemSelection(false))
+	if e != nil {
+		t.Fatal("unused group or rule blocked the scene:", e)
+	}
+	got, e := config.ParseRuntimeProfile([]byte(raw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(got.Scenarios) != 1 || got.ActiveScenarioID != "active" || len(got.RuleSets) != 2 || slices.ContainsFunc(got.Lines, func(l config.Line) bool { return l.ID == "group" || l.ID == "spare" }) {
+		t.Fatalf("unrelated resources compiled: %d scenes, %d rules, %+v", len(got.Scenarios), len(got.RuleSets), got.Lines)
+	}
+	if got.RuleSets[1].FetchLineID != "" || strings.Contains(raw, "spare.invalid") {
+		t.Fatal("fetch line pulled an unrelated outbound into the engine")
+	}
+
+	// A resource the active scene does use is still checked.
+	p.Scenarios[0].Bindings[1].RuleSetID = "native"
+	lib, e = initialLibrary(string(editJSON(p)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if c, e = projectLibrary(lib); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = packetProfile(lib, c.systemSelection(false)); e != errSceneUnsupported {
+		t.Fatal("referenced native rule accepted", e)
 	}
 }

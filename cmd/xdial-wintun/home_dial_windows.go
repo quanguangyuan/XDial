@@ -27,6 +27,14 @@ func homeSelection() systemSelection {
 	return sel
 }
 func (s systemSelection) slot() string { return accountSlot(editionName(), s) }
+
+// An account belongs to a VPN line, and only a scene that uses that line
+// can connect. Never save a server-only account that no dial can reach.
+func noVPNLine() {
+	if message("XDial", "还没有可用的 VPN 线路。\n\n请在设置的「线路」页添加 VPN 线路并填写账号，再在场景中使用这条线路。是否现在打开设置？", 0x24) {
+		showSettings()
+	}
+}
 func homeDial() {
 	if tray.menu || tray.quitting || loginWindow != nil || settingsWindow != nil || formDraft != nil {
 		return
@@ -64,6 +72,9 @@ func dialHome(auto bool) error {
 		return errAutoSkipped{"便携版不支持自动连接"}
 	}
 	sel := homeSelection()
+	if sel.server == "" && !sel.temporary {
+		return skip("还没有 VPN 线路", noVPNLine)
+	}
 	if tray.catalog.scene(tray.catalog.active).vpnID == "" {
 		return skip("当前场景全部直连，无需连接", func() { message("当前场景", "此场景全部直连，无需连接 VPN。", 0x40) })
 	}

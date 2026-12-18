@@ -20,12 +20,29 @@ type packetProtector func(int) error
 
 func (f packetProtector) ProtectSocket(fd int) error { return f(fd) }
 
+// Direct traffic follows the pre-connection default route, not the VPN
+// gateway's route. On a multihomed PC the gateway may be reachable through a
+// specific route on another interface that has no Internet route. Only
+// without a default route does direct traffic use the gateway's interface.
+func underlayIndex(gateway netip.Addr) (uint32, error) {
+	var index uint32
+	// TEST-NET-1 has no specific route, so the lookup returns the default
+	// route. No packet is sent.
+	if windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: [4]byte{192, 0, 2, 1}}, &index) == nil && index != 0 {
+		return index, nil
+	}
+	if !gateway.Is4() || windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: gateway.As4()}, &index) != nil || index == 0 {
+		return 0, errPacketRules
+	}
+	return index, nil
+}
+
 // Snapshot the original interface before publishing any capture route. A
 // direct socket must never follow the more specific temporary VPN routes.
 func startPacket(ctx context.Context, raw string, s *session.ConnSession, gateway netip.Addr, name string, a *systemAdapter) (func() error, error) {
-	var index uint32
-	if !gateway.Is4() || windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: gateway.As4()}, &index) != nil || index == 0 {
-		return nil, errPacketRules
+	index, e := underlayIndex(gateway)
+	if e != nil {
+		return nil, e
 	}
 	nic, e := net.InterfaceByIndex(int(index))
 	if e != nil {
