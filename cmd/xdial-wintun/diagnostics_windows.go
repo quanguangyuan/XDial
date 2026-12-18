@@ -9,10 +9,16 @@ import (
 )
 
 func (s *traySession) observe(d *diagnostics, now time.Time) {
-	for _, item := range []struct {
+	type signal struct {
 		handle windows.Handle
 		event  observation
-	}{{s.verified, uplinkVerified}, {s.starting, startingTunnel}, {s.ready, routeReady}, {s.checking, pathChecking}, {s.restored, pathRestored}, {s.cleaned, cleanupVerified}} {
+	}
+	items := []signal{{s.verified, uplinkVerified}, {s.starting, startingTunnel}, {s.ready, routeReady}, {s.checking, pathChecking}, {s.restored, pathRestored}, {s.cleaned, cleanupVerified}}
+	if d.home {
+		// In a home session checking means routed and restored means ended.
+		items = []signal{{s.verified, uplinkVerified}, {s.starting, startingTunnel}, {s.ready, routeReady}, {s.cleaned, cleanupVerified}}
+	}
+	for _, item := range items {
 		if item.handle == 0 || d.seen(item.event) {
 			continue
 		}

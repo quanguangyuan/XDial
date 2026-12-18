@@ -156,6 +156,8 @@ func dialHome(auto bool) error {
 	tray.start()
 	tray.homeSession = true
 	tray.traffic = trafficMeter{}
+	tray.diagnostic = diagnostics{home: true}
+	tray.diagnostic.record(requestLaunch, time.Now())
 	home.alias = homeAlias(id)
 	home.internet = internet
 	home.packet = employeeProfile != ""
@@ -174,6 +176,7 @@ func dialHome(auto bool) error {
 	if e != nil {
 		s.close()
 		tray.homeSession = false
+		tray.diagnostic.finish(exitCancelled, time.Now())
 		tray.finish(exitCancelled)
 		refreshTray()
 		if e != errCancelled && !auto {
@@ -181,6 +184,7 @@ func dialHome(auto bool) error {
 		}
 		return e
 	}
+	tray.diagnostic.record(workerStarted, time.Now())
 	if tray.quitting {
 		stopTray()
 	}
@@ -201,6 +205,7 @@ func pollHome() {
 		stopTray()
 		return
 	}
+	s.observe(&tray.diagnostic, time.Now())
 	if r == windows.WAIT_OBJECT_0 {
 		cleaned, e := windows.WaitForSingleObject(s.cleaned, 0)
 		failed, _ := windows.WaitForSingleObject(s.failed, 0)
@@ -212,9 +217,11 @@ func pollHome() {
 		tray.homeSession = false
 		switch {
 		case e != nil || cleaned != windows.WAIT_OBJECT_0:
+			tray.diagnostic.finish(exitCleanup, time.Now())
 			tray.finish(exitCleanup)
 			recoveryEnded(exitCleanup)
 		case failed == windows.WAIT_OBJECT_0:
+			tray.diagnostic.finish(homeDiagnosticCode(code), time.Now())
 			tray.finish(exitLost)
 			tray.detail = "请检查账号、网关和接入范围"
 			if code == exitRejected {
@@ -222,6 +229,11 @@ func pollHome() {
 			}
 			recoveryEnded(code)
 		default:
+			ended := uint32(exitCancelled)
+			if tray.diagnostic.seen(stopRequested) {
+				ended = 0
+			}
+			tray.diagnostic.finish(ended, time.Now())
 			tray.finish(exitCancelled)
 			tray.detail = "已断开"
 			recoveryEnded(exitCancelled)

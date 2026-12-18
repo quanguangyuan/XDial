@@ -33,6 +33,9 @@ type diagnostics struct {
 	order [observations]observation
 	n     int
 	code  uint32
+	// The home dial is a system connection with scene routing, not the
+	// single-target mode, and does not use the path check events.
+	home bool
 }
 
 func (d *diagnostics) record(event observation, now time.Time) {
@@ -110,7 +113,11 @@ func (d diagnostics) report(now time.Time) string {
 		return diagnosticVersion() + "\r\n暂无真实连接记录。示例模式不生成连接记录。"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\r\n单目标连接诊断\r\n结果　%s\r\n", diagnosticVersion(), d.result())
+	kind := "单目标连接诊断"
+	if d.home {
+		kind = "主页连接诊断"
+	}
+	fmt.Fprintf(&b, "%s\r\n%s\r\n结果　%s\r\n", diagnosticVersion(), kind, d.result())
 	if d.seen(routeReady) {
 		end := now
 		if d.seen(workerEnded) {
@@ -120,7 +127,11 @@ func (d diagnostics) report(now time.Time) string {
 	}
 	switch {
 	case d.seen(cleanupVerified):
-		b.WriteString("本地撤销　已验证\r\n")
+		if d.home {
+			b.WriteString("本地撤销　临时网卡、路由和 DNS 已验证\r\n")
+		} else {
+			b.WriteString("本地撤销　已验证\r\n")
+		}
 	case d.seen(startingTunnel) || d.seen(routeReady) || d.seen(workerEnded) && d.code == exitCleanup:
 		b.WriteString("本地撤销　未确认\r\n")
 	default:
@@ -149,4 +160,16 @@ func (d diagnostics) export(dir string, now time.Time) (string, error) {
 		return "", failed
 	}
 	return f.Name(), nil
+}
+
+// A failed home worker reports rejection separately; every other failure
+// after start is a lost session unless the worker named a known exit.
+func homeDiagnosticCode(code uint32) uint32 {
+	switch code {
+	case exitRoute, exitPreflight, exitOffline, exitMoved, exitCleanup:
+		return code
+	case exitRejected:
+		return 1
+	}
+	return exitLost
 }
