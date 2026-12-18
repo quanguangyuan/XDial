@@ -11,7 +11,12 @@ import (
 
 const packetMarker = "+scene:"
 
-var errPacketRules = errors.New("当前场景或随包规则无法加载，请检查场景和员工版安装包。")
+var errPacketRules = func() error {
+	if employeeProfile == "" {
+		return errors.New("当前场景或规则集无法加载，请检查场景规则和网络。")
+	}
+	return errors.New("当前场景或随包规则无法加载，请检查场景和员工版安装包。")
+}()
 
 func packetRequest(sel systemSelection) string {
 	return fmt.Sprintf("%s%x:%s", packetMarker, sel.revision, sel.server)

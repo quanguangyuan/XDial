@@ -17,12 +17,17 @@ import (
 const WintunPacketIPv6 = "fd58:6469:616c::1/126"
 
 // CompileWintunPacket uses the packet compiler and shared Apple resource
-// validation. The caller supplies a fresh session directory. No URL fetch.
-func CompileWintunPacket(profile, dir, name string, mtu int, dns []string, resources map[string][]byte) (string, error) {
+// validation. The caller supplies a fresh session directory. Bundled
+// resources win; a rule set missing from them is fetched only through the
+// caller's fetcher, and never when fetch is nil.
+func CompileWintunPacket(profile, dir, name string, mtu int, dns []string, resources map[string][]byte, fetch func(string, int64) ([]byte, error)) (string, error) {
 	generated, e := generatePacketTunnelConfigWithFetcher(profile, dir, func(p *config.Profile) ([]byte, error) {
 		return config.GenerateSingBoxAndroid(p, dir, dns)
 	}, func(url string, limit int64) ([]byte, error) {
 		data := resources[url]
+		if len(data) == 0 && fetch != nil {
+			return fetch(url, limit)
+		}
 		if len(data) == 0 || int64(len(data)) > limit {
 			return nil, errors.New("missing bundled rule set")
 		}

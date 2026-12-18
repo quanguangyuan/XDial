@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,7 +58,7 @@ func TestWintunPacketRouting(t *testing.T) {
 					Bindings: []config.RuleBinding{{RuleSetID: "domains", LineID: match}, {RuleSetID: "ips", LineID: match}}}},
 			}
 			raw, _ := json.Marshal(p)
-			cfg, e := CompileWintunPacket(string(raw), t.TempDir(), "XDial-test", 1400, []string{"192.0.2.53"}, resources)
+			cfg, e := CompileWintunPacket(string(raw), t.TempDir(), "XDial-test", 1400, []string{"192.0.2.53"}, resources, nil)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -158,4 +160,39 @@ func buildUDP6Packet(srcIP, dstIP tcpip.Address, srcPort, dstPort uint16, payloa
 	xsum = checksum.Checksum(payload, xsum)
 	udp.SetChecksum(^udp.CalculateChecksum(xsum))
 	return pkt
+}
+
+func TestWintunPacketFetchesOnlyMissingRules(t *testing.T) {
+	const domains = "https://rules.invalid/domains.srs"
+	const ips = "https://rules.invalid/ips.srs"
+	bundled := map[string][]byte{domains: encodeRuleSetBinary(t, []byte(`{"version":1,"rules":[{"domain_suffix":["example.com"]}]}`))}
+	remote := encodeRuleSetBinary(t, []byte(`{"version":1,"rules":[{"ip_cidr":["192.0.2.0/24"]}]}`))
+	p := config.Profile{
+		ActiveScenarioID: "scene",
+		Lines:            []config.Line{{ID: "vpn1", Name: "test", Type: config.LineTypeVPN, Enabled: true, VPNServer: "vpn.invalid"}},
+		RuleSets: []config.RuleSet{
+			{ID: "domains", Name: "domains", Enabled: true, Type: config.RuleSetTypeURL, URL: domains, Format: "binary"},
+			{ID: "ips", Name: "ips", Enabled: true, Type: config.RuleSetTypeURL, URL: ips, Format: "binary"},
+		},
+		Scenarios: []config.Scenario{{ID: "scene", Name: "test", DefaultLineID: "direct",
+			Bindings: []config.RuleBinding{{RuleSetID: "domains", LineID: "vpn1"}, {RuleSetID: "ips", LineID: "vpn1"}}}},
+	}
+	raw, _ := json.Marshal(p)
+	if _, e := CompileWintunPacket(string(raw), t.TempDir(), "XDial-test", 1400, []string{"192.0.2.53"}, bundled, nil); e == nil {
+		t.Fatal("missing rule set compiled without a fetcher")
+	}
+	var fetched []string
+	cfg, e := CompileWintunPacket(string(raw), t.TempDir(), "XDial-test", 1400, []string{"192.0.2.53"}, bundled, func(url string, limit int64) ([]byte, error) {
+		fetched = append(fetched, url)
+		if url != ips || int64(len(remote)) > limit {
+			return nil, errors.New("unexpected fetch")
+		}
+		return remote, nil
+	})
+	if e != nil || len(fetched) == 0 || slices.ContainsFunc(fetched, func(u string) bool { return u != ips }) {
+		t.Fatal(e, fetched)
+	}
+	if strings.Contains(cfg, "https://") {
+		t.Fatal("remote rule URL left in the packet config")
+	}
 }

@@ -33,13 +33,13 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	if err != nil {
 		return errCancelled
 	}
-	var raw string
-	if strings.HasPrefix(payload, packetMarker) || employeeProfile != "" {
-		raw, err = workerPacket(slot, payload)
-		if err != nil || s.stopped() {
-			windows.SetEvent(s.failed)
-			return windows.SetEvent(s.cleaned)
-		}
+	if employeeProfile == "" {
+		downloadPacketRules()
+	}
+	raw, err := workerPacket(slot, payload)
+	if err != nil || s.stopped() {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
 	}
 	a, err := readAccount(slot)
 	if err != nil || a.Server != host || s.stopped() {
@@ -78,10 +78,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		if pipe != nil {
 			return openWithBroker(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health, raw, pipe, luid)
 		}
-		if raw != "" {
-			return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
-		}
-		return openDialAdapter(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health)
+		return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
 	})
 	a = savedAccount{}
 	w := result.session
@@ -143,7 +140,7 @@ func loginCause(status string) error {
 }
 
 func workerPacket(slot, payload string) (string, error) {
-	if employeeProfile == "" {
+	if !strings.HasPrefix(payload, packetMarker) {
 		return "", errChanged
 	}
 	dir, e := editionDir()

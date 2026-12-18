@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/kafeifei/xdial/core/config"
 	"go4.org/netipx"
 	"net/netip"
 	"strings"
@@ -28,50 +27,6 @@ func dialSpace(publicOnly bool) *netipx.IPSet {
 
 var dialPublic = dialSpace(true)
 var dialIPv4 = dialSpace(false)
-
-// Only literal IPv4 rules are available offline. Exclude explicit direct
-// addresses in binding order. DNS and downloaded sets cannot be inferred.
-func internetPayload(p *config.Profile, sel systemSelection) (string, error) {
-	sc := p.ActiveScenario()
-	if sc == nil || sc.ID != sel.scene || sc.DefaultLineID != sel.line || sel.line == "" || sel.line == "direct" || sc.DefaultSubscriptionID != "" {
-		return "", errSceneUnsupported
-	}
-	var denied netipx.IPSetBuilder
-	for i := len(sc.Bindings) - 1; i >= 0; i-- {
-		b := sc.Bindings[i]
-		r := p.FindRuleSet(b.RuleSetID)
-		if r == nil || (b.LineID != "direct" && b.LineID != sel.line) || r.Invert {
-			return "", errSceneUnsupported
-		}
-		if !r.Enabled {
-			continue
-		}
-		for _, s := range r.CIDRs {
-			prefix, err := netip.ParsePrefix(s)
-			if err != nil {
-				return "", errSceneUnsupported
-			}
-			if !prefix.Addr().Is4() {
-				continue
-			}
-			if b.LineID == "direct" {
-				denied.AddPrefix(prefix.Masked())
-			} else {
-				denied.RemovePrefix(prefix.Masked())
-			}
-		}
-	}
-	denied.Intersect(dialIPv4)
-	set, err := denied.IPSet()
-	if err != nil || len(set.Prefixes()) > maxScenePrefixes {
-		return "", errSceneLimit
-	}
-	payload := sel.server
-	if len(set.Prefixes()) > 0 {
-		payload = scopedGateway(payload, set.Prefixes())
-	}
-	return internetMarker + payload, nil
-}
 
 func dialGateway(slot, raw string) (server string, scope []netip.Prefix, internet bool, err error) {
 	if strings.HasPrefix(raw, packetMarker) {

@@ -3,9 +3,9 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
-	"github.com/kafeifei/xdial/core/config"
 	"golang.org/x/sys/windows"
 	"os"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -17,7 +17,7 @@ func homeMode() bool {
 }
 func homeSelection() systemSelection {
 	sel := tray.catalog.systemSelection(false)
-	if sel.server == "" && employeeProfile != "" {
+	if sel.server == "" {
 		for i, l := range tray.catalog.lines {
 			if l.usable() && validVPNServer(l.server) {
 				return tray.catalog.accountSelection(memberChoice{id: l.id, ordinal: i + 1}, false)
@@ -64,10 +64,10 @@ func dialHome(auto bool) error {
 		return errAutoSkipped{"便携版不支持自动连接"}
 	}
 	sel := homeSelection()
-	if employeeProfile != "" && tray.catalog.scene(tray.catalog.active).vpnID == "" {
+	if tray.catalog.scene(tray.catalog.active).vpnID == "" {
 		return skip("当前场景全部直连，无需连接", func() { message("当前场景", "此场景全部直连，无需连接 VPN。", 0x40) })
 	}
-	if sel.temporary || (sel.server == "" && (employeeProfile != "" || tray.catalog.scene(tray.catalog.active).vpnID != "")) {
+	if sel.temporary || sel.server == "" {
 		return skip("当前场景没有可用的 VPN 线路", func() { message("XDial", "当前场景没有可用的 VPN 线路，请先选择场景。", 0x40) })
 	}
 	account, e := readAccount(sel.slot())
@@ -80,47 +80,26 @@ func dialHome(auto bool) error {
 	if e != nil || tray.catalog.checkSnapshot(lib) != nil {
 		return skip("配置已变化，请手动连接", func() { showError(errChanged) })
 	}
-	payload := server
-	scopeText := "使用网关允许的私网范围，未下发范围时使用私有 IPv4 网段。"
-	internet := sel.server != "" && tray.catalog.scene(sel.scene).defaultID == sel.line
-	if employeeProfile != "" {
-		raw, err := packetProfile(lib, sel)
-		if err != nil || validatePacket(raw) != nil {
-			return skip("场景规则无法加载", func() { showError(errPacketRules) })
-		}
-		payload = packetRequest(sel)
-		internet = true
-		scopeText = "按当前场景的域名、IP 和随包规则分流，默认走直连。"
-		if tray.catalog.scene(sel.scene).defaultID == sel.line {
-			scopeText = "按当前场景的域名、IP 和随包规则分流，默认走 VPN。"
-		}
-		scopeText += "接管网关允许的 IPv4 和本机 IPv6。已有本地路由和范围外流量沿用系统网络。"
-	} else if internet {
-		raw, e := config.ProfileLibraryRuntime(lib)
-		if e != nil {
-			return skip("配置库无法读取", func() { showError(errLibrary) })
-		}
-		profile, e := config.ParseProfile([]byte(raw))
-		if e != nil {
-			return skip("配置库无法读取", func() { showError(errLibrary) })
-		}
-		payload, e = internetPayload(profile, sel)
-		if e != nil {
-			return skip(e.Error(), func() { showError(e) })
-		}
-		scopeText = "本场景默认走 VPN。将接入网关允许的公网和私网 IPv4，保留本地路由与手动直连网段。域名和远程规则未生效，部分国内流量也可能走 VPN。IPv6 仍由系统处理。"
-	} else if sel.server != "" {
-		scope, err := sel.sceneScope(tray.catalog, lib)
-		switch err {
-		case nil:
-			payload = scopedGateway(server, scope)
-			scopeText = fmt.Sprintf("仅接入当前场景和网关共同允许的私网（候选 %d 段）。", len(scope))
-		case errSceneUnsupported:
-			scopeText = "当前场景包含不支持的规则。此次不应用场景分流。" + scopeText
-		default:
-			return skip(err.Error(), func() { showError(err) })
-		}
+	// Both editions route through the sing-box packet engine, which alone
+	// decides DNS, routing and forwarding. The public edition has no bundled
+	// rules; its worker fetches URL rule sets directly before sign-in.
+	raw, err := packetProfile(lib, sel)
+	if err == nil && employeeProfile != "" {
+		err = validatePacket(raw)
 	}
+	if err != nil {
+		return skip("场景规则无法加载", func() { showError(err) })
+	}
+	payload := packetRequest(sel)
+	internet := true
+	scopeText := "按当前场景的域名、IP 和随包规则分流，默认走直连。"
+	if employeeProfile == "" {
+		scopeText = "按当前场景的域名、IP 和规则集分流，默认走直连。网址规则集会在连接前直接下载。"
+	}
+	if tray.catalog.scene(sel.scene).defaultID == sel.line {
+		scopeText = strings.Replace(scopeText, "默认走直连", "默认走 VPN", 1)
+	}
+	scopeText += "接管网关允许的 IPv4 和本机 IPv6。已有本地路由和范围外流量沿用系统网络。"
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	managed := installedHome()
@@ -160,7 +139,7 @@ func dialHome(auto bool) error {
 	tray.diagnostic.record(requestLaunch, time.Now())
 	home.alias = homeAlias(id)
 	home.internet = internet
-	home.packet = employeeProfile != ""
+	home.packet = true
 	home.routed = false
 	home.lastSample = time.Time{}
 	home.expanded = false
