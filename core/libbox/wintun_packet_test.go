@@ -1,4 +1,4 @@
-//go:build with_gvisor && linux && !android
+//go:build with_gvisor && linux && !android && xdial_wintun_engine
 
 package libbox
 

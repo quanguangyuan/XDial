@@ -1,4 +1,4 @@
-//go:build windows || linux
+//go:build windows
 
 package main
 
@@ -10,8 +10,8 @@ import (
 	"github.com/kafeifei/xdial/core/subscription"
 )
 
-// The packet engine is built only for the Windows client and Linux CI, so
-// it never enters the Apple or Android Libbox bindings.
+// The packet engine is built only for the Windows client, so it never enters
+// another platform's Libbox build.
 const packetCompiler = true
 
 // Nil keeps compilation offline: only the bundled employee rules are used.
