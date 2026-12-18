@@ -85,9 +85,11 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	})
 	a = savedAccount{}
 	w := result.session
+	var cause error
 	if w == nil {
 		if !s.stopped() {
 			windows.SetEvent(s.failed)
+			cause = loginCause(result.status)
 		}
 		if result.status == systemCleanupWarning {
 			return errCleanup
@@ -107,6 +109,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 			case <-w.done:
 				if !s.stopped() {
 					windows.SetEvent(s.failed)
+					cause = errLost
 				}
 			}
 		}
@@ -117,7 +120,26 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 			return errCleanup
 		}
 	}
-	return windows.SetEvent(s.cleaned)
+	if e := windows.SetEvent(s.cleaned); e != nil {
+		return e
+	}
+	return cause
+}
+
+// The exit code tells the tray whether automatic recovery may try again.
+// Only a transport that could not be reached is transient. Rejected
+// credentials, certificates and plans never start a retry loop.
+func loginCause(status string) error {
+	switch status {
+	case "":
+		return errCancelled
+	case loginUnavailable:
+		return errOffline
+	case loginRejected, loginCert:
+		return errRejected
+	default:
+		return errPreflight
+	}
 }
 
 func workerPacket(slot, payload string) (string, error) {

@@ -24,6 +24,7 @@ const (
 	exitPreflight
 	exitOffline
 	exitMoved
+	exitRejected
 )
 
 type trayView struct {
@@ -76,6 +77,8 @@ func (v *trayView) finish(code uint32) {
 		v.detail = "出口已变化，手动重连"
 	case exitPreflight:
 		v.detail = "请检查网络和证书"
+	case exitRejected:
+		v.detail = "账号或证书未通过，请检查账号"
 	}
 }
 func (v trayView) labels(now time.Time) (string, string) {

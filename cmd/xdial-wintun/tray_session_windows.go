@@ -23,6 +23,7 @@ var (
 	errCleanup   = errors.New("cleanup not verified")
 	errRoute     = errors.New("route unavailable")
 	errPreflight = errors.New("uplink preflight failed")
+	errRejected  = errors.New("credentials or certificate rejected")
 )
 
 func trayExit(err error) int {
@@ -43,6 +44,8 @@ func trayExit(err error) int {
 		return exitMoved
 	case errors.Is(err, errPreflight):
 		return exitPreflight
+	case errors.Is(err, errRejected):
+		return exitRejected
 	default:
 		return 1
 	}

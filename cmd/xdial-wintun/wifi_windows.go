@@ -30,6 +30,9 @@ type wifiReading struct {
 	looked      bool
 	name        string
 	unavailable bool
+	// Windows 11 withholds the Wi-Fi name from desktop apps unless location
+	// access is on. The region lookup still runs, as on the Mac.
+	denied bool
 }
 
 func connectionName(h *wlanConnectionHead) wifiReading {
@@ -91,6 +94,9 @@ func connectedWifi() wifiReading {
 	var head *wlanConnectionHead
 	const currentConnection = 7 // wlan_intf_opcode_current_connection
 	if code, _, _ := query.Call(handle, uintptr(unsafe.Pointer(active)), currentConnection, 0, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&head)), 0); code != 0 || head == nil {
+		if code == uintptr(windows.ERROR_ACCESS_DENIED) {
+			return wifiReading{unavailable: true, denied: true}
+		}
 		return failed
 	}
 	defer free.Call(uintptr(unsafe.Pointer(head)))
@@ -104,6 +110,7 @@ func connectedWifi() wifiReading {
 // library, a manual choice or an interrupted observation are discarded.
 type wifiSession struct {
 	cancel   context.CancelFunc
+	denied   bool
 	last     wifiReading
 	until    time.Time
 	armed    bool
@@ -181,10 +188,14 @@ func pollWifi() {
 }
 func processWifi(r wifiReading) {
 	defer refreshTray()
+	wifi.denied = r.denied
 	if r.unavailable && r.country == "" {
 		wifi.armed = false
 		wifi.next = time.Now().Add(time.Minute)
 		wifi.status = "Wi-Fi 不可用，检查权限或连接"
+		if r.denied {
+			wifi.status = "Wi-Fi 名称需开启 Windows 定位"
+		}
 		return
 	}
 	if r.name == "" && r.country == "" {
@@ -211,6 +222,9 @@ func processWifi(r wifiReading) {
 	}
 	if result.ID == "" {
 		wifi.status = "网络未匹配，保留当前场景"
+		if r.denied {
+			wifi.status = "Wi-Fi 名称需开启 Windows 定位"
+		}
 		return
 	}
 	if result.ID != tray.catalog.active {
@@ -223,6 +237,9 @@ func processWifi(r wifiReading) {
 	wifi.status = "已匹配 Wi-Fi"
 	if result.Reason == "country" {
 		wifi.status = "按直连出口地区选择 · " + r.country
+		if r.denied {
+			wifi.status = "按地区 " + r.country + " · 未读到 Wi-Fi"
+		}
 	}
 }
 

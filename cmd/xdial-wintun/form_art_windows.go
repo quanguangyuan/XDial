@@ -143,8 +143,8 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		}
 		tile.symbol(icon, (float64(tile.w)-18*u)/2, 8*u, 18*u, ink, fill)
 		label = ""
-	case prefsLibrary, prefsSources, prefsMappings, prefsAutomatic, prefsPlan:
-		icon := map[uint32]prefsSymbol{prefsLibrary: symbolLibrary, prefsSources: symbolSource, prefsMappings: symbolMapping, prefsAutomatic: symbolAuto, prefsPlan: symbolPreview}[it.id]
+	case prefsLibrary, prefsSources, prefsMappings, prefsAutomatic, prefsPlan, prefsStartup:
+		icon := map[uint32]prefsSymbol{prefsLibrary: symbolLibrary, prefsSources: symbolSource, prefsMappings: symbolMapping, prefsAutomatic: symbolAuto, prefsPlan: symbolPreview, prefsStartup: symbolPower}[it.id]
 		tint := uint32(panelMuted)
 		if it.state&4 != 0 {
 			tint = ink

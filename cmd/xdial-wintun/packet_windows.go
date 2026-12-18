@@ -67,7 +67,7 @@ func startPacket(ctx context.Context, raw string, s *session.ConnSession, gatewa
 	}
 	var opened atomic.Bool
 	client := libbox.NewWintunPacketSession(s, vpnDNS, a.plan.accepts, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-		if o == nil || o.Name != name || o.MTU != uint32(a.plan.mtu) || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled || len(o.Inet6Address) != 0 || !opened.CompareAndSwap(false, true) {
+		if o == nil || o.Name != name || o.MTU != uint32(a.plan.mtu) || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled || len(o.Inet6Address) != 1 || o.Inet6Address[0] != netip.MustParsePrefix(libbox.WintunPacketIPv6) || o.Inet6Address[0].Addr() != v6Local || !opened.CompareAndSwap(false, true) {
 			return nil, errPacketRules
 		}
 		return a.dev, nil

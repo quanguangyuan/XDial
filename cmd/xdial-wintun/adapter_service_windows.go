@@ -290,6 +290,7 @@ func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapt
 	return clean
 }
 func (a *systemAdapter) withdrawLease() bool {
+	a.withdrawV6()
 	if a.dns {
 		_ = a.id.FlushDNS(windows.AF_INET)
 	}
@@ -313,14 +314,13 @@ func (a *systemAdapter) withdrawLease() bool {
 		}
 		_, ipErr := a.id.IPAddress(a.plan.local)
 		dns, e := a.id.DNS()
-		if clear && ipErr == windows.ERROR_NOT_FOUND && e == nil && (systemPlan{}).checkDNS(dns) == nil {
+		if clear && ipErr == windows.ERROR_NOT_FOUND && e == nil && (systemPlan{}).checkDNS(dns) == nil && a.v6Clear() {
 			return true
 		}
 	}
 	return false
 }
 
-func (d *leaseDevice) UpdateRouteOptions(tun.Options) error { return errLease }
 
 // Do not destroy the final pipe instance before the worker has consumed
 // the cleanup receipt. A healthy worker closes its end after reading it.

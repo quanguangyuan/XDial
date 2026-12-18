@@ -11,6 +11,8 @@ import (
 
 	"github.com/kafeifei/xdial/core/config"
 	"github.com/sagernet/gvisor/pkg/tcpip"
+	"github.com/sagernet/gvisor/pkg/tcpip/checksum"
+	"github.com/sagernet/gvisor/pkg/tcpip/header"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 )
@@ -31,11 +33,12 @@ func TestWintunPacketRouting(t *testing.T) {
 	const ips = "https://rules.invalid/ips.srs"
 	resources := map[string][]byte{domains: encodeRuleSetBinary(t, []byte(`{"version":1,"rules":[{"domain_suffix":["example.com"]}]}`)), ips: encodeRuleSetBinary(t, []byte(`{"version":1,"rules":[{"ip_cidr":["192.0.2.0/24"]}]}`))}
 	for _, tc := range []struct {
-		name                    string
-		directDefault, dns, hit bool
+		name                        string
+		directDefault, dns, hit, v6 bool
 	}{
-		{"domain-direct", false, true, true}, {"ip-direct", false, false, true}, {"default-vpn", false, false, false},
-		{"domain-vpn", true, true, true}, {"ip-vpn", true, false, true}, {"default-direct", true, false, false},
+		{"domain-direct", false, true, true, false}, {"ip-direct", false, false, true, false}, {"default-vpn", false, false, false, false},
+		{"domain-vpn", true, true, true, false}, {"ip-vpn", true, false, true, false}, {"default-direct", true, false, false, false},
+		{"ipv6-direct", true, false, false, true}, {"ipv6-vpn-contained", false, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			final, match := "vpn1", "direct"
@@ -63,7 +66,7 @@ func TestWintunPacketRouting(t *testing.T) {
 			sess.MTU = 1400
 			defer close(sess.CloseChan)
 			client := NewWintunPacketSession(sess, []string{"10.0.0.53"}, func([]byte, bool) bool { return true }, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-				if o.Name != "XDial-test" || o.MTU != 1400 || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled || len(o.Inet6Address) != 0 {
+				if o.Name != "XDial-test" || o.MTU != 1400 || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled || len(o.Inet6Address) != 1 || o.Inet6Address[0].String() != WintunPacketIPv6 {
 					return nil, errors.New("unexpected tun settings")
 				}
 				return fake, nil
@@ -104,6 +107,23 @@ func TestWintunPacketRouting(t *testing.T) {
 				port = 53
 				payload = minimalDNSQuery()
 			}
+			if tc.v6 {
+				// Host IPv6 reaches the rules. Direct uses the protected
+				// uplink. The IPv4-only VPN never turns it into a bypass.
+				src, target := tcpip.AddrFromSlice(net.ParseIP("fd58:6469:616c::1").To16()), tcpip.AddrFromSlice(net.ParseIP("2001:db8::9").To16())
+				fake.injectInbound(buildUDP6Packet(src, target, 40000, port, payload))
+				select {
+				case <-guard:
+					if !tc.directDefault {
+						t.Fatal("IPv6 left through a direct socket")
+					}
+				case <-time.After(2 * time.Second):
+					if tc.directDefault {
+						t.Fatal("direct IPv6 socket missing")
+					}
+				}
+				return
+			}
 			target := tcpip.AddrFromSlice(dst)
 			fake.injectInbound(buildUDPPacket(tcpip.AddrFromSlice([]byte{10, 0, 0, 2}), target, 40000, port, payload))
 			if tc.directDefault == tc.hit {
@@ -119,4 +139,23 @@ func TestWintunPacketRouting(t *testing.T) {
 			}
 		})
 	}
+}
+
+func buildUDP6Packet(srcIP, dstIP tcpip.Address, srcPort, dstPort uint16, payload []byte) []byte {
+	udpLen := header.UDPMinimumSize + len(payload)
+	pkt := make([]byte, header.IPv6MinimumSize+udpLen)
+	header.IPv6(pkt).Encode(&header.IPv6Fields{
+		PayloadLength:     uint16(udpLen),
+		TransportProtocol: header.UDPProtocolNumber,
+		HopLimit:          64,
+		SrcAddr:           srcIP,
+		DstAddr:           dstIP,
+	})
+	udp := header.UDP(pkt[header.IPv6MinimumSize:])
+	udp.Encode(&header.UDPFields{SrcPort: srcPort, DstPort: dstPort, Length: uint16(udpLen)})
+	copy(pkt[header.IPv6MinimumSize+header.UDPMinimumSize:], payload)
+	xsum := header.PseudoHeaderChecksum(header.UDPProtocolNumber, srcIP, dstIP, uint16(udpLen))
+	xsum = checksum.Checksum(payload, xsum)
+	udp.SetChecksum(^udp.CalculateChecksum(xsum))
+	return pkt
 }

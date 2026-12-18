@@ -31,7 +31,7 @@ var trayBuild string
 
 func main() {
 	if err := run(); err != nil {
-		if shortcutLaunch(trayBuild, len(os.Args)) {
+		if shortcutLaunch(trayBuild, len(os.Args)) || loginLaunch {
 			message("XDial Wintun", trayLaunchHint(err), 0x30)
 		} else {
 			fmt.Fprintln(os.Stderr, err)
@@ -53,6 +53,21 @@ func run() error {
 				return errLease
 			}
 			return svc.Run(brokerName(), adapterService{sid: os.Args[2]})
+		case "-login":
+			// Started by the per-user Run entry. Stay hidden, never prompt,
+			// and quietly yield to an instance that is already running.
+			if len(os.Args) != 2 || !installedHome() || windows.GetCurrentProcessToken().IsElevated() {
+				return nil
+			}
+			loginLaunch = true
+			dir, e := prepareHome()
+			if e != nil {
+				return e
+			}
+			if e = runTray(trayOptions{dir: dir}, false); errors.Is(e, errTrayInstance) {
+				return nil
+			}
+			return e
 		case "-managed-home-worker":
 			if len(os.Args) != 3 || !installedHome() || windows.GetCurrentProcessToken().IsElevated() {
 				return errLease

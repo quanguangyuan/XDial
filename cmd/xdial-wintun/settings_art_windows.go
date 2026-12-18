@@ -67,7 +67,7 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	}
 	if it.id != prefsNav && it.id != prefsRows {
 		switch it.id {
-		case prefsLibrary, prefsSources, prefsAutomatic, prefsMappings, prefsPlan:
+		case prefsLibrary, prefsSources, prefsAutomatic, prefsMappings, prefsPlan, prefsStartup:
 			return it.button(settingsRail, false, true)
 		default:
 			return it.button(settingsCanvas, it.id == prefsAdd, false)

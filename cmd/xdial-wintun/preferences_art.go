@@ -23,6 +23,7 @@ const (
 	symbolCheck
 	symbolNext
 	symbolDown
+	symbolPower
 )
 
 // Center an isotropic 20-unit drawing in a potentially non-square control.
@@ -85,6 +86,10 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 		path(3, 14, 17, 14)
 		ring(7, 6, 3)
 		ring(13, 14, 3)
+	case symbolPower:
+		ring(10, 11, 7)
+		s.circle(10, 4, 3.2, bg)
+		path(10, 2, 10, 10)
 	case symbolPreview:
 		box(2, 3, 16, 12, 2.5)
 		path(7, 18, 13, 18)

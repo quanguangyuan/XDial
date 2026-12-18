@@ -26,16 +26,16 @@ type leaseFacts struct {
 	MTU                   int
 	DNS, Include, Exclude []string
 	Scope                 []netip.Prefix
-	Internet              bool
+	Internet, IPv6        bool
 	Digest                [32]byte
 }
 
 func planDigest(p systemPlan) [32]byte {
-	b, _ := json.Marshal([]any{p.local, p.mtu, p.dns, p.routes})
+	b, _ := json.Marshal([]any{p.local, p.mtu, p.dns, p.routes, p.v6})
 	return sha256.Sum256(b)
 }
 func newFacts(s *session.ConnSession, g netip.Addr, scope []netip.Prefix, internet bool, p systemPlan) leaseFacts {
-	return leaseFacts{s.VPNAddress, g, s.MTU, s.DNS, s.SplitInclude, s.SplitExclude, scope, internet, planDigest(p)}
+	return leaseFacts{s.VPNAddress, g, s.MTU, s.DNS, s.SplitInclude, s.SplitExclude, scope, internet, p.v6, planDigest(p)}
 }
 func checkFacts(data []byte, existing []netip.Prefix) (systemPlan, error) {
 	var f leaseFacts
@@ -46,7 +46,8 @@ func checkFacts(data []byte, existing []netip.Prefix) (systemPlan, error) {
 	}
 	s := &session.ConnSession{VPNAddress: f.Local, MTU: f.MTU, DNS: f.DNS, SplitInclude: f.Include, SplitExclude: f.Exclude}
 	p, e := planDial(s, f.Gateway, existing, f.Scope, f.Internet)
-	if e != nil || planDigest(p) != f.Digest {
+	p.v6 = f.IPv6 && f.Internet
+	if e != nil || f.IPv6 != p.v6 || planDigest(p) != f.Digest {
 		return systemPlan{}, errLease
 	}
 	return p, nil

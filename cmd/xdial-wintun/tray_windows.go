@@ -35,6 +35,9 @@ var tray struct {
 func previewOnly() bool { return tray.options.dir == "" }
 func trayLabels() (string, string) {
 	if homeMode() {
+		if title, hint, ok := recoveryLabels(); ok {
+			return title, hint
+		}
 		if tray.phase == trayStarting {
 			return "连接中", "正在建立 VPN 隧道"
 		}
@@ -104,6 +107,10 @@ func showTray() {
 }
 func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
 func stopTray() {
+	if tray.homeSession || recState().desired {
+		recoveryStop()
+		rec.stopped = ""
+	}
 	if !tray.homeSession && tray.phase == trayOnline && tray.session.proc != 0 {
 		sampleTraffic()
 	}
@@ -121,6 +128,7 @@ func exitTray() {
 		return
 	}
 	tray.latencyDemo = latencyJobs{}
+	recoveryStop()
 	if tray.session.proc != 0 || tray.phase == trayStarting {
 		tray.quitting = true
 		stopTray()
@@ -297,6 +305,9 @@ func trayMenu() {
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
+	if !tray.homeSession && recState().desired {
+		add(24, "停止自动重连")
+	}
 	if tray.phase == trayOnline {
 		if tray.options.rules {
 			add(7, "当前网段策略…　F2")
@@ -344,6 +355,9 @@ func trayMenu() {
 		}
 	case 3:
 		stopTray()
+	case 24:
+		stopTray()
+		refreshTray()
 	case 4:
 		pollTray()
 		reloadCatalog()
@@ -365,6 +379,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 	case 0x14:
 		return 1
 	case 0x218: // WM_POWERBROADCAST: automatic or user-initiated resume.
+		if w == 18 || w == 7 {
+			recoveryResume()
+		}
 		if (w == 18 || w == 7 || w == 6) && !previewOnly() && tray.session.proc != 0 && tray.phase == trayOnline {
 			if windows.SetEvent(tray.session.resume) != nil {
 				stopTray()
@@ -384,6 +401,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		pollTray()
 		pollWifi()
+		pollRecovery()
 		return 0
 	case 0x10:
 		hideTray()
@@ -569,7 +587,7 @@ func runTray(o trayOptions, selfCheck bool) error {
 		mutex += "-self-check"
 	}
 	var shortcut string
-	if !selfCheck && shortcutLaunch(trayBuild, len(os.Args)) {
+	if !selfCheck && (shortcutLaunch(trayBuild, len(os.Args)) || loginLaunch) {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
@@ -581,6 +599,9 @@ func runTray(o trayOptions, selfCheck bool) error {
 		defer windows.CloseHandle(lock)
 	}
 	if e != nil {
+		if errors.Is(e, windows.ERROR_ALREADY_EXISTS) && loginLaunch {
+			return errTrayInstance
+		}
 		if errors.Is(e, windows.ERROR_ALREADY_EXISTS) && shortcut != "" {
 			return requestTrayPanel(shortcut)
 		}
@@ -638,14 +659,22 @@ func runTray(o trayOptions, selfCheck bool) error {
 		tray.hwnd = 0
 		return err
 	}
-	if !notifyTray(0) {
-		return errors.New("notification area unavailable")
+	// At sign-in the shell can start after the Run entry. Wait for it briefly.
+	for tries := 0; !notifyTray(0); tries++ {
+		if !loginLaunch || tries >= 90 {
+			return errors.New("notification area unavailable")
+		}
+		time.Sleep(time.Second)
 	}
 	if id, _, _ := user32.NewProc("SetTimer").Call(h, 1, 300, 0); id == 0 {
 		notifyTray(2)
 		return errors.New("tray monitor unavailable")
 	}
-	showTray()
+	if !loginLaunch {
+		showTray()
+	}
+	repairLoginEntry()
+	startHome()
 	tray.reopen = shortcut != ""
 	defer func() { tray.reopen = false }()
 	var m msg

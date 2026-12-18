@@ -12,10 +12,26 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Winsock sets IP_UNICAST_IF in network byte order and reads it in host order.
 const ipUnicastIF = 31
+
+// IPV6_UNICAST_IF uses host byte order in both directions.
+const ipv6UnicastIF = 31
+
+// socketFamily reads the address family of a socket before it is bound.
+func socketFamily(h syscall.Handle) int32 {
+	var info windows.WSAProtocolInfo
+	size := int32(unsafe.Sizeof(info))
+	if syscall.Getsockopt(h, syscall.SOL_SOCKET, 0x2005 /* SO_PROTOCOL_INFOW */, (*byte)(unsafe.Pointer(&info)), &size) != nil {
+		return syscall.AF_INET
+	}
+	return info.AddressFamily
+}
 
 func uplinkSource(nic *net.Interface) (netip.Addr, error) {
 	var source netip.Addr
@@ -50,6 +66,17 @@ func bindUplink(nic *net.Interface, source netip.Addr) func(int) error {
 			return errors.New("uplink source changed")
 		}
 		h := syscall.Handle(fd)
+		if socketFamily(h) == syscall.AF_INET6 {
+			// IPV6_UNICAST_IF takes the index in host byte order.
+			if err := syscall.SetsockoptInt(h, syscall.IPPROTO_IPV6, ipv6UnicastIF, nic.Index); err != nil {
+				return errors.New("uplink selection failed")
+			}
+			got, err := syscall.GetsockoptInt(h, syscall.IPPROTO_IPV6, ipv6UnicastIF)
+			if err != nil || got != nic.Index {
+				return errors.New("uplink readback failed")
+			}
+			return nil
+		}
 		wireIndex := bits.ReverseBytes32(uint32(nic.Index))
 		if err := syscall.SetsockoptInt(h, syscall.IPPROTO_IP, ipUnicastIF, int(wireIndex)); err != nil {
 			return errors.New("uplink selection failed")

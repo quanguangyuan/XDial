@@ -17,20 +17,20 @@ func TestTrayActivationBrowser(t *testing.T) {
 		step++
 		switch step {
 		case 1:
-			if len(items) != 10 || !items[8].checked || items[9].checked {
+			if len(items) != 11 || !items[9].checked || items[10].checked || !items[7].disabled {
 				t.Fatal(items)
 			}
 			return 6
 		case 2:
-			if len(items) != 9 || !items[6].checked {
+			if len(items) != 10 || !items[6].checked {
 				t.Fatal(items)
 			}
 			return 4
 		case 3:
-			if len(items) != 9 || !strings.HasPrefix(items[8].title, "2.") || !strings.Contains(items[8].title, "Wi-Fi 重复 1 项") {
+			if len(items) != 10 || !strings.HasPrefix(items[9].title, "2.") || !strings.Contains(items[9].title, "Wi-Fi 重复 1 项") {
 				t.Fatal(items)
 			}
-			return 8
+			return 9
 		}
 		t.Fatal("extra menu")
 		return -1
@@ -40,11 +40,11 @@ func TestTrayActivationBrowser(t *testing.T) {
 	}
 	at := func(index int) string { return chooseActivation(c, func([]menuItem) int { return index }, nil).op }
 	c.mappings["b"] = mappingRow{remote: true}
-	if at(9) != "" || at(1) != "toggle" || at(3) != "simulate" {
+	if at(10) != "" || at(1) != "toggle" || at(3) != "simulate" || at(7) != "" {
 		t.Fatal("subscription or controls")
 	}
 	tray.phase = trayOnline
-	if at(8) != "" || at(1) != "" || at(2) != "" {
+	if at(9) != "" || at(1) != "" || at(2) != "" {
 		t.Fatal("connected mutation")
 	}
 	if chooseActivation(c, func([]menuItem) int { tray.catalog.revision[0]++; return 3 }, nil).op != "" {

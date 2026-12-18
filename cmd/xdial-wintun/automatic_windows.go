@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unsafe"
 )
 
 func confirmAutomatic() bool {
@@ -51,6 +52,9 @@ func automaticMenu() {
 		if !c.automatic && !previewOnly() {
 			message("自动场景", "已保存偏好。可在 F9 设置匹配条件。不会自动拨号。", 0x40)
 		}
+		return
+	case "location":
+		openLocationSettings()
 		return
 	case "observe":
 		if message("读取已连接 Wi-Fi", "仅在面板可见且断开时，每 10 秒读取一次当前 Wi-Fi 名称。Windows 可能请求位置权限。命中后保存场景，不自动连接。关闭自动、切换配置库或退出后停止。", 0x134) {
@@ -159,7 +163,8 @@ func chooseActivation(c catalog, menu func([]menuItem) int, search func(string) 
 			{title: "离线模拟匹配…", disabled: len(all) == 0},
 			{title: fmt.Sprintf("搜索场景…（%d/%d）", len(rows), len(all)), disabled: len(all) == 0},
 			{title: "清除搜索", disabled: query == ""},
-			{title: fmt.Sprintf("仅看重复条件（%d 个场景）", len(conflicts)), checked: only, disabled: len(conflicts) == 0}, {},
+			{title: fmt.Sprintf("仅看重复条件（%d 个场景）", len(conflicts)), checked: only, disabled: len(conflicts) == 0},
+			{title: "开启 Wi-Fi 名称读取（Windows 定位设置）…", disabled: !wifi.denied}, {},
 		}
 		start := len(items)
 		for _, row := range rows {
@@ -189,7 +194,19 @@ func chooseActivation(c catalog, menu func([]menuItem) int, search func(string) 
 			query = ""
 		case 6:
 			only = !only
+		case 7:
+			return sceneChoice{op: "location"}
 		}
 	}
 	return sceneChoice{}
+}
+
+// Windows 11 shows the Wi-Fi name to desktop apps only with location access.
+// Open the page and let the user decide. Nothing is changed here.
+func openLocationSettings() {
+	if !message("读取 Wi-Fi 名称", "Windows 只在开启定位服务并允许桌面应用访问位置时，才向 XDial 提供当前 Wi-Fi 名称。未开启时会按网络出口地区选择场景，在公司有线网络或读不到名称时无法区分公司与内地。\n\n是否打开 Windows 定位设置？", 0x24) {
+		return
+	}
+	shell32.NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide("ms-settings:privacy-location"))), 0, 0, 1)
+	resetWifi()
 }

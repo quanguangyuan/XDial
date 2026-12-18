@@ -47,6 +47,7 @@ const (
 	prefsBindingReport
 	prefsActions
 	prefsConfig
+	prefsStartup
 )
 
 func settingsTemplate() []uint16 {
@@ -61,7 +62,7 @@ func settingsTemplate() []uint16 {
 		id    uint16
 		title string
 	}{
-		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"},
+		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"}, {prefsStartup, "启动与连接"},
 	} {
 		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, b.title)
 	}
@@ -307,6 +308,7 @@ func (s *settingsDialog) refresh() {
 	s.enable(prefsLibrary, tray.canStart() && !tray.previewLocked)
 	s.enable(prefsSources, tray.canStart() && !tray.previewLocked && !previewOnly())
 	s.enable(prefsAutomatic, tray.canStart())
+	s.enable(prefsStartup, !previewOnly() && !tray.previewLocked)
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, p.add)
 	s.enable(prefsAdd, tray.canStart())
@@ -591,6 +593,8 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 	case prefsPlan:
 		showScenarioPlan()
+	case prefsStartup:
+		startupMenu()
 	case prefsMappings:
 		routingMenu(false)
 	case prefsMore:

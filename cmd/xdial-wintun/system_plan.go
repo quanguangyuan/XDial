@@ -26,7 +26,20 @@ type systemPlan struct {
 	allowed  *netipx.IPSet
 	routes   []netip.Prefix
 	mtu      int
+	// v6 captures host IPv6 into the packet engine on a fixed ULA address.
+	// The VPN bridge stays IPv4-only. Rules decide direct or explicit failure.
+	v6 bool
 }
+
+// IPv6 capture: one ULA host address and two halves of the address space,
+// so link-local, multicast and on-link prefixes keep their own routes.
+var (
+	v6Local  = netip.MustParseAddr("fd58:6469:616c::1")
+	v6Routes = []netip.Prefix{netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1")}
+)
+
+// IPv6 capture needs the 1280-byte IPv6 minimum MTU.
+func (p systemPlan) captureV6() bool { return p.v6 && p.mtu >= 1280 }
 
 func splitNetwork(s string) (netip.Prefix, error) {
 	if p, err := netip.ParsePrefix(s); err == nil && p.Addr().Is4() {
@@ -179,6 +192,9 @@ func planDial(s *session.ConnSession, gateway netip.Addr, existing, scope []neti
 
 // Apply the same policy at both packet boundaries, including after a route change.
 func (p systemPlan) accepts(b []byte, inbound bool) bool {
+	if len(b) >= 40 && b[0]>>4 == 6 {
+		return p.acceptsV6(b, inbound)
+	}
 	if len(b) < 20 || len(b) > p.mtu || b[0]>>4 != 4 || b[0]&15 < 5 || int(b[0]&15)*4 > len(b) || int(binary.BigEndian.Uint16(b[2:])) != len(b) {
 		return false
 	}
@@ -187,4 +203,16 @@ func (p systemPlan) accepts(b []byte, inbound bool) bool {
 		local, remote = remote, local
 	}
 	return local == p.local && p.allowed.Contains(remote)
+}
+
+// Only the capture address may talk, and only to routable unicast peers.
+func (p systemPlan) acceptsV6(b []byte, inbound bool) bool {
+	if !p.captureV6() || len(b) > p.mtu || int(binary.BigEndian.Uint16(b[4:]))+40 != len(b) {
+		return false
+	}
+	local, remote := netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40]))
+	if inbound {
+		local, remote = remote, local
+	}
+	return local == v6Local && remote.IsGlobalUnicast() && !remote.Is4In6() && !remote.IsLinkLocalUnicast()
 }

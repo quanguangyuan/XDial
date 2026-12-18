@@ -13,6 +13,9 @@ import (
 	"sslcon/session"
 )
 
+// WintunPacketIPv6 is the fixed ULA prefix of the Windows packet inbound.
+const WintunPacketIPv6 = "fd58:6469:616c::1/126"
+
 // CompileWintunPacket uses the packet compiler and shared Apple resource
 // validation. The caller supplies a fresh session directory. No URL fetch.
 func CompileWintunPacket(profile, dir, name string, mtu int, dns []string, resources map[string][]byte) (string, error) {
@@ -37,7 +40,9 @@ func CompileWintunPacket(profile, dir, name string, mtu int, dns []string, resou
 	in[0]["mtu"] = mtu
 	in[0]["auto_route"] = false
 	in[0]["dns_mode"] = tun.DNSModeDisabled
-	in[0]["address"] = []string{"198.18.0.1/30"}
+	// The IPv6 address lets the host's IPv6 reach the rules instead of
+	// bypassing them. The VPN bridge itself remains IPv4-only.
+	in[0]["address"] = []string{"198.18.0.1/30", WintunPacketIPv6}
 	doc["inbounds"], _ = json.Marshal(in)
 	result, e := json.Marshal(doc)
 	return string(result), e

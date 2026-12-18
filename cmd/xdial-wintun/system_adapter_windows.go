@@ -25,6 +25,9 @@ type systemAdapter struct {
 	plan         systemPlan
 	added        int
 	address, dns bool
+	v6Added      int
+	v6Address    bool
+	v6Used       bool // the capture address was set during this lease
 }
 
 func (a *systemAdapter) configure(ctx context.Context) bool {
@@ -54,12 +57,90 @@ func (a *systemAdapter) configure(ctx context.Context) bool {
 	if a.id.SetDNS(windows.AF_INET, a.plan.dns, nil) != nil {
 		return false
 	}
+	a.configureV6()
 	for until := time.Now().Add(3 * time.Second); time.Now().Before(until) && ctx.Err() == nil; time.Sleep(80 * time.Millisecond) {
 		if a.health() == nil {
 			return true
 		}
 	}
 	return false
+}
+
+// IPv6 capture is best effort. A host with IPv6 disabled keeps IPv4 rules
+// and simply has no IPv6 to bypass them.
+func (a *systemAdapter) configureV6() {
+	if !a.plan.captureV6() {
+		return
+	}
+	row, err := a.id.IPInterface(windows.AF_INET6)
+	if err != nil {
+		return
+	}
+	row.DadTransmits = 0
+	row.ForwardingEnabled = false
+	row.RouterDiscoveryBehavior = winipcfg.RouterDiscoveryDisabled
+	row.UseAutomaticMetric = false
+	row.Metric = 1
+	row.NLMTU = uint32(a.plan.mtu)
+	if row.Set() != nil || a.id.AddIPAddress(netip.PrefixFrom(v6Local, 128)) != nil {
+		a.withdrawV6()
+		return
+	}
+	a.v6Address, a.v6Used = true, true
+	for _, p := range v6Routes {
+		if a.id.AddRoute(p, netip.IPv6Unspecified(), 0) != nil {
+			a.withdrawV6()
+			return
+		}
+		a.v6Added++
+	}
+}
+
+func (a *systemAdapter) withdrawV6() {
+	for _, p := range v6Routes[:a.v6Added] {
+		_ = a.id.DeleteRoute(p, netip.IPv6Unspecified())
+	}
+	if a.v6Address {
+		_ = a.id.DeleteIPAddress(netip.PrefixFrom(v6Local, 128))
+	}
+	a.v6Added, a.v6Address = 0, false
+}
+
+// Both capture halves must stay on this adapter while IPv6 is active.
+func (a *systemAdapter) healthV6() error {
+	if a.v6Added == 0 {
+		return nil
+	}
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET6)
+	if err != nil {
+		return errSystemRouteLost
+	}
+	for _, want := range v6Routes {
+		if !slices.ContainsFunc(rows, func(r winipcfg.MibIPforwardRow2) bool {
+			return r.InterfaceLUID == a.id && r.DestinationPrefix.Prefix() == want
+		}) {
+			return errSystemRouteLost
+		}
+	}
+	return nil
+}
+
+// v6Clear reports whether no capture route or address remains.
+func (a *systemAdapter) v6Clear() bool {
+	if !a.v6Used {
+		return true
+	}
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET6)
+	if err != nil {
+		return false
+	}
+	for _, r := range rows {
+		if r.InterfaceLUID == a.id && slices.Contains(v6Routes, r.DestinationPrefix.Prefix()) {
+			return false
+		}
+	}
+	_, e := a.id.IPAddress(v6Local)
+	return e == windows.ERROR_NOT_FOUND
 }
 
 func (a *systemAdapter) health() error {
@@ -82,6 +163,9 @@ func (a *systemAdapter) health() error {
 	if _, err = a.id.IPAddress(a.plan.local); err != nil {
 		return errSystemDevice
 	}
+	if err := a.healthV6(); err != nil {
+		return err
+	}
 	dns, err := a.id.DNS()
 	if err != nil {
 		return errSystemDNSChanged
@@ -100,6 +184,7 @@ func (a *systemAdapter) closeWithEngine(stop func() error) error {
 		}
 		return e
 	}
+	a.withdrawV6()
 	if a.dns {
 		_ = a.id.FlushDNS(windows.AF_INET)
 	}
@@ -168,6 +253,7 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 	if ctx.Err() != nil {
 		return failed
 	}
+	p.v6 = packet != "" && internet
 	name := alias
 	if name == "" {
 		name = "XDial-" + rand.Text()[:18]
