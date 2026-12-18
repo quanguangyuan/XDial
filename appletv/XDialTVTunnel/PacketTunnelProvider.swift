@@ -190,6 +190,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var scenarioEvaluationPending = false
     private var lastPathSignature: String?
     private var settledSurvey: ScenarioSurveyContext.Settled?
+    private var failedLineCheck: ScenarioSurveyContext.FailedLineCheck?
     private var scenarioEvaluationWorkItem: DispatchWorkItem?
     private let scenarioEvaluationCoalescer = ScenarioEvaluationCoalescer()
     /// 自动判断串行执行；读 Wi-Fi 名称、查出口都在这里等待，不占用引擎队列。
@@ -2213,6 +2214,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 ///
 /// 启动包来自 App 写进共享 Keychain 的场景目录（ScenarioSwitchCatalog）。
 extension PacketTunnelProvider {
+    private struct ScenarioLineUnavailable: LocalizedError {
+        let detail: String
+        var errorDescription: String? { "新场景的线路暂时不可用：\(detail)" }
+    }
+
     private struct ScenarioSwitchOutcome {
         let bundle: StartBundle
         let remoteAddress: String
@@ -2265,6 +2271,7 @@ extension PacketTunnelProvider {
         scenarioLock.lock()
         runningBundle = bundle
         settledSurvey = nil
+        failedLineCheck = nil
         runningRemoteAddress = remoteAddress
         scenarioLock.unlock()
         updateScenarioState { state in
@@ -2281,6 +2288,7 @@ extension PacketTunnelProvider {
         scenarioLock.lock()
         runningBundle = nil
         settledSurvey = nil
+        failedLineCheck = nil
         scenarioEvaluationWorkItem?.cancel()
         scenarioEvaluationWorkItem = nil
         scenarioLock.unlock()
@@ -2322,7 +2330,7 @@ extension PacketTunnelProvider {
         expectedRevision: String?,
         reapply: Bool = false,
         deadline: ScenarioSwitchDeadline = ScenarioSwitchDeadline(),
-        decisionNetwork: String? = nil,
+        decisionContext: ScenarioSurveyContext? = nil,
         automaticValidation: (@Sendable () -> Bool)? = nil,
         completion: @escaping @Sendable (Result<TunnelScenarioState, Error>) -> Void
     ) {
@@ -2375,7 +2383,7 @@ extension PacketTunnelProvider {
                 from: source,
                 to: scenarioID,
                 origin: origin,
-                decisionNetwork: decisionNetwork,
+                decisionContext: decisionContext,
                 generation: generation,
                 outcome: outcome
             )
@@ -2393,7 +2401,7 @@ extension PacketTunnelProvider {
         from source: StartBundle,
         to scenarioID: String,
         origin: TunnelScenarioState.SwitchRecord.Origin,
-        decisionNetwork: String?,
+        decisionContext: ScenarioSurveyContext?,
         generation: UInt64,
         outcome: Result<ScenarioSwitchOutcome, Error>
     ) -> TunnelScenarioState {
@@ -2401,6 +2409,10 @@ extension PacketTunnelProvider {
         if case .success(let switched) = outcome {
             runningBundle = switched.bundle
             runningRemoteAddress = switched.remoteAddress
+            failedLineCheck = nil
+        } else if case .failure(let error) = outcome, error is ScenarioLineUnavailable,
+                  origin == .automatic, let decisionContext {
+            failedLineCheck = .init(context: decisionContext, target: scenarioID, at: ProcessInfo.processInfo.systemUptime)
         }
         scenarioSwitchActive = false
         scenarioLock.unlock()
@@ -2437,7 +2449,7 @@ extension PacketTunnelProvider {
                     at: Date(), succeeded: true, failure: nil
                 )
                 if origin == .automatic {
-                    state.guardState.note(from: source.scenarioID, to: scenarioID, network: decisionNetwork)
+                    state.guardState.note(from: source.scenarioID, to: scenarioID, network: decisionContext?.network)
                 }
                 if state.suggestedScenarioID == scenarioID {
                     state.suggestedScenarioID = nil
@@ -2594,7 +2606,7 @@ extension PacketTunnelProvider {
                 ? engine.probePreparedSwitchOutboundIP(tag, timeoutMS: timeoutMS, error: &error)
                 : engine.probeOutboundIP(tag, timeoutMS: timeoutMS, error: &error)
             guard error == nil, !address.isEmpty else {
-                throw scenarioError("新场景的线路暂时不可用：\(error?.localizedDescription ?? "出口无回应")")
+                throw ScenarioLineUnavailable(detail: error?.localizedDescription ?? "出口无回应")
             }
         }
     }
@@ -2711,6 +2723,10 @@ extension PacketTunnelProvider {
                 ))
             } else {
                 recordTimeline("scenario_switch_restored")
+            }
+            // 线路验收失败要保持类型，自动切换才会据此暂停重复尝试同一目标。
+            if let unavailable = targetError as? ScenarioLineUnavailable {
+                return .failure(unavailable)
             }
             return .failure(scenarioError("新场景没能连上：\(targetError.localizedDescription)"))
         }
@@ -2830,7 +2846,10 @@ extension PacketTunnelProvider {
         let signature = "\(path.status):\(physical):\(gateways)"
         scenarioLock.lock()
         let previous = lastPathSignature
-        if signature != previous { settledSurvey = nil }
+        if signature != previous {
+            settledSurvey = nil
+            failedLineCheck = nil
+        }
         lastPathSignature = signature
         let running = runningBundle != nil
         scenarioLock.unlock()
@@ -3016,6 +3035,12 @@ extension PacketTunnelProvider {
                 state.suggestedScenarioID = pick.scenarioID
                 return
             }
+            // An automatic candidate can reconnect the live shared AnyConnect
+            // session. Do not replay the same failed probe on every path callback.
+            if self.failedLineCheck?.suppresses(context, target: pick.scenarioID, now: ProcessInfo.processInfo.systemUptime) == true {
+                state.suggestedScenarioID = pick.scenarioID
+                return
+            }
             if state.guardState.mayAutoSwitch(to: pick.scenarioID, network: decisionNetwork) {
                 shouldSwitch = true
             } else {
@@ -3030,7 +3055,7 @@ extension PacketTunnelProvider {
         let finished = DispatchSemaphore(value: 0)
         // 判断与提交必须使用同一份目录和规则。
         switchScenario(to: pick.scenarioID, origin: .automatic, expectedRevision: catalog.revision,
-                       deadline: deadline, decisionNetwork: decisionNetwork, automaticValidation: validation) { _ in
+                       deadline: deadline, decisionContext: context, automaticValidation: validation) { _ in
             finished.signal()
         }
         finished.wait()

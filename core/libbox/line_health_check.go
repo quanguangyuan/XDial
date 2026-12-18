@@ -8,6 +8,7 @@ import (
 
 	"github.com/kafeifei/xdial/core/recovery"
 	mDNS "github.com/miekg/dns"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 // Probe a fixed public address over both exact outbounds, independently of
@@ -47,7 +48,21 @@ func (l *Libbox) healthProof(ctx context.Context, r *enterpriseResolver) linePro
 		if probe == nil {
 			probe = probeOutboundAddress
 		}
-		_, err = probe(work, out, outboundAddressProbeEndpointsByFamily["ipv4"][0], 1)
+		primary := outboundAddressProbeEndpointsByFamily["ipv4"][0]
+		if tag == "vpn" {
+			_, err = probe(work, out, primary, 1)
+			return err
+		}
+		// Reserve half of Direct's four seconds for an independent HTTPS
+		// target. A blocked trace service alone must not park recovery.
+		if _, err = probe(work, out, primary, 2); err == nil || work.Err() != nil {
+			return err
+		}
+		_, err = probe(work, out, outboundAddressProbeEndpoint{
+			url:              "https://" + alternateHTTPSProbeTarget.String() + "/",
+			destination:      M.SocksaddrFrom(alternateHTTPSProbeTarget, 443),
+			reachabilityOnly: true,
+		}, 1)
 		return err
 	}
 	wg.Go(func() { p.direct = check("direct") })

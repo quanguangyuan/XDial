@@ -100,6 +100,26 @@ final class ScenarioAutoSwitchRuleTests: XCTestCase {
         }
     }
 
+    func testFailedLineCheckOnlySuppressesRepeatedAutomaticTargetForOneMinute() {
+        let policy = ScenarioAutoPolicy(enabled: true, wifiRules: [], regionScenarios: ["CN": "b"], scenarioIDs: ["a", "b", "c"])
+        func context(_ network: String = "wifi", revision: String = "1", running: String = "a",
+                     rules: ScenarioAutoPolicy = policy) -> ScenarioSurveyContext {
+            .init(network: network, revision: revision, policy: rules, runningID: running)
+        }
+        let failed = ScenarioSurveyContext.FailedLineCheck(context: context(), target: "b", at: 10)
+        for now in [10.0, 10.3, 22.0, 69.99] {
+            XCTAssertTrue(failed.suppresses(context(), target: "b", now: now))
+        }
+        XCTAssertFalse(failed.suppresses(context(), target: "b", now: 70))
+        XCTAssertFalse(failed.suppresses(context(), target: "b", now: 9))
+        XCTAssertFalse(failed.suppresses(context(), target: "c", now: 11))
+        var changed = policy
+        changed.regionScenarios = [:]
+        for next in [context("cellular"), context(revision: "2"), context(running: "c"), context(rules: changed)] {
+            XCTAssertFalse(failed.suppresses(next, target: "b", now: 11))
+        }
+    }
+
     func testEvaluationCoalescerFoldsConcurrentBurstsIntoOneTrailingRun() {
         let coalescer = ScenarioEvaluationCoalescer()
         final class RunnerState: @unchecked Sendable {
