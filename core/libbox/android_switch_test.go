@@ -12,19 +12,28 @@ import (
 	"time"
 
 	"github.com/kafeifei/xdial/core/config"
+	mDNS "github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/service"
 )
 
 const androidSwitchProfile = `{"lines":[{"id":"direct","type":"direct","enabled":true}],"scenarios":[{"id":"one","default_line_id":"direct"},{"id":"two","default_line_id":"direct"}],"active_scenario_id":"one"}`
 
 func startAndroidTestSession(t *testing.T, profile string) (*Libbox, string, *int) {
 	t.Helper()
+	return startAndroidTestSessionWithInterfaces(t, profile, switchNetworkInterfaces, 1)
+}
+
+func startAndroidTestSessionWithInterfaces(t *testing.T, profile, interfaces string, index int) (*Libbox, string, *int) {
+	t.Helper()
 	l := New(nil)
 	l.SetSocketProtector(&testSocketProtector{})
-	l.SetNetworkInterfaces(switchNetworkInterfaces)
-	l.SetDefaultInterface("test0", 1)
+	if err := l.SetNetworkInterfaces(interfaces); err != nil {
+		t.Fatal(err)
+	}
+	l.SetDefaultInterface("test0", index)
 	dev := newFakeGVisorTun(1500)
 	opens := 0
 	l.SetTunOpener(func(*tun.Options, option.TunPlatformOptions) (tun.Tun, error) { opens++; return dev, nil })
@@ -268,5 +277,19 @@ func TestAndroidSwitchReconnectOnlyForExclusiveIdentityChanges(t *testing.T) {
 	l.running = false
 	if _, err = l.AndroidSwitchRequiresReconnect(vpn); err == nil {
 		t.Fatal("stopped runtime classified as usable")
+	}
+}
+
+func TestAndroidDirectIPv4OnlySessionDNS(t *testing.T) {
+	// Darwin refreshes addresses by index. Avoid aliasing a real host interface.
+	const wifi = `[{"name":"test0","index":999999,"type":"wifi","facts":{"mtu":1500,"flags":17,"addresses":["192.0.2.10/24","fe80::7/64"]}}]`
+	l, _, _ := startAndroidTestSessionWithInterfaces(t, androidSwitchProfile, wifi, 999999)
+	router := service.FromContext[adapter.DNSRouter](l.runtimeCtx)
+	ctx, cancel := context.WithTimeout(l.runtimeCtx, time.Second)
+	defer cancel()
+	query := new(mDNS.Msg).SetQuestion("site.example.", mDNS.TypeAAAA)
+	response, err := router.Exchange(ctx, query, adapter.DNSQueryOptions{})
+	if err != nil || response == nil || response.Rcode != mDNS.RcodeSuccess || len(response.Answer) != 0 || l.runtimeDiag.underlayDNSSuppressedAAAA.Load() != 1 {
+		t.Fatalf("expected local NODATA for IPv4-only Wi-Fi, got %v err=%v", response, err)
 	}
 }

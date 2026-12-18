@@ -12,6 +12,9 @@ import (
 func NewProfileLibrary(profileJSON string) (string, error) {
 	return config.NewProfileLibrary(profileJSON)
 }
+func MigrateProfileLibraryFetchLines(libraryJSON, seedJSON string) (string, error) {
+	return config.MigrateProfileLibraryFetchLines(libraryJSON, seedJSON)
+}
 func ProfileLibraryRuntime(libraryJSON string) (string, error) {
 	return config.ProfileLibraryRuntime(libraryJSON)
 }

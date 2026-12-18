@@ -415,6 +415,7 @@ public final class TunnelService extends VpnService {
     config=Libbox.generateAndroidTailscaleSetupConfig(profile,setupLine,systemDNS.toString(),getNoBackupFilesDir().getAbsolutePath());
    }else{
     sessionResolver=new VpnServerResolver(captured);
+    CompanySeed.seedRules(this,profile);
     StartupResult prepared=core.prepareAndroidConfigResult(profile,systemDNS.toString(),getNoBackupFilesDir().getAbsolutePath(),sessionResolver);
     if(!prepared.getMessage().isEmpty()){attemptFailed(epoch,HomeProblem.Kind.PROFILE,prepared.getRetryable(),prepared.getRetryOnNetworkChange(),"准备配置失败",prepared.getDetail());return;}
     config=prepared.getValue();
@@ -680,6 +681,7 @@ public final class TunnelService extends VpnService {
    }
    final long epoch=coreEpoch;switching=true;
    state="正在准备场景 · 原连接继续使用";logTunnelOwnership("switch-preparing");
+   CompanySeed.seedRules(this,profile);
    core.prepareAndroidSwitch(profile,sessionDNS,getNoBackupFilesDir().getAbsolutePath(),sessionInterfaces,sessionInterface,sessionInterfaceIndex,sessionResolver);
    awaitSwitch(request,epoch,revision,profile,SystemClock.elapsedRealtime()+30000);
   }catch(Exception failure){

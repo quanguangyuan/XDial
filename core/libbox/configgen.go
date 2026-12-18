@@ -1745,6 +1745,14 @@ func validateNERuleSet(
 }
 
 func writeNERuleSetCache(localPath string, content []byte) error {
+	return storeNERuleSetCache(localPath, content, false)
+}
+
+// Serialize publication with the final bundled-copy check. A concurrent
+// refresh or user import always wins, regardless of which write began first.
+var ruleCachePublish sync.Mutex
+
+func storeNERuleSetCache(localPath string, content []byte, bundled bool) error {
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o700); err != nil {
 		return fmt.Errorf("prepare local rule-set directory: %w", err)
 	}
@@ -1768,6 +1776,17 @@ func writeNERuleSetCache(localPath string, content []byte) error {
 	}
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("store local rule set: %w", err)
+	}
+	if bundled {
+		stale := time.Now().Add(-2 * neRuleSetCacheFreshFor)
+		if err := os.Chtimes(tempPath, stale, stale); err != nil {
+			return err
+		}
+	}
+	ruleCachePublish.Lock()
+	defer ruleCachePublish.Unlock()
+	if bundled && !emptyRuleCache(localPath) {
+		return nil
 	}
 	if err := os.Rename(tempPath, localPath); err != nil {
 		return fmt.Errorf("store local rule set: %w", err)

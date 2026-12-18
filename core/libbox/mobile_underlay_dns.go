@@ -55,7 +55,8 @@ func mobileUnderlayQueryBudget(question mDNS.Question) (chan struct{}, time.Dura
 }
 
 type mobileUnderlayDNSServerOptions struct {
-	Fallback string `json:"fallback,omitempty"`
+	UseCapturedDNS bool   `json:"use_captured_dns,omitempty"`
+	Fallback       string `json:"fallback,omitempty"`
 }
 
 type underlayLookupResult struct {
@@ -74,6 +75,7 @@ type underlayLookupResult struct {
 type mobileUnderlayDNSTransport struct {
 	dns.TransportAdapter
 
+	useCapturedDNS     bool
 	networkManager     adapter.NetworkManager
 	transportManager   adapter.DNSTransportManager
 	fallbackTag        string
@@ -105,6 +107,7 @@ func newMobileUnderlayDNSTransport(
 	}
 	return &mobileUnderlayDNSTransport{
 		TransportAdapter: dns.NewTransportAdapter(typeMobileUnderlayDNS, tag, dependencies),
+		useCapturedDNS:   options.UseCapturedDNS,
 		networkManager:   service.FromContext[adapter.NetworkManager](ctx),
 		transportManager: service.FromContext[adapter.DNSTransportManager](ctx),
 		fallbackTag:      fallbackTag,
@@ -159,7 +162,7 @@ func (t *mobileUnderlayDNSTransport) Exchange(ctx context.Context, message *mDNS
 	if message == nil || len(message.Question) != 1 {
 		return nil, os.ErrInvalid
 	}
-	if !mobileUnderlayUsesNativeScopedResolver() && t.lookup == nil {
+	if !t.useCapturedDNS && !mobileUnderlayUsesNativeScopedResolver() && t.lookup == nil {
 		if t.fallback == nil {
 			return nil, errMobileUnderlayDNSUnavailable
 		}
@@ -185,7 +188,7 @@ func (t *mobileUnderlayDNSTransport) exchangeScoped(ctx context.Context, message
 		t.diag.underlayDNSQueries.Add(1)
 	}
 	ifaceIndex, ifaceAddresses := t.currentInterfaceSnapshot()
-	if ifaceIndex <= 0 {
+	if ifaceIndex <= 0 && !t.useCapturedDNS {
 		// Never fall back to kDNSServiceInterfaceIndexAny (0), which would route
 		// back into the Network Extension's 198.18.0.2 DNS and loop.
 		if t.diag != nil {
@@ -193,8 +196,7 @@ func (t *mobileUnderlayDNSTransport) exchangeScoped(ctx context.Context, message
 		}
 		return nil, errMobileUnderlayDNSUnavailable
 	}
-	// Because NEPacketTunnelNetworkSettings always attaches fd00::1 + ::/0 to
-	// capture IPv6 fail-closed, iOS apps emit AAAA queries even when the live
+	// Both mobile VPNs capture IPv6, so apps emit AAAA queries even when the live
 	// physical Underlay only has IPv4 (or IPv4 + fe80:: / ULA fc00::/7).
 	// - IPv4-only (no global IPv6 and no ULA): answer NODATA immediately instead
 	//   of returning unreachable AAAA records or stalling on a broken IPv6 path.
@@ -215,6 +217,30 @@ func (t *mobileUnderlayDNSTransport) exchangeScoped(ctx context.Context, message
 			}
 			filterGlobalAAAA = true
 		}
+	}
+	if t.useCapturedDNS {
+		// Android supplies a protected sing-box UDP transport. Preserve its
+		// response and errors, including NXDOMAIN, when no filtering is needed.
+		if t.fallback == nil {
+			return nil, errMobileUnderlayDNSUnavailable
+		}
+		response, err := t.fallback.Exchange(ctx, message)
+		if err != nil || response == nil || !filterGlobalAAAA || response.Rcode != mDNS.RcodeSuccess {
+			return response, err
+		}
+		filtered, dropped, remaining := filterGlobalAAAARecords(response.Answer)
+		if !dropped {
+			return response, nil
+		}
+		if t.diag != nil {
+			t.diag.underlayDNSSuppressedAAAA.Add(1)
+		}
+		if remaining == 0 {
+			return dns.FixedResponseStatus(message, mDNS.RcodeSuccess), nil
+		}
+		response.Answer = filtered
+		response.AuthenticatedData = false
+		return response, nil
 	}
 	semaphore, timeout := mobileUnderlayQueryBudget(question)
 	select {
