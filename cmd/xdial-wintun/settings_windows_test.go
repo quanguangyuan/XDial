@@ -115,6 +115,16 @@ func TestSettingsHiddenWindows(t *testing.T) {
 // native controls only while open, and a new line starts as a draft card.
 func checkLineCards(t *testing.T, s *settingsDialog) {
 	t.Helper()
+	// Cards read their fields from the library, as the real window does.
+	// In preview mode that library is tray.sample.
+	lib := routeFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample, catalog := tray.sample, tray.catalog
+	defer func() { tray.sample, tray.catalog = sample, catalog }()
+	tray.sample, tray.catalog = lib, c
 	s.page = settingsLines
 	s.refresh()
 	count := func() int { return s.send(prefsRows, 0x18b, 0, 0) }
@@ -153,7 +163,7 @@ func checkLineCards(t *testing.T, s *settingsDialog) {
 	s.refresh()
 	if count() != base || len(s.lc.drafts) != 0 {
 		t.Fatal("draft discarded", count())
-	}
+	}	s.lc.detailOK = false
 }
 
 // The four 通用 pages replace the list with their rows and hide the list
