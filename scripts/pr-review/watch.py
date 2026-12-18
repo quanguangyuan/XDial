@@ -151,6 +151,7 @@ def _build_snapshot_summary(
         "author_display": item.get("author_display") or item["author"],
         "author_association": item["author_association"],
         "is_org_member": item.get("is_org_member"),
+        "verified_colleague": item.get("verified_colleague", False),
         "base_ref": item["base_ref"],
         "head_sha": item["head_sha"],
         "additions": item.get("additions", 0),
@@ -242,24 +243,27 @@ def build_dispatch_prompt(
         f"**严禁开启 `/pr` 自动跟进心跳、严禁传 `claim_follow=true` 或创建额外 PR 定时任务**（外部 PR 审核统一由本扫描器单写者驱动）。\n"
         f"- 本会话由 `sessions.dispatch` 派发，无绑定的 schedule run，**不要调用 `schedule_notify_current_run` 或 `schedule_silence_current_run`**。\n"
         f"- 提交 GitHub Review 与同步 `review:*` 标签时，统一使用 "
-        f"`python3 {ops_dir}/scripts/pr-review/scan.py post-review {number} {head_sha} --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|product> --verdict <pass|changes_requested|needs_maintainer> --body-file - --sync-labels`"
+        f"`python3 {ops_dir}/scripts/pr-review/scan.py post-review {number} {head_sha} --event <APPROVE|REQUEST_CHANGES|COMMENT> --kind <bug|aligned|product> --verdict <pass|changes_requested|needs_maintainer> --body-file - --sync-labels`"
         f"（`product` 类通过时必须先获仓库管理员在 GitHub 当前提交上单独批准再加 `--maintainer-confirmed`），避免换行转义或 marker 格式出错。\n\n"
         f"依据 `action` 与手册执行对应步骤：\n"
         f"- `needs_ci_approval`：调用 `python3 {ops_dir}/scripts/pr-review/scan.py approve-fork-ci {number} {head_sha}` 放行安全 fork CI。\n"
         f"- `needs_maintainer_ci_approval`：不放行 CI，打 `review:needs-maintainer` 标签，只读预览 diff，按手册 §5 的人话优先 4 段式决策简报向仓库管理员汇报"
         f"（先说清作者是谁、人话版他在干嘛、现在只问「要不要允许跑 CI」及编号选项，再说明触发限制原因、安全/公开仓卫生风险与初步分类）。\n"
-        f"- `needs_review`（最终审核）：先实时确认 CI 全绿、机器人审查已结束或已到手册第 5 节等待上限、review 线程清零且无冲突。任一不成立则不留评、不打标，直接结束本轮。随后只读审查 diff 与仓库规范，严格判定 `bug` 或 `product`（拿不准按 `product`）：\n"
-        f"  - 明确 `bug`、目标为 `main` 且无 P0/P1 阻断问题：`--event APPROVE --kind bug --verdict pass`，正文写明认可点与后续建议；门禁仍满足时立即运行 `python3 {ops_dir}/scripts/pr-review/scan.py merge {number} {head_sha}` 合入 `main`（合并不发版）。\n"
-        f"  - 其他情况（`product` / 边界变更 / 目标非 `main` / 发现 P0/P1 / 拿不准）：不要直接退回作者。用 `--event COMMENT --kind <bug|product> --verdict needs_maintainer` 告知作者已完成最终审核并转交仓库管理员，按实际分类选 `--kind`，立即按手册 §5 汇报**人话优先的 4 段式决策简报**：\n"
+        f"- `needs_review`（最终审核）：先实时确认 CI 全绿、机器人审查已结束或已到手册第 5 节等待上限、review 线程清零且无冲突。任一不成立则不留评、不打标，直接结束本轮。随后只读审查 diff 与仓库规范，按手册 §4 先排除敏感改动，再按实际行为分类。全平台统一执行以下范围。\n"
+        f"  - 先读 origin/main 的 docs/product-principles.md，按场景、用户意图、真实状态、失败恢复、跨端一致与隐私逐项核对实际 diff。恢复既有预期的纯修复归 `bug`。\n"
+        f"  - 公司同事（实时 verified_colleague=true）符合产品哲学且有验证依据的改动归 `aligned`，包括新功能、交互调整、跨平台适配、纯方案文档、测试和文案。不能仅因新增能力、文件多或改动大升级。协作者身份、白名单和昵称不能单独证明成员身份。\n"
+        f"  - 偏离原则、需要改写契约、触及核心网络行为、权限安全、审核、依赖、CI、构建签名、发版等 §4.2 保留项，或身份和证据不足，按 `product`。已转交的同一提交不得降级。\n"
+        f"  - 明确 `bug` 或 `aligned`、目标为 `main` 且无 P0/P1 阻断问题：`--event APPROVE --kind <bug|aligned> --verdict pass`，按实际类别选一个，正文写明用户收益、对应原则、失败路径与验证证据、后续建议；门禁仍满足时立即运行 `python3 {ops_dir}/scripts/pr-review/scan.py merge {number} {head_sha}` 合入 `main`（合并不发版）。\n"
+        f"  - 其他情况（`product` / 边界变更 / 目标非 `main` / 发现 P0/P1 / 拿不准）：不要直接退回作者。用 `--event COMMENT --kind <bug|aligned|product> --verdict needs_maintainer` 告知作者已完成最终审核并转交仓库管理员，按实际分类选 `--kind`，立即按手册 §5 汇报**人话优先的 4 段式决策简报**：\n"
         f"    1. **一句话先说清**：作者是谁（优先用 `author_display` 中的中文称呼；若无别名且为组织成员可查通讯录核对）+ 人话版他在干嘛（含与同作者前序 PR 的上下集关系、合完能干嘛/还不能干嘛、体量与未触碰范围/是否改 CI 与脚本）+ 现在只请仓库管理员拍这一个板（给编号选项与推荐项）；\n"
         f"    2. **核心取舍点（1–3 点）**：产品/架构/路线/维护成本决策及改前 → 改后行为或文案对比；\n"
         f"    3. **安全边界、验证盲区与公开仓卫生核查**：权限/注入/监听边界、未覆盖的真机或实网验证盲区、公开仓卫生扫查（内部域名/私有痕迹/异常测试数据）、Bot 审查与 CI 实况；\n"
         f"    4. **结论、给作者的反馈要点与同批待拍板 PR**：推荐结论、区分阻塞与非阻塞体验建议，并顺手列出 `other_waiting_maintainer` 里仍在等仓库管理员拍板的其他 PR（如有）。\n"
-        f"- `ready_to_merge` / `needs_post_approval_finalize`：核对 `head_sha` 未变；若当前标记为 `needs_maintainer`，必须实时确认仓库管理员对当前 head 的有效批准严格晚于该标记，否则不要补写 `verdict=pass` 或合入。若尚未提交 `APPROVE`（`verdict=pass`），用 `scan.py post-review --sync-labels` 补齐（产品类加 `--maintainer-confirmed`，正文写明认可点与后续建议），再调用 `scan.py merge {number} {head_sha}` 合入并留收尾说明。\n"
+        f"- `ready_to_merge` / `needs_post_approval_finalize`：核对 `head_sha` 未变；若当前标记为 `needs_maintainer`，必须实时确认仓库管理员对当前 head 的有效批准严格晚于该标记，否则不要补写 `verdict=pass` 或合入。若尚未提交 `APPROVE`（`verdict=pass`），用 `scan.py post-review --sync-labels` 补齐（仅 `product` 类加 `--maintainer-confirmed`，正文写明认可点与后续建议），再调用 `scan.py merge {number} {head_sha}` 合入并留收尾说明。\n"
         f"- `needs_maintainer` 期间仓库管理员决定退回作者：用 `--event REQUEST_CHANGES --verdict changes_requested` 提交 Review，只写仓库管理员认可的修改项与修法。\n"
         f"- 冲突、CI 失败、未解决 review 线程、CI 或机器人未完成：不留评、不打标；仅在 `sla_alerts` 出现时按手册第 8 节处理。\n"
         f"- `blocked_merge_gate`：检查 `merge_eligibility.blockers`，在会话中向仓库管理员说明被合入门禁拦截的具体原因。\n"
-        f"- 纯 `bug` 类已顺利放行/合入且无需仓库管理员处理时保持简洁收尾；需仓库管理员确认或遇异常时明确提示需要仓库管理员做的决定。"
+        f"- `bug` 和 `aligned` 自动放行合入后保持静默，不再询问；需仓库管理员确认或遇异常时明确提示需要仓库管理员做的决定。"
         f"{sla_instructions}"
     )
 

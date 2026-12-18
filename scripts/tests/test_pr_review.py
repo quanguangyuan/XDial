@@ -195,7 +195,7 @@ def _make_pr(
         "mergeable": mergeable,
         "mergeStateStatus": merge_state_status,
         "reviewDecision": review_decision,
-        "author": {"login": author},
+        "author": {"login": author, "__typename": "User", "id": "user-" + author},
         "labels": {
             "pageInfo": {"hasNextPage": labels_has_next, "endCursor": None},
             "nodes": [{"name": lbl} for lbl in (labels or [])],
@@ -251,6 +251,159 @@ def _review(
         "author": {"login": author},
         "commit": {"oid": commit_oid},
     }
+
+
+class AlignedReviewTests(TestCase):
+    def test_aligned_approval_and_merge_recheck_the_same_commit(self):
+        parser = scan.build_parser()
+        paths = ["ios/SceneDetails.swift", "DESIGN.md"]
+        pr = _make_pr(from_fork=False, pushed_at="2020-01-01T00:00:00Z")
+        payloads = []
+
+        def submit(cmd, *, stdin_text):
+            payload = json.loads(stdin_text)
+            payloads.append(payload)
+            pr["reviews"]["nodes"].append(_review(state="APPROVED", body=payload["body"]))
+            return "{}"
+
+        with (
+            mock.patch.object(scan, "load_local_config", return_value={"reviewer": "review-bot"}),
+            mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+            mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+            mock.patch.object(scan, "fetch_branch_rules_state", return_value=([], False)),
+            mock.patch.object(scan, "fetch_commit_changed_files", return_value=(paths, False)) as compare,
+            mock.patch.object(scan, "run_gh", side_effect=submit),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
+            scan.cmd_post_review(parser.parse_args([
+                "post-review", "72", SHA_A, "--kind", "aligned", "--event", "APPROVE",
+                "--verdict", "pass", "--body", "新增场景详情，读取已提交状态。无数据时展示未知，已覆盖离线场景。",
+            ]))
+            self.assertEqual(payloads[0]["commit_id"], SHA_A)
+            self.assertIn("kind=aligned verdict=pass", payloads[0]["body"])
+            self.assertEqual(_evaluate_pr(pr, now=NOW)["action"], "ready_to_merge")
+            merge = parser.parse_args(["merge", "72", SHA_A, "--dry-run"])
+            self.assertEqual(scan.cmd_merge(merge), 0)
+            self.assertEqual(compare.call_count, 2)
+            compare.assert_called_with("xindong/XDial", base_sha=BASE_SHA, head_sha=SHA_A, expected_count=2)
+            compare.return_value = (paths, True)
+            with self.assertRaises(scan.CommandError):
+                scan.cmd_merge(merge)
+        self.assertEqual(scan.canonical_review_labels("aligned", "pass"), {"review:aligned", "review:approved"})
+
+    def test_aligned_rechecks_membership_independent_of_alias_and_fork_trust(self):
+        args = scan.build_parser().parse_args([
+            "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", "aligned",
+            "--event", "APPROVE", "--verdict", "pass", "--body", "ok", "--sync-labels",
+        ])
+        marker = f"<!-- xdial-review head={SHA_A} base=main kind=aligned verdict=pass -->"
+        for association, actor in (
+            ("COLLABORATOR", "User"), ("CONTRIBUTOR", "User"), ("NONE", "User"),
+            ("MEMBER", "Bot"), ("MEMBER", None),
+        ):
+            pr = _make_pr(author_association=association)
+            pr["author"]["__typename"] = actor
+            with (
+                self.subTest(association=association, actor=actor),
+                mock.patch.object(scan, "load_local_config", return_value={"trusted_fork_authors": ["colleague"]}),
+                mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+                mock.patch.object(scan, "fetch_maintainers", return_value={"review-bot"}),
+                mock.patch.object(scan, "run_gh") as run,
+            ):
+                with self.assertRaisesRegex(scan.CommandError, "verified organization member"):
+                    scan.cmd_post_review(args)
+                run.assert_not_called()
+                pr["reviews"]["nodes"].append(_review(state="APPROVED", body=marker))
+                result = _evaluate_pr(pr, now=NOW, trusted_fork_authors={"colleague"},
+                                      author_aliases={"colleague": "Internal"})
+                self.assertFalse(result["verified_colleague"])
+                self.assertFalse(result["merge_eligibility"]["eligible"])
+                self.assertEqual(result["action"], "needs_maintainer")
+
+    def test_sensitive_or_incomplete_files_veto_both_automatic_kinds(self):
+        for path in ("DESIGN.md", "docs/plans/mobile.md", "core/engine/network_test.go", "ios/View.swift",
+                     "android/MainActivity.java", "macos/Title.swift", "appletv/Label.swift"):
+            self.assertFalse(scan.requires_manual_review(path), path)
+        for path in ("docs/product-principles.md", ".GITHUB/workflows/ci.yml", "scripts/pr-review/watch.py", "docs/agent/pr-review.md",
+                     "AGENTS.md", "macos/Host.entitlements", "android/AndroidManifest.xml",
+                     "core/engine/network.go", "patches/tun.patch", "go.mod", "ios/project.yml"):
+            self.assertTrue(scan.requires_manual_review(path), path)
+        for files in ([{"filename": "a.md", "status": "renamed", "previous_filename": "Makefile"}],
+                      [{"filename": "a.md", "status": "renamed"}], [], [{"filename": "a.md"}, {}]):
+            pr = _make_pr()
+            pr["changedFiles"] = len(files)
+            with self.subTest(files=files), mock.patch.object(
+                scan, "run_gh", return_value=json.dumps({"status": "ahead", "files": files}),
+            ), self.assertRaises(scan.CommandError):
+                scan.check_auto_review_scope("xindong/XDial", pr)
+
+    def test_aligned_does_not_override_handoff_veto_or_live_gates(self):
+        wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
+        final = f"<!-- xdial-review head={SHA_A} base=main kind=aligned verdict=pass -->"
+        approval = _review(state="APPROVED", body=final)
+        for kwargs in (
+            dict(reviews=[_review(body=wait), approval]),
+            dict(reviews=[_review(author="alice", state="CHANGES_REQUESTED"), approval]),
+            dict(reviews=[_review(state="DISMISSED", body=final)]),
+            dict(reviews=[approval], labels=["on-hold"]),
+            dict(reviews=[approval], checks=[]),
+            dict(reviews=[approval], unresolved_threads=1),
+            dict(reviews=[approval], pushed_at=NOW.isoformat()),
+            dict(reviews=[approval], base_ref="beta"),
+            dict(reviews=[approval], head_sha=SHA_B),
+        ):
+            with self.subTest(kwargs=kwargs):
+                result = _evaluate_pr(_make_pr(**kwargs), maintainers={"alice"}, now=NOW)
+                self.assertFalse(result["merge_eligibility"]["eligible"])
+
+    def test_fork_approval_and_label_retry_use_live_protection_rules(self):
+        for state in ("COMMENTED", "APPROVED"):
+            args = scan.build_parser().parse_args([
+                "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", "bug",
+                "--event", "APPROVE", "--verdict", "pass", "--body", "ok", "--sync-labels",
+            ])
+            body = f"ok\n\n<!-- xdial-review head={SHA_A} base=main kind=bug verdict=pass -->"
+            review = dict(_review(state=state, body=body), viewerDidAuthor=True)
+            pr = _make_pr(merge_state_status="BLOCKED", reviews=[review], pushed_at="2020-01-01T00:00:00Z")
+            with (
+                self.subTest(state=state),
+                mock.patch.object(scan, "load_local_config", return_value={}),
+                mock.patch.object(scan, "fetch_single_pr", return_value=pr),
+                mock.patch.object(scan, "fetch_maintainers", return_value={"review-bot"}),
+                mock.patch.object(scan, "fetch_branch_rules_state", return_value=(None, None)) as rules,
+                mock.patch.object(scan, "fetch_commit_changed_files", return_value=(["a.go", "b.go"], False)),
+                mock.patch.object(scan, "sync_pr_labels", return_value={}) as sync,
+                mock.patch.object(scan, "run_gh", return_value="{}") as publish,
+                mock.patch.object(sys, "stdout", io.StringIO()),
+            ):
+                with self.assertRaises(scan.CommandError):
+                    scan.cmd_post_review(args)
+                sync.assert_not_called()
+                publish.assert_not_called()
+                rules.return_value = (_xdial_main_rules(), False)
+                self.assertEqual(scan.cmd_post_review(args), 0)
+                sync.assert_called_once()
+                self.assertEqual(publish.call_count, int(state == "COMMENTED"))
+
+    def test_stale_dispatch_cannot_post_approval_or_labels(self):
+        for kind in ("bug", "aligned"):
+            args = scan.build_parser().parse_args([
+                "--reviewer", "review-bot", "post-review", "72", SHA_A, "--kind", kind,
+                "--event", "APPROVE", "--verdict", "pass", "--body", "ok", "--sync-labels",
+            ])
+            for kwargs in (dict(unresolved_threads=1), dict(checks=[]), dict(mergeable="UNKNOWN"),
+                           dict(labels=["hold"]), dict(is_draft=True), dict(base_ref="beta"),
+                           dict(reviews=[_review(author="alice", state="CHANGES_REQUESTED")])):
+                with (
+                    self.subTest(kind=kind, kwargs=kwargs),
+                    mock.patch.object(scan, "load_local_config", return_value={}),
+                    mock.patch.object(scan, "fetch_single_pr", return_value=_make_pr(**kwargs)),
+                    mock.patch.object(scan, "fetch_maintainers", return_value={"alice"}),
+                    mock.patch.object(scan, "run_gh") as run,
+                ):
+                    with self.assertRaises(scan.CommandError):
+                        scan.cmd_post_review(args)
+                    run.assert_not_called()
 
 
 class ReviewMarkerContractTests(TestCase):
@@ -1441,6 +1594,13 @@ class WatchDispatcherTests(TestCase):
         self.assertIn("公开仓卫生", prompt)
         self.assertIn("验证盲区", prompt)
         self.assertIn("最终审核", prompt)
+        self.assertIn("aligned", prompt)
+        self.assertIn("产品哲学", prompt)
+        self.assertIn("新功能", prompt)
+        self.assertIn('"verified_colleague": true', prompt)
+        self.assertIn("纯方案文档", prompt)
+        self.assertIn("核心网络行为", prompt)
+        self.assertIn("不得降级", prompt)
         self.assertIn("不要直接退回作者", prompt)
         self.assertNotIn("即使 CI 尚未跑完", prompt)
 
