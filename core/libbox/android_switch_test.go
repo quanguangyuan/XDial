@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,42 @@ func TestAndroidSwitchKeepsIngressAndDetachedCandidate(t *testing.T) {
 	}
 	if l.runtimeCtx.Err() != nil {
 		t.Fatal("cancel killed committed runtime")
+	}
+}
+
+// The system owns the TUN, so a candidate cannot change its MTU in place.
+func TestAndroidSwitchRejectsDifferentTUNOptions(t *testing.T) {
+	l := New(nil)
+	defer l.Stop()
+	l.SetSocketProtector(&testSocketProtector{})
+	if err := l.SetNetworkInterfaces(switchNetworkInterfaces); err != nil {
+		t.Fatal(err)
+	}
+	l.SetDefaultInterface("test0", 1)
+	dev := newFakeGVisorTun(1500)
+	l.SetTunOpener(func(*tun.Options, option.TunPlatformOptions) (tun.Tun, error) { return dev, nil })
+	if err := l.SetStablePacketIngress(true); err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	compiled, err := l.PrepareAndroidConfig(androidSwitchProfile, `["192.0.2.53"]`, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := regexp.MustCompile(`"mtu":\s*4064`).ReplaceAllString(compiled, `"mtu":1500`)
+	if changed == compiled {
+		t.Fatal("compiled Android MTU is no longer 4064")
+	}
+	if err = l.StartAndroidSession(androidSwitchProfile, changed, nil); err != nil {
+		t.Fatal(err)
+	}
+	source := l.box
+	target := strings.Replace(androidSwitchProfile, `"active_scenario_id":"one"`, `"active_scenario_id":"two"`, 1)
+	if err = l.PrepareAndroidSwitch(target, `["192.0.2.53"]`, base, switchNetworkInterfaces, "test0", 1, nil); err == nil {
+		t.Fatal("accepted a candidate with a different TUN MTU")
+	}
+	if l.box != source || !l.running {
+		t.Fatal("rejected candidate disturbed the source")
 	}
 }
 
