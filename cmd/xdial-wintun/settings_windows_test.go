@@ -163,7 +163,8 @@ func checkLineCards(t *testing.T, s *settingsDialog) {
 	s.refresh()
 	if count() != base || len(s.lc.drafts) != 0 {
 		t.Fatal("draft discarded", count())
-	}	s.lc.detailOK = false
+	}
+	s.lc.detailOK = false
 }
 
 // The four 通用 pages replace the list with their rows and hide the list
