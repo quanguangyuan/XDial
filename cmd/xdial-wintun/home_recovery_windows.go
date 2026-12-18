@@ -22,6 +22,7 @@ type homeRecovery struct {
 	launch      bool // launch auto-connect is waiting for its first dial
 	launchUntil time.Time
 	stopped     string // why recovery ended, shown until the next dial
+	dropped     bool   // a connected session dropped; announce its return
 }
 
 var rec = homeRecovery{ctl: recovery.NewConnectionController(), base: time.Now()}
@@ -59,7 +60,7 @@ func recState() recoverySnapshot {
 
 func recoveryStop() {
 	rec.ctl.RequestConnection(false)
-	rec.epoch, rec.auto, rec.launch = 0, false, false
+	rec.epoch, rec.auto, rec.launch, rec.dropped = 0, false, false, false
 }
 
 // A deliberate dial starts a new intent and leases its first attempt.
@@ -75,6 +76,10 @@ func recoveryManual() {
 }
 
 func recoveryOnline() {
+	if rec.dropped {
+		notifyUser(loadStartup().NotifyDisconnect, "已重新连接", "XDial 已恢复连接")
+	}
+	rec.dropped = false
 	rec.ctl.CompleteAttempt(rec.epoch, true, false, recNow())
 	rec.auto, rec.launch, rec.stopped = false, false, ""
 }
@@ -88,6 +93,10 @@ func recoveryEnded(code uint32) {
 	}
 	switch code {
 	case exitLost, exitOffline:
+		if code == exitLost && !rec.dropped {
+			rec.dropped = true
+			notifyUser(loadStartup().NotifyDisconnect, "连接意外中断", "正在自动恢复连接")
+		}
 		rec.ctl.CompleteAttempt(rec.epoch, false, true, recNow())
 	case exitRejected:
 		rec.ctl.CompleteAttempt(rec.epoch, false, false, recNow())

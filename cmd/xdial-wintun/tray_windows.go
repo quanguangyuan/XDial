@@ -83,7 +83,15 @@ func trayNotification() notifyIcon {
 	if online {
 		n.Icon = windows.Handle(tray.onlineIcon)
 	}
-	tip, _ := windows.UTF16FromString("XDial " + panelVersion() + " · " + status)
+	text := "XDial " + panelVersion() + " · " + status
+	if online && !loadStartup().HideTraffic {
+		down, up := tray.traffic.rates(time.Now())
+		text = "XDial · " + status + "\n↓ " + down + "  ↑ " + up
+	}
+	tip, _ := windows.UTF16FromString(text)
+	if len(tip) > len(n.Tip) {
+		tip = append(tip[:len(n.Tip)-1], 0)
+	}
 	copy(n.Tip[:], tip)
 	return n
 }
@@ -268,10 +276,37 @@ func pollTray() {
 	if tray.phase == trayOnline && !tray.checking && time.Since(tray.lastPoll) >= time.Second {
 		tray.lastPoll = time.Now()
 		sampleTraffic()
+		if !loadStartup().HideTraffic {
+			notifyTray(1)
+		}
 		if !visible() {
 			return
 		}
 		user32.NewProc("InvalidateRect").Call(tray.hwnd, 0, 0)
+	}
+}
+
+// The panel's ellipsis button matches the Mac panel: it only quits. The
+// full command menu stays on the notification-area icon's right click.
+func quitMenu() {
+	if tray.menu || formDraft != nil {
+		return
+	}
+	tray.menu = true
+	defer func() { tray.menu = false }()
+	menu, _, _ := user32.NewProc("CreatePopupMenu").Call()
+	if menu == 0 {
+		return
+	}
+	defer user32.NewProc("DestroyMenu").Call(menu)
+	user32.NewProc("AppendMenuW").Call(menu, 0, 5, uintptr(unsafe.Pointer(wide("退出 XDial"))))
+	var pt point
+	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
+	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
+	choice, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x182, uintptr(pt.X), uintptr(pt.Y), 0, tray.hwnd, 0)
+	tray.menu = false
+	if choice == 5 {
+		exitTray()
 	}
 }
 func trayMenu() {
@@ -402,6 +437,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		pollTray()
 		pollWifi()
 		pollRecovery()
+		watchNetwork()
 		return 0
 	case 0x10:
 		hideTray()
@@ -521,7 +557,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		} else if x >= 271 && x < 307 && y >= 7 && y <= 43 {
 			showSettings()
 		} else if x >= 309 && x < 345 && y >= 7 && y <= 43 {
-			trayMenu()
+			quitMenu()
 		}
 		return 0
 	case 0x205:

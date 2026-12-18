@@ -108,6 +108,9 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		fill = blend(fill, panelHeaderEnd, .14)
 		edge = fill
 	}
+	if w := settingsWindow; w != nil && w.general != generalNone && generalButtonPage(uintptr(it.id)) == w.general {
+		fill, edge = panelRailSelection, panelRailSelection
+	}
 	if it.state&4 != 0 {
 		fill, ink, edge = paper, 0x85969d, paper
 	}
@@ -136,15 +139,18 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 			tile.symbol(symbolDown, float64(tile.w)-22*u, 10*u, 14*u, ink, fill)
 			r.right -= h * 2 / 3
 		}
-	case prefsClear, prefsActions:
+	case prefsProfile:
+		tile.symbol(symbolDown, float64(tile.w)-22*u, 10*u, 14*u, ink, fill)
+		r.right -= h * 2 / 3
+	case prefsClear, prefsActions, prefsManage:
 		icon := symbolMore
 		if it.id == prefsClear {
 			icon = symbolClear
 		}
 		tile.symbol(icon, (float64(tile.w)-18*u)/2, 8*u, 18*u, ink, fill)
 		label = ""
-	case prefsLibrary, prefsSources, prefsMappings, prefsAutomatic, prefsPlan, prefsStartup:
-		icon := map[uint32]prefsSymbol{prefsLibrary: symbolLibrary, prefsSources: symbolSource, prefsMappings: symbolMapping, prefsAutomatic: symbolAuto, prefsPlan: symbolPreview, prefsStartup: symbolPower}[it.id]
+	case prefsStartup, prefsAppearance, prefsSystem, prefsAbout:
+		icon := map[uint32]prefsSymbol{prefsStartup: symbolPower, prefsAppearance: symbolAppearance, prefsSystem: symbolShield, prefsAbout: symbolInfo}[it.id]
 		tint := uint32(panelMuted)
 		if it.state&4 != 0 {
 			tint = ink

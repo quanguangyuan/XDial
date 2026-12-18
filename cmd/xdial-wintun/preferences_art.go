@@ -24,6 +24,9 @@ const (
 	symbolNext
 	symbolDown
 	symbolPower
+	symbolAppearance
+	symbolShield
+	symbolInfo
 )
 
 // Center an isotropic 20-unit drawing in a potentially non-square control.
@@ -90,6 +93,18 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 		ring(10, 11, 7)
 		s.circle(10, 4, 3.2, bg)
 		path(10, 2, 10, 10)
+	case symbolAppearance:
+		ring(10, 10, 7.5)
+		for y := 3.5; y <= 16.5; y += .5 {
+			path(10, y, 10+math.Sqrt(max(0, 42.25-(y-10)*(y-10))), y)
+		}
+	case symbolShield:
+		path(10, 2, 17, 5, 17, 10, 10, 18, 3, 10, 3, 5, 10, 2)
+		path(7, 10, 9.5, 12.5, 13.5, 7.5)
+	case symbolInfo:
+		ring(10, 10, 7.5)
+		s.circle(10, 6.5, 1.2, ink)
+		path(10, 9, 10, 14.5)
 	case symbolPreview:
 		box(2, 3, 16, 12, 2.5)
 		path(7, 18, 13, 18)
@@ -204,14 +219,19 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		chip = 0xffffff
 	}
 	y := float64(s.h) / 2
-	s.circle(24*u, y, 14*u, chip)
-	s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+	if !v.plain {
+		s.circle(24*u, y, 14*u, chip)
+		s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+	}
 	if v.canToggle {
 		h := float64(s.h)
 		w := float64(s.w)
 		track := uint32(panelSwitchOff)
 		if v.active {
 			track = panelAccent
+		}
+		if v.dim {
+			track = blend(track, fill, .55)
 		}
 		x := w - 49*u
 		s.round(x, h/2-10*u, 36*u, 20*u, 10*u, solid(track))
@@ -220,7 +240,7 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 			knob += 16 * u
 		}
 		s.circle(knob, h/2, 8*u, 0xffffff)
-	} else {
+	} else if !v.plain || v.action {
 		s.symbol(symbolNext, float64(s.w)-26*u, y-7*u, 14*u, panelMuted, fill)
 	}
 }

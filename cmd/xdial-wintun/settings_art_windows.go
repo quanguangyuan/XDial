@@ -20,7 +20,7 @@ func (s *settingsDialog) paintBackground(dc uintptr) uintptr {
 		r.right = nav.right + nav.left
 		settingsFill(dc, r, settingsRail)
 	}
-	if user32Rect(s.ctrl(prefsSearch), s.hwnd, &r) {
+	if s.general == generalNone && user32Rect(s.ctrl(prefsSearch), s.hwnd, &r) {
 		var list paintRect
 		if user32Rect(s.ctrl(prefsRows), s.hwnd, &list) {
 			pad := (r.bottom - r.top) * 3 / 10
@@ -67,7 +67,7 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	}
 	if it.id != prefsNav && it.id != prefsRows {
 		switch it.id {
-		case prefsLibrary, prefsSources, prefsAutomatic, prefsMappings, prefsPlan, prefsStartup:
+		case prefsStartup, prefsAppearance, prefsSystem, prefsAbout:
 			return it.button(settingsRail, false, true)
 		default:
 			return it.button(settingsCanvas, it.id == prefsAdd, false)
@@ -106,6 +106,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	}
 	v := s.cards[n]
 	u := float64(h) / 54
+	if s.general != generalNone {
+		return s.paintGeneralRow(dc, r, v, selected, it.keyboardFocus(), s.hoverRow == n+1, u)
+	}
 	toggle := lineSwitchRect(r)
 	r.top += h / 16
 	r.bottom -= h / 16
@@ -176,6 +179,20 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 			}
 			s.hoverRow = i + 1
 			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+		return result
+	}
+	if s.general != generalNone {
+		if msg == 0x201 {
+			s.pressedRow = i + 1
+		} else if msg == 0x202 {
+			pressed := s.pressedRow
+			s.pressedRow = 0
+			if i >= 0 && pressed == i+1 {
+				s.busy = true
+				s.actGeneral(i)
+				s.busy = false
+			}
 		}
 		return result
 	}

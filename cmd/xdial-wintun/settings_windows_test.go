@@ -56,6 +56,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 			t.Fatal("native row count", i)
 		}
 	}
+	checkGeneralPages(t, s)
 	s.page = settingsLines
 	s.refresh()
 	s.label(prefsSearch, "Free VPN")
@@ -106,6 +107,35 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	checkHiddenSceneLogin(t, s, instance)
 	checkHiddenLineLogin(t, s, instance)
 	checkHiddenFindScenes(t, s)
+}
+
+// The four 通用 pages replace the list with their rows and hide the list
+// controls; choosing a 配置 page brings the list back.
+func checkGeneralPages(t *testing.T, s *settingsDialog) {
+	t.Helper()
+	// The test dialog is never shown, so read each control's own style.
+	shown := func(id uintptr) bool {
+		style, _, _ := user32.NewProc("GetWindowLongPtrW").Call(s.ctrl(id), ^uintptr(15)) // GWL_STYLE
+		return style&0x10000000 != 0
+	}
+	for _, b := range generalButtons {
+		s.run(uintptr(b.id))
+		want := generalRows(b.page, generalSnapshot())
+		if s.general != b.page || len(s.cards) != len(want) || s.send(prefsRows, 0x18b, 0, 0) != len(want) {
+			t.Fatal("general page rows", b.page)
+		}
+		if heading, _ := formText(s.ctrl(prefsHeading)); heading != generalTitles[b.page] {
+			t.Fatal("general heading", heading)
+		}
+		if s.send(prefsNav, 0x188, 0, 0) != -1 || shown(prefsAdd) || shown(prefsSearch) || shown(prefsActions) {
+			t.Fatal("list controls on a general page")
+		}
+	}
+	s.send(prefsNav, 0x186, uintptr(settingsRules), 0)
+	settingsProc(s.hwnd, 0x111, uintptr(prefsNav)|1<<16, s.ctrl(prefsNav))
+	if s.general != generalNone || s.page != settingsRules || !shown(prefsAdd) || !shown(prefsSearch) {
+		t.Fatal("list page not restored")
+	}
 }
 
 func checkHiddenSettingsScene(t *testing.T, s *settingsDialog, instance windows.Handle) {

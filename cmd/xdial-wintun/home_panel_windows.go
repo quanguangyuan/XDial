@@ -50,7 +50,7 @@ func homeClick(x, y int) {
 		showSettings()
 		return
 	case y < 49 && x >= 309:
-		trayMenu()
+		quitMenu()
 		return
 	case (x-264)*(x-264)+(y-129)*(y-129) <= 62*62:
 		homeDial()

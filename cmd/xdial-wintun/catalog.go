@@ -378,3 +378,13 @@ func (c catalog) sourceChoices() []memberChoice {
 	}
 	return rows
 }
+
+// editorName labels the toolbar configuration picker.
+func (c catalog) editorName() string {
+	for _, s := range c.sources {
+		if s.ID == c.editorID && s.Name != "" {
+			return s.Name
+		}
+	}
+	return "配置"
+}

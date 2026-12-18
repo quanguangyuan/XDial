@@ -11,12 +11,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// Launch preferences live beside the protected library, never inside it.
-// They hold no account, scenario or network data.
-type startupPrefs struct {
-	AutoConnect bool `json:"auto_connect"`
-}
-
 const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 // Set when Windows starts the tray from the per-user Run entry.
@@ -30,7 +24,13 @@ func startupPath() (string, error) {
 	return filepath.Join(dir, "startup.json"), nil
 }
 
+// The tray tooltip reads these every second while connected.
+var startupCache *startupPrefs
+
 func loadStartup() startupPrefs {
+	if startupCache != nil {
+		return *startupCache
+	}
 	var p startupPrefs
 	path, e := startupPath()
 	if e != nil {
@@ -38,8 +38,9 @@ func loadStartup() startupPrefs {
 	}
 	b, e := os.ReadFile(path)
 	if e != nil || len(b) > 4096 || json.Unmarshal(b, &p) != nil {
-		return startupPrefs{}
+		p = startupPrefs{}
 	}
+	startupCache = &p
 	return p
 }
 
@@ -62,7 +63,11 @@ func saveStartup(p startupPrefs) error {
 	if closeErr := f.Close(); e != nil || closeErr != nil {
 		return errChanged
 	}
-	return os.Rename(f.Name(), path)
+	if e = os.Rename(f.Name(), path); e != nil {
+		return e
+	}
+	startupCache = &p
+	return nil
 }
 
 // Only the installed service build has a stable, protected image path.
@@ -128,39 +133,5 @@ func repairLoginEntry() {
 	}
 	if want, err := loginCommand(); err == nil && !strings.EqualFold(v, want) {
 		k.SetStringValue(brokerName(), want)
-	}
-}
-
-func startupMenu() {
-	if tray.menu || formDraft != nil || tray.quitting || previewOnly() {
-		return
-	}
-	managed := installedHome()
-	prefs := loadStartup()
-	login := loginEnabled()
-	note := "仅网卡服务版支持，便携版每次连接都需要授权"
-	if managed {
-		note = "启动与连接"
-	}
-	items := []menuItem{
-		{title: note, disabled: true},
-		{title: "登录 Windows 时启动 XDial", checked: login, disabled: !managed},
-		{title: "启动时自动连接上次的场景", checked: prefs.AutoConnect, disabled: !managed},
-		{title: "意外断线后自动恢复（手动断开不恢复）", checked: managed, disabled: true},
-	}
-	switch pick(items) {
-	case 1:
-		if setLoginEnabled(!login) != nil {
-			showError(errors.New("无法修改当前用户的启动项。"))
-		}
-	case 2:
-		prefs.AutoConnect = !prefs.AutoConnect
-		if saveStartup(prefs) != nil {
-			showError(errChanged)
-			return
-		}
-		if prefs.AutoConnect {
-			message("启动时自动连接", "下次打开 XDial 时，用已保存的账号连接上次使用的场景。修改此选项不会立即连接。", 0x40)
-		}
 	}
 }

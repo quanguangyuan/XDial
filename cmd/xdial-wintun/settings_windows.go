@@ -48,7 +48,27 @@ const (
 	prefsActions
 	prefsConfig
 	prefsStartup
+	prefsAppearance
+	prefsSystem
+	prefsAbout
+	prefsProfile
+	prefsManage
 )
+
+// The 通用 sidebar buttons, in the Mac order.
+var generalButtons = [...]struct {
+	id   uint16
+	page generalPage
+}{{prefsStartup, generalStartup}, {prefsAppearance, generalAppearance}, {prefsSystem, generalSystem}, {prefsAbout, generalAbout}}
+
+func generalButtonPage(id uintptr) generalPage {
+	for _, b := range generalButtons {
+		if uintptr(b.id) == id {
+			return b.page
+		}
+	}
+	return generalNone
+}
 
 func settingsTemplate() []uint16 {
 	const tab = 0x10000
@@ -58,16 +78,14 @@ func settingsTemplate() []uint16 {
 	d.item(0x83, prefsNav, list, 8, 27, 87, 78, "")
 	d.item(0x82, prefsGeneral, 0x80, 12, 113, 80, 11, "通用")
 
-	for i, b := range []struct {
-		id    uint16
-		title string
-	}{
-		{prefsLibrary, "配置库与连接"}, {prefsSources, "配置来源"}, {prefsMappings, "场景规则映射"}, {prefsAutomatic, "自动场景"}, {prefsPlan, "分流预览"}, {prefsStartup, "启动与连接"},
-	} {
-		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, b.title)
+	for i, b := range generalButtons {
+		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, generalTitles[b.page])
 	}
 	d.item(0x82, prefsHeading, 0x80, 118, 11, 128, 20, "")
-	d.item(0x82, prefsStatus, 0x82, 246, 15, 220, 12, "")
+	d.item(0x82, prefsStatus, 0x82, 250, 15, 92, 12, "")
+	// The Mac toolbar: the configuration picker and 管理配置.
+	d.item(0x80, prefsProfile, tab|11, 346, 10, 96, 16, "配置")
+	d.item(0x80, prefsManage, tab|11, 446, 10, 21, 16, "管理配置")
 	d.item(0x81, prefsSearch, tab|0x80, 136, 38, 310, 11, "")
 	d.item(0x80, prefsClear, tab|11, 447, 37, 15, 13, "清除")
 	d.item(0x83, prefsRows, list|0x200000, 116, 58, 352, 168, "")
@@ -84,6 +102,7 @@ func settingsTemplate() []uint16 {
 		{prefsLineLogin, "按线路连接…"}, {prefsSceneLogin, "按场景连接…"},
 		{prefsConnect, "线路账号…"}, {prefsSceneCheck, "检查网段…"},
 		{prefsQuick, ""}, {prefsMore, ""}, {prefsRelated, ""},
+		{prefsMappings, "场景规则映射…"}, {prefsAutomatic, "Wi-Fi 自动切换…"}, {prefsPlan, "分流预览…"},
 	} {
 		d.item(0x80, cmd.id, 0, 0, 0, 0, 0, cmd.label)
 	}
@@ -110,6 +129,9 @@ type settingsDialog struct {
 	search               sceneSearch
 	sceneTarget          string
 	visit                *settingsLineVisit
+	general              generalPage // a 通用 page replaces the list page
+	generalRows          []generalRow
+	placed               int // 1 list layout, 2 general layout
 }
 
 // A temporary F3 lookup must not overwrite the user's normal line search.
@@ -201,7 +223,7 @@ func (s *settingsDialog) init() bool {
 			return false
 		}
 	}
-	for _, id := range []uintptr{prefsRelated, prefsQuick, prefsConnect, prefsLineLogin, prefsSceneLogin, prefsSceneCheck, prefsMore, prefsLocateVPN, prefsFindScenes} {
+	for _, id := range []uintptr{prefsRelated, prefsQuick, prefsConnect, prefsLineLogin, prefsSceneLogin, prefsSceneCheck, prefsMore, prefsLocateVPN, prefsFindScenes, prefsMappings, prefsAutomatic, prefsPlan} {
 		user32.NewProc("ShowWindow").Call(s.ctrl(id), 0)
 	}
 	s.send(prefsNav, 0x1a0, 0, 35*dpi/96) // LB_SETITEMHEIGHT
@@ -288,6 +310,18 @@ func (s *settingsDialog) refresh() {
 		s.search.ranges = nil
 	}
 	s.revision, s.dir, s.phase = tray.catalog.revision, tray.options.dir, tray.phase
+	s.label(prefsProfile, tray.catalog.editorName())
+	s.enable(prefsProfile, tray.canStart() && !tray.previewLocked && !previewOnly())
+	s.enable(prefsManage, tray.canStart() && !tray.previewLocked && !previewOnly())
+	for _, b := range generalButtons {
+		s.enable(uintptr(b.id), true)
+		user32.NewProc("InvalidateRect").Call(s.ctrl(uintptr(b.id)), 0, 0)
+	}
+	s.layoutPage()
+	if s.general != generalNone {
+		s.refreshGeneral()
+		return
+	}
 	p := settingsPages[s.page]
 	title := p.title
 	if s.page == settingsScenes && s.search.line.id != "" {
@@ -305,10 +339,7 @@ func (s *settingsDialog) refresh() {
 		mode += "连接期间只读"
 	}
 	s.label(prefsStatus, mode)
-	s.enable(prefsLibrary, tray.canStart() && !tray.previewLocked)
-	s.enable(prefsSources, tray.canStart() && !tray.previewLocked && !previewOnly())
 	s.enable(prefsAutomatic, tray.canStart())
-	s.enable(prefsStartup, !previewOnly() && !tray.previewLocked)
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, p.add)
 	s.enable(prefsAdd, tray.canStart())
@@ -442,6 +473,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if notification == 1 {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
+				s.general = generalNone
 				if settingsPage(n) != settingsLines {
 					s.restoreLineSearch()
 				}
@@ -479,7 +511,11 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		s.label(prefsSearch, "")
 		s.refresh()
 	case prefsRows:
-		if notification == 1 {
+		if s.general != generalNone {
+			if notification == 2 {
+				s.actGeneral(s.send(prefsRows, 0x188, 0, 0))
+			}
+		} else if notification == 1 {
 			s.buttons()
 		} else if notification == 2 {
 			s.run(formSave)
@@ -570,22 +606,24 @@ func (s *settingsDialog) run(id uintptr) {
 		refreshTray()
 	}()
 	switch id {
-	case prefsLibrary:
-		setupTray()
-	case prefsSources:
+	case prefsStartup, prefsAppearance, prefsSystem, prefsAbout:
+		s.openGeneral(generalButtonPage(id))
+	case prefsProfile:
+		sourceMenu()
+	case prefsManage:
 		if previewOnly() || !tray.canStart() || tray.previewLocked {
 			return
 		}
 		locked := tray.catalog.remoteEditor
-		switch pick([]menuItem{{title: "管理配置来源…"}, {title: "导入本地配置…"}, {title: "从文件更新当前来源…", disabled: locked}, {title: "移除当前本地来源…", disabled: locked}}) {
+		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从文件更新当前配置…", disabled: locked}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}}) {
 		case 0:
-			sourceMenu()
-		case 1:
 			importLocal(false)
-		case 2:
+		case 1:
 			importLocal(true)
 		case 3:
 			removeCurrentSource()
+		case 4:
+			setupTray()
 		}
 	case prefsAutomatic:
 		if tray.canStart() {
@@ -593,8 +631,6 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 	case prefsPlan:
 		showScenarioPlan()
-	case prefsStartup:
-		startupMenu()
 	case prefsMappings:
 		routingMenu(false)
 	case prefsMore:
@@ -720,6 +756,8 @@ func (s *settingsDialog) actionIDs() []uintptr {
 		if s.search.line.id != "" {
 			ids = append(ids, prefsFindScenes)
 		}
+		// On the Mac these live in each scenario card.
+		ids = append(ids, prefsMappings, prefsAutomatic, prefsPlan)
 	}
 	return append(ids, prefsMore)
 }

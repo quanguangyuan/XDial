@@ -233,6 +233,9 @@ func processWifi(r wifiReading) {
 			wifi.status = "选择未保存，请刷新"
 			return
 		}
+		if name := sceneTitle(result.ID); name != "" {
+			notifyUser(loadStartup().NotifyScenario, "场景已切换", "已自动切换到「"+name+"」")
+		}
 	}
 	wifi.status = "已匹配 Wi-Fi"
 	if result.Reason == "country" {

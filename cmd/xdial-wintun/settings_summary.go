@@ -10,6 +10,9 @@ import (
 type settingsSummary struct {
 	name, detail, state string
 	active, canToggle   bool
+	// General settings rows: no leading icon, a dimmed switch when the
+	// option is unavailable, and a chevron only on rows that open something.
+	plain, dim, action, note bool
 }
 
 func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) (settingsSummary, bool) {
