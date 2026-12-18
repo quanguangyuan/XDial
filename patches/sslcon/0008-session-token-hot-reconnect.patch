@@ -109,7 +109,7 @@ new file mode 100644
 index 0000000..ed1892a
 --- /dev/null
 +++ b/rpc/xdial_reconnect_test.go
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,454 @@
 +package rpc
 +
 +import (
@@ -355,6 +355,7 @@ index 0000000..ed1892a
 +	oldCookie := auth.WebVpnCookie
 +	oldSess := session.Sess
 +	oldCfg := *base.Cfg
++	oldForceDPD := base.Cfg.XDialForceDPD()
 +	oldLocal := *base.LocalInterface
 +
 +	auth.Prof = &auth.Profile{
@@ -386,7 +387,16 @@ index 0000000..ed1892a
 +		auth.Prof, auth.Conn, auth.BufR = oldProf, oldConn, oldBufR
 +		auth.WebVpnCookie = oldCookie
 +		session.Sess = oldSess
-+		*base.Cfg = oldCfg
++		// A closed session's TLS goroutine may still read the DPD setting, so
++		// restore it through its lock instead of overwriting the whole struct.
++		base.Cfg.NoTUN = oldCfg.NoTUN
++		base.Cfg.NoDTLS = oldCfg.NoDTLS
++		base.Cfg.InsecureSkipVerify = oldCfg.InsecureSkipVerify
++		base.Cfg.CiscoCompat = oldCfg.CiscoCompat
++		base.Cfg.AgentName = oldCfg.AgentName
++		base.Cfg.AgentVersion = oldCfg.AgentVersion
++		base.Cfg.LogLevel = oldCfg.LogLevel
++		base.Cfg.SetXDialForceDPD(oldForceDPD)
 +		*base.LocalInterface = oldLocal
 +	})
 +}
