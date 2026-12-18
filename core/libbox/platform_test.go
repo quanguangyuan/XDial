@@ -4,12 +4,16 @@ package libbox
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 func TestDiagnosticsReportsCompiledStackAndInterfaces(t *testing.T) {
@@ -79,6 +83,74 @@ func TestPlatformInterfaceMonitorPublishesInitialAndChangedInterface(t *testing.
 	if current := monitor.DefaultInterface(); current == nil || current.Name != "pdp_ip0" || current.Index != 12 {
 		t.Fatalf("unexpected current interface: %#v", current)
 	}
+}
+
+// Packet Tunnel updates the running Box in place. Keep the peer alive on
+// loopback so only the interface change can break the established stream.
+func TestDefaultInterfaceChangeClosesDirectTCP(t *testing.T) {
+	library := New(nil)
+	const interfaces = `[
+		{"name":"cell-test","index":900001,"type":"cellular","facts":{"mtu":1500,"flags":1,"addresses":["192.0.2.1/24"]}},
+		{"name":"wifi-test","index":900002,"type":"wifi","facts":{"mtu":1500,"flags":1,"addresses":["198.51.100.1/24"]}}
+	]`
+	if err := library.SetNetworkInterfaces(interfaces); err != nil {
+		t.Fatal(err)
+	}
+	library.SetDefaultInterface("cell-test", 900001)
+	if err := library.StartStandalone(outboundProbeTestConfig); err != nil {
+		t.Fatal(err)
+	}
+	defer library.Stop()
+
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}()
+		}
+	}()
+	open := func() net.Conn {
+		app, ingress := net.Pipe()
+		t.Cleanup(func() { app.Close() })
+		library.box.Router().RouteConnectionEx(t.Context(), ingress, adapter.InboundContext{
+			Inbound: "tun-in", Network: "tcp", Source: M.ParseSocksaddr("198.18.0.1:40000"),
+			Destination: M.ParseSocksaddr(listener.Addr().String()),
+		}, nil)
+		return app
+	}
+	echo := func(conn net.Conn) {
+		t.Helper()
+		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte("ping")); err != nil {
+			t.Fatal(err)
+		}
+		var reply [4]byte
+		if _, err := io.ReadFull(conn, reply[:]); err != nil || string(reply[:]) != "ping" {
+			t.Fatalf("direct TCP echo: %q, %v", reply, err)
+		}
+	}
+
+	old := open()
+	echo(old)
+	library.SetDefaultInterface("cell-test", 900001)
+	echo(old) // A duplicate path update must not interrupt the connection.
+	library.SetDefaultInterface("wifi-test", 900002)
+	if _, err := old.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("expected EOF on old TCP flow after switching to Wi-Fi, got %v", err)
+	}
+	echo(open())
 }
 
 func TestPlatformNetworkInterfacesPublishesCompleteNWPathSnapshot(t *testing.T) {
