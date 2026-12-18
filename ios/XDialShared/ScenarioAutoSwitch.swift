@@ -240,6 +240,18 @@ struct ScenarioSurveyContext: Equatable {
     let policy: ScenarioAutoPolicy
     let runningID: String
 
+    /// Coalesce repeated notifications after a failed line check. Unlike a
+    /// settled survey this never hides a new decision on the same network.
+    struct FailedLineCheck {
+        let context: ScenarioSurveyContext
+        let target: String
+        let at: TimeInterval
+
+        func suppresses(_ candidate: ScenarioSurveyContext, target: String, now: TimeInterval) -> Bool {
+            self.target == target && context == candidate && now >= at && now - at < 60
+        }
+    }
+
     struct Settled {
         static let pathNotificationMaxAge: TimeInterval = 300
         static let explicitRefreshMaxAge: TimeInterval = 5
