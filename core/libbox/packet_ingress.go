@@ -118,12 +118,7 @@ func (p *packetIngress) close() {
 	if p == nil {
 		return
 	}
-	// sing-tun holds the lazy TCP handshake lock until gVisor receives
-	// the ACK or the ingress context wakes its waiter. Cancel before
-	// closing tracked connections, which acquire that same lock.
-	current := p.swap(nil)
-	p.cancel()
-	current.close()
+	p.swap(nil).close()
 	p.mu.Lock()
 	native := p.nativeListener
 	p.nativeListener = nil
@@ -131,6 +126,7 @@ func (p *packetIngress) close() {
 	if native != nil {
 		native.Close()
 	}
+	p.cancel()
 	if p.box != nil {
 		p.box.Close()
 	}

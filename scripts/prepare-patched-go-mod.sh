@@ -521,6 +521,8 @@ grep -Fq 'w.LinkEndpoint.Attach(nil)' \
 	"${patched_sing_tun_dir}/stack_gvisor_filter.go"
 grep -Fq 'func TestXDialFilterDetachStopsPacketReader(' \
 	"${patched_sing_tun_dir}/stack_gvisor_filter_xdial_test.go"
+grep -Fq 'c.closeOnce.Do(func() { close(c.closed) })' \
+	"${patched_sing_tun_dir}/stack_gvisor_lazy.go"
 
 patched_sslcon_dir="${staging_dir}/sslcon"
 cp -R "${sslcon_source_dir}" "${patched_sslcon_dir}"

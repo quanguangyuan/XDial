@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,11 @@ func packetTestConfig(address string, withTun bool) string {
 
 func startPacketTestRuntime(t *testing.T) (*Libbox, *fakeGVisorTun, *atomic.Int32) {
 	t.Helper()
+	return startPacketTestRuntimeConfig(t, packetTestConfig("192.0.2.1", true))
+}
+
+func startPacketTestRuntimeConfig(t *testing.T, configJSON string) (*Libbox, *fakeGVisorTun, *atomic.Int32) {
+	t.Helper()
 	l := New(nil)
 	device := newFakeGVisorTun(1500)
 	opened := &atomic.Int32{}
@@ -41,7 +47,7 @@ func startPacketTestRuntime(t *testing.T) (*Libbox, *fakeGVisorTun, *atomic.Int3
 	if err := l.SetStablePacketIngress(true); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.StartStandalone(packetTestConfig("192.0.2.1", true)); err != nil {
+	if err := l.StartStandalone(configJSON); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Stop() })
@@ -309,18 +315,12 @@ func TestPacketIngressNativeAttachRacesRetirement(t *testing.T) {
 
 // A network loss can strand a client after SYN-ACK. The lazy TUN connection
 // holds its handshake mutex while sniffing waits for the missing ACK.
-func TestPacketIngressStopDuringTCPHandshake(t *testing.T) {
-	l := New(nil)
-	l.SetNetworkInterfaces(switchNetworkInterfaces)
-	l.SetDefaultInterface("test0", 1)
-	dev := newFakeGVisorTun(1500)
-	l.SetTunOpener(func(*tun.Options, option.TunPlatformOptions) (tun.Tun, error) { return dev, nil })
-	if err := l.SetStablePacketIngress(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.StartStandalone(`{"log":{"disabled":true},"inbounds":[{"type":"tun","tag":"tun-in","stack":"gvisor","address":["198.18.0.1/15"],"mtu":1500}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"action":"sniff"}],"final":"direct"}}`); err != nil {
-		t.Fatal(err)
-	}
+// startPendingHandshake leaves one app connection inside the lazy TCP handshake:
+// the stack answered the SYN, and the final ACK never arrives.
+func startPendingHandshake(t *testing.T) *Libbox {
+	t.Helper()
+	l, dev, _ := startPacketTestRuntimeConfig(t, strings.Replace(packetTestConfig("192.0.2.1", true),
+		`"route":{`, `"route":{"rules":[{"action":"sniff"}],`, 1))
 	dev.injectInbound(buildTCPSyn(tcpip.AddrFrom4([4]byte{198, 18, 0, 10}), tcpip.AddrFrom4([4]byte{192, 0, 2, 1}), 43210, 443))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -329,14 +329,50 @@ func TestPacketIngressStopDuringTCPHandshake(t *testing.T) {
 		t.Fatal("no SYN-ACK")
 	}
 	pkt.DecRef()
+	return l
+}
+
+func requirePrompt(t *testing.T, what string, run func() error) {
+	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- l.Stop() }()
+	go func() { done <- run() }()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("shutdown waiting for TCP handshake")
+		t.Fatal(what + " waited for the TCP handshake")
 	}
+}
+
+func commitPacketSwitch(t *testing.T, l *Libbox) {
+	t.Helper()
+	if err := prepareSwitchForTest(l, packetTestConfig("192.0.2.2", false), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CommitPreparedSwitch(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPacketIngressStopDuringTCPHandshake(t *testing.T) {
+	l := startPendingHandshake(t)
+	requirePrompt(t, "Stop", l.Stop)
+}
+
+// The retired generation still owns the pending connection after a commit.
+func TestPacketIngressStopAfterSwitchDuringTCPHandshake(t *testing.T) {
+	l := startPendingHandshake(t)
+	commitPacketSwitch(t, l)
+	requirePrompt(t, "Stop", l.Stop)
+}
+
+// Android retires on the same worker that later runs Stop, so retirement must
+// not wait for the app either.
+func TestPacketIngressRetireDuringTCPHandshake(t *testing.T) {
+	l := startPendingHandshake(t)
+	commitPacketSwitch(t, l)
+	requirePrompt(t, "RetireCommittedSwitch", l.RetireCommittedSwitch)
+	requirePrompt(t, "Stop", l.Stop)
 }
