@@ -321,7 +321,6 @@ func (a *systemAdapter) withdrawLease() bool {
 	return false
 }
 
-
 // Do not destroy the final pipe instance before the worker has consumed
 // the cleanup receipt. A healthy worker closes its end after reading it.
 func finishBroker(c net.Conn) {
