@@ -21,6 +21,13 @@ final class SettingsForm {
  private int dp(int size){return Math.round(size*context.getResources().getDisplayMetrics().density);}
  private TextView label(String text,int size,int color){TextView view=new TextView(context);view.setText(text);view.setTextSize(size);view.setTextColor(color);return view;}
  private void heading(TextView view){view.setTypeface(null,Typeface.BOLD);if(Build.VERSION.SDK_INT>=28)view.setAccessibilityHeading(true);}
+ // Without a done action the page is left with the system Back gesture or key.
+ // Android pages lead with a start-aligned title, matching the XDial title on home.
+ void header(String title){
+  FrameLayout bar=new FrameLayout(context);bar.setMinimumHeight(dp(56));root.addView(bar);
+  TextView name=label(title,22,ink);heading(name);name.setPaddingRelative(dp(4),0,0,0);bar.addView(name,new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL));
+  if(Build.VERSION.SDK_INT>=28)root.setAccessibilityPaneTitle(title);
+ }
  void header(String title,String done,Runnable close){
   FrameLayout bar=new FrameLayout(context);root.addView(bar);
   TextView name=label(title,17,ink);heading(name);bar.addView(name,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));

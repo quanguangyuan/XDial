@@ -16,6 +16,7 @@ public final class MainActivity extends LocalizedActivity {
  private AppUpdates updates;
  private ScrollView scroll;
  private LinearLayout settingsBar;
+ private android.window.OnBackInvokedCallback settingsBack;
  private DialView dial;
  private Switch automatic;
  private LinearLayout scenarios;
@@ -145,7 +146,7 @@ public final class MainActivity extends LocalizedActivity {
   importCard=card(choices,t("导入场景与配置  ›","Import scenarios and configuration  ›"),()->startActivity(new Intent(this,ProfileSourcesActivity.class)));choices.addView(section(t("账号","Account")));homeAccounts=accountGroup(choices);
   SettingsForm form=new SettingsForm(settings,dark);
   int settingsSurface=dark?0xff192226:0xffe9edef;screen.setBackgroundColor(settingsSurface);settingsBar.setBackgroundColor(settingsSurface);
-  new SettingsForm(settingsBar,dark).header(t("设置","Settings"),t("完成","Done"),()->showSettings(false));
+  new SettingsForm(settingsBar,dark).header(t("设置","Settings"));
   settingsAccountSection=accountGroup(settings);
   settingsAccounts=new SettingsForm(settingsAccountSection,dark).group(t("账号","Account"));
   automatic.setChecked(true);
@@ -206,6 +207,17 @@ public final class MainActivity extends LocalizedActivity {
   displaySettings(opened);
  }
  private void displaySettings(boolean opened){
+  // Only settings consumes Back. On the home screen Android owns the gesture.
+  if(Build.VERSION.SDK_INT>=33){
+   if(opened && settingsBack==null){
+    settingsBack=()->showSettings(false);
+    getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+      android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,settingsBack);
+   }else if(!opened && settingsBack!=null){
+    getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(settingsBack);
+    settingsBack=null;
+   }
+  }
   settingsBar.setVisibility(opened?View.VISIBLE:View.GONE);
   if(opened)updateVpnRemoval(false);
   LinearLayout page=(LinearLayout)settings.getParent();int inset=dp(opened?16:20);page.setPadding(inset,dp(opened?8:20),inset,dp(24));boolean night=(getResources().getConfiguration().uiMode&48)==32;page.setBackgroundColor(opened?(night?0xff192226:0xffe9edef):android.graphics.Color.TRANSPARENT);
