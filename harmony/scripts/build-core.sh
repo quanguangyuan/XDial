@@ -23,9 +23,10 @@ work=$(mktemp -d "$out/compat.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp "$jni" "$work/"
 bash scripts/prepare-patched-go-mod.sh --harmony "$work"
-export CC="$llvm/aarch64-unknown-linux-ohos-clang"
-export CGO_CFLAGS="-I$root/harmony/native/include -I$work" CGO_LDFLAGS="-L$work"
-"$CC" -fPIC -Iharmony/native/include -c harmony/native/log.c -o "$work/log.o"
+cc="$llvm/aarch64-unknown-linux-ohos-clang"
+# Go splits CC and CGO_* flags on spaces; quote each path so checkouts with spaces build.
+export CC="'$cc'" CGO_CFLAGS="'-I$root/harmony/native/include' '-I$work'" CGO_LDFLAGS="'-L$work'"
+"$cc" -fPIC -Iharmony/native/include -c harmony/native/log.c -o "$work/log.o"
 "$llvm/llvm-ar" rcs "$work/liblog.a" "$work/log.o"
 export GOOS=android GOARCH=arm64 CGO_ENABLED=1 GOWORK="$work/go.work"
 flags=(-trimpath -buildvcs=false -tags harmony,with_gvisor,with_utls,mobile_no_tailscale,http2legacy,netgo,osusergo)

@@ -10,12 +10,12 @@
 
 ## 构建工具链
 
-**验证环境**　主仓库基线 `b02b664`，macOS arm64，Go 1.26.5，OpenHarmony SDK 26.0.1，Android NDK 27.1.12297006，HarmonyOS 模拟器 7.0.0.130（API 26，aarch64）。按[构建说明](../../harmony/README.md)执行 `bash harmony/scripts/check-compat.sh 127.0.0.1:5555`，全部通过。
+**验证环境**　主仓库基线 `b02b664`，macOS arm64，Go 1.26.5，OpenHarmony SDK 26.0.1，Android NDK 27.1.12297006，HarmonyOS 模拟器 7.0.0.130（API 26，aarch64）。按[构建说明](../../harmony/README.md)执行 `bash harmony/scripts/check-compat.sh 127.0.0.1:5555`，在普通路径和含空格的检出路径下均全部通过。
 
 - `build-core.sh` 在临时工作区应用鸿蒙依赖补丁，生成 AArch64 ELF 动态库，只依赖 `libc.so`。无法取得 Go 1.26.5 或传入 SDK 25.0.0 时，脚本均在编译前失败。
 - 宿主上的 config、mobile、libbox 筛选测试通过。
 - 模拟器动态加载后，4 个原生线程各执行 20 次实例创建、状态检查和停止，返回 `XDIAL_CHECK_OK`。设备上的临时目录已删除。
-- 鸿蒙构建前后，Android arm64 libbox 测试程序逐字节一致，SHA-256 为 `98e2d07a2f5a8522414691a34bd88bef9873785537dde6bbe36c456c0e726102`。
+- Android 对照沿用 `scripts/build-android-core.sh` 的 API 26 和构建标签。鸿蒙构建前后，测试程序逐字节一致，SHA-256 为 `83eff660b94c29a69701c3a596df4da5907820b62e8016f369b30e744e21c4c5`。
 
 检查不覆盖真机、系统 VPN 和联网，这些随原生桥接接入时验收。
 

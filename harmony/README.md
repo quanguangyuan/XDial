@@ -19,7 +19,7 @@ macOS arm64，安装以下工具，可用 `OHOS_SDK` 和 `ANDROID_NDK_HOME` 指�
 - `bash harmony/scripts/build-core.sh`：经 `prepare-patched-go-mod.sh --harmony` 在 `build/harmony/compat.XXXXXX` 临时工作区应用[鸿蒙依赖补丁](../patches/harmony/)，生成 `build/harmony/libcheck.so`。根模块依赖和其他平台的构建参数不变。
 - `bash harmony/scripts/check-compat.sh <hdc 目标>`：在 arm64 模拟器上验证，不需要真机。依次执行以下步骤。
   1. 运行宿主上的 config、mobile、libbox 筛选测试。
-  2. 构建 Android arm64 的 libbox 测试程序作为对照。
+  2. 按 `scripts/build-android-core.sh` 的 API 级别和构建标签，构建 Android arm64 的 libbox 测试程序作为对照。
   3. 构建鸿蒙动态库，推送到目标设备。加载器在 4 个原生线程中各执行 20 次实例创建、状态检查和停止，输出 `XDIAL_CHECK_OK`。
   4. 再次构建 Android 对照程序，要求与第 2 步逐字节一致。
 
