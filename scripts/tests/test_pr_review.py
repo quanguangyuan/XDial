@@ -346,6 +346,83 @@ class AlignedReviewTests(TestCase):
             ), self.assertRaises(scan.CommandError):
                 scan.check_auto_review_scope("xindong/XDial", pr)
 
+    def test_main_ci_workflow_is_reviewed_on_its_patch(self):
+        self.assertFalse(scan.requires_manual_review(".github/workflows/ci.yml"))
+        for path in (".github/workflows/release.yml", ".github/workflows/windows-preview.yml",
+                     ".github/actions/package-size/action.yml", ".github/workflows/CI.yml"):
+            self.assertTrue(scan.requires_manual_review(path), path)
+
+        base = (
+            "name: CI\n"
+            "on:\n"
+            "  pull_request:\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  go:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 20\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v7\n"
+            "        with:\n"
+            "          fetch-depth: 0\n"
+            "      - name: build\n"
+            "        run: make ${{ matrix.make }}\n"
+            "      - name: test\n"
+            "        run: go test ./a\n"
+        )
+
+        def scope(head, status="modified", merge_base="c" * 40):
+            pr = _make_pr()
+            pr["changedFiles"] = 2
+            files = [{"filename": "Makefile", "status": "modified"},
+                     {"filename": ".github/workflows/ci.yml", "status": status}]
+
+            def fake_gh(args, **_):
+                if "/compare/" in args[-1]:
+                    return json.dumps({"status": "ahead", "files": files,
+                                       "merge_base_commit": {"sha": merge_base}})
+                return base if args[-1].endswith("?ref=" + "c" * 40) else head
+
+            with mock.patch.object(scan, "run_gh", side_effect=fake_gh):
+                scan.check_auto_review_scope("xindong/XDial", pr)
+
+        added = "      # new contract\n      - name: contract\n        run: make contract\n"
+        for head in (base + added,
+                     base.replace("      - name: build", added + "      - name: build"),
+                     base.replace("go test ./a", "go test ./a ./b"),
+                     base.replace("run: go test ./a", "run: |\n          go vet ./a\n\n          go test ./a"),
+                     base.replace("timeout-minutes: 20", "timeout-minutes: 30")):
+            with self.subTest(head=head):
+                scope(head)
+        for old, new in (
+            # Only a value under an unchanged sensitive key differs.
+            ("permissions:\n  contents: read", "permissions:\n  contents: write"),
+            ("      contents: read", "      contents: write"),
+            ("permissions:\n  contents: read", '"permissions": write-all'),
+            ("  pull_request:", "  pull_request_target:"),
+            ("ubuntu-latest", "self-hosted"),
+            ("actions/checkout@v7", "someone/checkout@v1"),
+            ("fetch-depth: 0", "ref: main"),
+            ("make ${{ matrix.make }}", "make ${{ secrets.TOKEN }}"),
+            ("run: go test ./a", "run: echo ${{ github.token }}"),
+            ("run: go test ./a", "run: go test ./a\n        continue-on-error: true"),
+            ("run: go test ./a", "run: go test ./a\n      # note\n        if: false"),
+            ("run: go test ./a", "run: go test ./a\n        env:\n          A: b"),
+            ("run: go test ./a", 'run: "go test ./a\\"'),
+            ("run: go test ./a", "run: &alias go test ./a"),
+            ("run: go test ./a", "run: go test ./a\u2028        shell: sh"),
+            ("  go:\n", "  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n  go:\n"),
+        ):
+            with self.subTest(new=new), self.assertRaises(scan.CommandError):
+                self.assertIn(old, base)
+                scope(base.replace(old, new, 1))
+        for kwargs in ({"status": "added"}, {"status": "removed"}, {"status": "renamed"}, {"merge_base": ""}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(scan.CommandError):
+                scope(base + added, **kwargs)
+
     def test_aligned_does_not_override_handoff_veto_or_live_gates(self):
         wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
         final = f"<!-- xdial-review head={SHA_A} base=main kind=aligned verdict=pass -->"
