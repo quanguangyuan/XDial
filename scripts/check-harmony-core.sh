@@ -2,7 +2,7 @@
 # Check selected shared APIs and patched dependencies without building the OHOS host.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export GOFLAGS=
+export GOFLAGS= GOTOOLCHAIN="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
 GOWORK=off bash scripts/prepare-patched-go-mod.sh --check || GOWORK=off bash scripts/prepare-patched-go-mod.sh
 mkdir -p build/harmony
 work=$(mktemp -d "$PWD/build/harmony/compat.XXXXXX")
