@@ -210,6 +210,12 @@ test-patched-sslcon: $(PATCHED_WORKFILE)
 test: public-content-gate $(PATCHED_WORKFILE) test-patched-tailscale test-patched-sing-box test-patched-sing-tun test-patched-sslcon sing-box-test-validator
 	PATH="$(dir $(SING_BOX_TEST_BINARY)):$(PATH)" $(PATCHED_GO_ENV) go test -tags '$(MOBILE_LIBBOX_TAGS)' ./core/... ./cmd/xdial/ -v -count=1
 
+# 鸿蒙宿主经 cgo 直接调用共享核心，Android 和 gomobile 构建发现不了接口变化。
+# 只需要 Go，不需要鸿蒙 SDK、设备或签名。
+.PHONY: test-harmony-core
+test-harmony-core: $(PATCHED_WORKFILE)
+	bash scripts/check-harmony-core.sh
+
 test-release-contract:
 	bash test/release_contract_test.sh
 	python3 -m unittest discover -s test -p 'publish_release_test.py'

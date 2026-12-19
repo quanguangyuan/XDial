@@ -1,0 +1,106 @@
+--- a/pkg/tcpip/link/fdbased/endpoint.go
++++ b/pkg/tcpip/link/fdbased/endpoint.go
+@@ -182,4 +182,7 @@
+ // +stateify savable
+ type Options struct {
++	// KnownPacketDevice identifies a system-provided, non-socket TUN.
++	KnownPacketDevice bool
++
+ 	// FDs is a set of FDs used to read/write packets.
+ 	FDs []int
+@@ -318,5 +321,5 @@
+ 		}
+ 
+-		isSocket, err := isSocketFD(fd)
++		isSocket, err := isSocketFD(fd, opts.KnownPacketDevice, unix.Fstat)
+ 		if err != nil {
+ 			return nil, err
+@@ -408,13 +411,5 @@
+ }
+ 
+-func isSocketFD(fd int) (bool, error) {
+-	var stat unix.Stat_t
+-	if err := unix.Fstat(fd, &stat); err != nil {
+-		return false, fmt.Errorf("unix.Fstat(%v,...) failed: %v", fd, err)
+-	}
+-	return (stat.Mode & unix.S_IFSOCK) == unix.S_IFSOCK, nil
+-}
+-
+ // Attach launches the goroutine that reads packets from the file descriptor and
+ // dispatches them via the provided dispatcher. If one is already attached,
+ // then nothing happens.
+@@ -893,5 +888,5 @@
+ func NewInjectable(fd int, mtu uint32, capabilities stack.LinkEndpointCapabilities) (*InjectableEndpoint, error) {
+ 	unix.SetNonblock(fd, true)
+-	isSocket, err := isSocketFD(fd)
++	isSocket, err := isSocketFD(fd, false, unix.Fstat)
+ 	if err != nil {
+ 		return nil, err
+--- /dev/null
++++ b/pkg/tcpip/link/fdbased/harmony_fd.go
+@@ -0,0 +1,20 @@
++//go:build linux || darwin
++
++package fdbased
++
++import (
++	"fmt"
++	"golang.org/x/sys/unix"
++)
++
++// Only an explicitly marked system TUN may skip a denied descriptor probe.
++func isSocketFD(fd int, knownPacketDevice bool, fstat func(int, *unix.Stat_t) error) (bool, error) {
++	var stat unix.Stat_t
++	if err := fstat(fd, &stat); err != nil {
++		if knownPacketDevice && err == unix.EACCES {
++			return false, nil
++		}
++		return false, fmt.Errorf("unix.Fstat(%v,...) failed: %v", fd, err)
++	}
++	return (stat.Mode & unix.S_IFSOCK) == unix.S_IFSOCK, nil
++}
+--- /dev/null
++++ b/pkg/tcpip/link/fdbased/harmony_fd_test.go
+@@ -0,0 +1,42 @@
++//go:build linux || darwin
++
++package fdbased
++
++import (
++	"testing"
++
++	"golang.org/x/sys/unix"
++)
++
++func TestHarmonyPacketDeviceProbe(t *testing.T) {
++	for _, tc := range []struct {
++		name            string
++		known           bool
++		probeErr        error
++		socket, wantErr bool
++	}{
++		{"system TUN denied", true, unix.EACCES, false, false},
++		{"unmarked descriptor denied", false, unix.EACCES, false, true},
++		{"other permission error", true, unix.EPERM, false, true},
++		{"invalid descriptor", true, unix.EBADF, false, true},
++		{"ordinary socket", false, nil, true, false},
++		{"marked socket still detected", true, nil, true, false},
++		{"ordinary device", false, nil, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := isSocketFD(7, tc.known, func(fd int, st *unix.Stat_t) error {
++				if fd != 7 {
++					t.Fatalf("unexpected fd %d", fd)
++				}
++				st.Mode = unix.S_IFCHR
++				if tc.socket {
++					st.Mode = unix.S_IFSOCK
++				}
++				return tc.probeErr
++			})
++			if got != tc.socket || (err != nil) != tc.wantErr {
++				t.Fatalf("socket=%v err=%v, want socket=%v error=%v", got, err, tc.socket, tc.wantErr)
++			}
++		})
++	}
++}
