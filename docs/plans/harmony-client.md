@@ -1,10 +1,8 @@
 # HarmonyOS 原生接入方案
 
-延续 [RFC #154](https://github.com/xindong/XDial/issues/154)，建议用 ArkUI 构建原生界面，
-由 VPN 扩展持有系统隧道和活动会话，复用 XDial 的 Go 核心与 sing-box。
-首版面向 arm64 手机，支持本地 Profile、手动切换场景及 Direct / Shadowsocks 分流。
+[RFC #154](https://github.com/xindong/XDial/issues/154) 的首版目标是在 arm64 手机上导入本地 Profile，手动切换场景，让其他应用按规则使用 Direct 或 Shadowsocks。
 
-本次只提交文档。请重点评审系统隧道的归属、鸿蒙构建隔离方式和共享核心修复范围。
+下图描述[鸿蒙分支的客户端设计](https://github.com/Jchen-oss/XDial/tree/2a8a3047e168b62d65c51ab7e8f2dd07a100eedf/harmony)。主仓库通过[共享核心检查](#共享核心检查)验证其中的部分依赖。客户端构建和真机验收范围见[验证摘要](../verification/harmony-checkpoint.md)。
 
 ## 连接架构
 
@@ -32,19 +30,26 @@ Go 核心根据活动 Scenario 编译配置并协调恢复。sing-box 决定 DNS
 
 ## 构建隔离
 
-使用 OHOS Clang 和 Go 的 `android/arm64` 目标，通过 `harmony` 标签、独立工作区和输出目录隔离构建。
-原型未修改 Go Runtime、根模块依赖或其他平台的构建参数。
+鸿蒙客户端使用 OHOS Clang 和 Go 的 `android/arm64` 目标构建动态库，通过 `harmony` 标签、独立 Go 工作区和输出目录隔离依赖。主仓库的检查脚本将 [sing-tun 和 gVisor 补丁](../../patches/harmony/)应用到临时副本，不修改根模块依赖或其他平台的构建参数。
 
-真机允许使用系统 TUN，但读取接口名和探测设备类型可能返回权限错误。
-适配层处理接口名读取限制，临时工作区内的 sing-tun 和 gVisor 补丁仅对明确标记的系统 TUN 处理探测权限错误。
-普通套接字和未知设备保留原检查。依赖提供等价能力后移除补丁。
+系统 TUN 有两处独立的权限限制。
 
-## 对现有平台的影响
+- **读取接口名**　鸿蒙宿主复制系统 VPN 提供的描述符，用副本打开 TUN。读取接口名返回 `EACCES` 时允许继续，不猜测接口名。
+- **探测描述符类型**　宿主在系统 TUN 副本上设置 `KnownPacketDevice`，sing-tun 将标记传给 gVisor。仅当标记为真且 `Fstat` 返回 `EACCES` 时，gVisor 才将该描述符视为非套接字。探测成功时保留原判断，其他错误仍返回给调用方。
 
-RFC 发布后，原型发现两处共享问题。建议将修复与鸿蒙专属代码分开评审。
+## 共享核心检查
 
-- **场景切换**　完整比较 TUN 参数，避免遗漏 MTU。Android 接口不变，但不兼容的候选会被拒绝。
-- **停止连接**　先取消未完成的 TCP 握手等待，再关闭连接，避免停止时卡住。Android 共用此路径。
+CI 的 Go 任务运行 `make test-harmony-core`，无需鸿蒙 SDK 或设备。[检查脚本](../../scripts/check-harmony-core.sh)覆盖以下内容。
 
-Apple 各端当前未启用该稳定 TUN 入口。Linux 和 Windows 原生流复用关闭逻辑，取消函数为空操作。
-以上为代码路径分析，回归进度见[验证摘要](../verification/harmony-checkpoint.md)。后续提交见[交付路线](harmony-roadmap.md)。
+- 在宿主机上编译[接口契约](../../core/libbox/harmony_contract_test.go)，检查网络事实、套接字保护、TUN 打开回调、配置准备、会话启停、流量统计和恢复接口，以及 Profile 解析、校验、连接计划和手动场景提案。
+- 向 gVisor 补丁中的探测函数注入模拟的 `Fstat` 结果，验证标记、错误处理和套接字识别。
+- 运行选定的 libbox 测试，覆盖 Android 场景切换、共享数据入口和 TUN 描述符所有权。随后以 `CGO_ENABLED=0` 交叉编译 `android/arm64` 的 `core/libbox`。
+
+场景切换契约覆盖候选就绪、提交、中止和旧连接退役。鸿蒙专用的候选准备、系统 MTU 的传递、真机权限和完整流量路径由客户端验收。检查不编译鸿蒙桥接层、OHOS 动态库或 HAP。
+
+## 共享入口的行为
+
+[#171](https://github.com/xindong/XDial/pull/171) 已合入 main。共享核心检查复用其回归测试。
+
+- **场景切换**　候选的 TUN 设置必须与已建立的入口一致。MTU 不一致时拒绝候选，原连接继续运行。
+- **停止与退役**　sing-tun 关闭连接时唤醒未完成的 TCP 握手，避免等待对端的最终 ACK。测试覆盖直接停止、切换后停止和退役旧连接。

@@ -121,6 +121,8 @@ jobs:
         run: |
           GOWORK="$PWD/build/patched-go/xdial.work" GOFLAGS= go test -count=1 -timeout 120s \
             -tags with_gvisor,with_utls,xdial_omit_tailssh,xdial_wintun_engine -run 'TestWintunPacket' -v ./core/libbox/
+      - name: HarmonyOS shared core contract
+        run: make test-harmony-core
       - name: package size report contract tests
         run: python3 -m unittest discover -s scripts/tests -p test_package_size.py -v
       - name: PR review automation contract tests
