@@ -2029,6 +2029,22 @@ def fetch_commit_changed_files(
             f"repos/{repo}/compare/{quote(base_sha, safe='')}...{quote(head_sha, safe='')}",
         ]
     )
+    entries, truncated = parse_compare_files(raw, expected_count=expected_count)
+    return extract_changed_paths(entries), truncated
+
+
+def fetch_commit_changed_entries(
+    repo: str, *, base_sha: str, head_sha: str, expected_count: int | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Like fetch_commit_changed_files, but keep each file's status and patch."""
+    if not base_sha or not head_sha:
+        return [], True
+    raw = run_gh(["api", "--hostname", "github.com",
+                  f"repos/{repo}/compare/{quote(base_sha, safe='')}...{quote(head_sha, safe='')}"])
+    return parse_compare_files(raw, expected_count=expected_count)
+
+
+def parse_compare_files(raw: str, *, expected_count: int | None) -> tuple[list[dict[str, Any]], bool]:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         return [], True
@@ -2045,7 +2061,7 @@ def fetch_commit_changed_files(
             item.get("status") == "renamed" and not str(item.get("previous_filename") or "").strip()
         ) for item in entries)
     )
-    return extract_changed_paths(entries), truncated
+    return entries, truncated
 
 
 def fetch_base_behind_by(repo: str, *, base_sha: str, head_sha: str) -> int | None:
@@ -2317,11 +2333,42 @@ def sync_pr_labels(
     return {"added": to_add, "removed": to_remove}
 
 
+# The main CI workflow is reviewed on its actual diff. Its patch must stay clear
+# of the surfaces below; release, preview and composite-action files still veto.
+REVIEWABLE_WORKFLOW = ".github/workflows/ci.yml"
+SENSITIVE_WORKFLOW_LINE_RE = re.compile(
+    r"^\s*(?:-\s*)?(?:on|permissions|uses|runs-on|environment|concurrency|continue-on-error"
+    r"|container|services|secrets|workflow_call|workflow_run|workflow_dispatch|pull_request_target"
+    r"|schedule|push|pull_request|branches|branches-ignore|paths|paths-ignore|id-token)\s*:"
+    r"|secrets\.|github\.token|GITHUB_TOKEN|ACTIONS_\w*TOKEN|ACTIONS_ID_TOKEN|id-token"
+    r"|pull_request_target|workflow_run|self-hosted",
+    re.IGNORECASE,
+)
+
+
+def workflow_patch_requires_manual_review(entry: dict[str, Any]) -> bool:
+    """Veto CI workflow edits that touch triggers, permissions, secrets, actions or runners."""
+    if entry.get("status") != "modified" or entry.get("previous_filename"):
+        return True
+    patch = entry.get("patch")
+    if not isinstance(patch, str) or not patch.strip():
+        return True
+    for line in patch.splitlines():
+        if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
+            continue
+        if SENSITIVE_WORKFLOW_LINE_RE.search(line[1:]):
+            return True
+    return False
+
+
 def requires_manual_review(path: str) -> bool:
     # A path can veto automatic approval, never establish that the diff is safe.
     # Only governance, workflow, signing/privilege and release surfaces veto here.
     # Core networking, dependency patches and build/test scripts are reviewed on
-    # their actual behavior and may merge automatically.
+    # their actual behavior and may merge automatically. The main CI workflow is
+    # checked by workflow_patch_requires_manual_review instead, by exact path only.
+    if path == REVIEWABLE_WORKFLOW:
+        return False
     path = path.strip().replace("\\", "/").lower()
     while path.startswith("./"):
         path = path[2:]
@@ -2350,6 +2397,16 @@ def check_auto_review_scope(repo: str, pr: dict[str, Any]) -> None:
     )
     if truncated or not paths or any(requires_manual_review(path) for path in paths):
         raise CommandError("sensitive or incomplete changes require maintainer review")
+    if REVIEWABLE_WORKFLOW not in paths:
+        return
+    entries, truncated = fetch_commit_changed_entries(
+        repo, base_sha=pr.get("baseRefOid") or "", head_sha=pr["headRefOid"], expected_count=count,
+    )
+    workflow = [entry for entry in entries
+                if REVIEWABLE_WORKFLOW in (entry.get("filename"), entry.get("previous_filename"))]
+    if (truncated or extract_changed_paths(entries) != paths or len(workflow) != 1
+            or workflow_patch_requires_manual_review(workflow[0])):
+        raise CommandError("CI workflow change touches triggers, permissions, secrets, actions or runners")
 
 
 def live_branch_checks(repo: str, pr: dict[str, Any]) -> dict[str, Any]:

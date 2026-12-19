@@ -346,6 +346,45 @@ class AlignedReviewTests(TestCase):
             ), self.assertRaises(scan.CommandError):
                 scan.check_auto_review_scope("xindong/XDial", pr)
 
+    def test_main_ci_workflow_is_reviewed_on_its_patch(self):
+        self.assertFalse(scan.requires_manual_review(".github/workflows/ci.yml"))
+        for path in (".github/workflows/release.yml", ".github/workflows/windows-preview.yml",
+                     ".github/actions/package-size/action.yml", ".github/workflows/CI.yml"):
+            self.assertTrue(scan.requires_manual_review(path), path)
+
+        def scope(entry):
+            pr = _make_pr()
+            pr["changedFiles"] = 2
+            files = [{"filename": "Makefile", "status": "modified"},
+                     dict({"filename": ".github/workflows/ci.yml"}, **entry)]
+            with mock.patch.object(scan, "run_gh", return_value=json.dumps({"status": "ahead", "files": files})):
+                scan.check_auto_review_scope("xindong/XDial", pr)
+
+        step = ("@@ -121,6 +121,8 @@ jobs:\n"
+                "           go test ./core/libbox/\n"
+                "+      - name: HarmonyOS shared core contract\n"
+                "+        run: make test-harmony-core\n"
+                "       - name: package size report contract tests\n"
+                "         permissions: unchanged context is not part of the change\n")
+        scope({"status": "modified", "patch": step})
+        scope({"status": "modified", "patch": "@@ -1 +1 @@\n-        run: go test ./a\n+        run: go test ./b\n"})
+        for line in ("+permissions:", "+    permissions:", "+  contents: write", "-      id-token: write",
+                     "+      - uses: someone/action@v1", "+        uses: actions/cache@v5",
+                     "+        run: echo ${{ secrets.TOKEN }}", "+        env:\n+          T: ${{ github.token }}",
+                     "+  pull_request_target:", "+on:", "+    branches: [main]", "+    runs-on: [self-hosted]",
+                     "+        continue-on-error: true", "+    environment: release",
+                     "+        run: echo $GITHUB_TOKEN"):
+            entry = {"status": "modified", "patch": "@@ -1 +1 @@\n" + line + "\n"}
+            if line.startswith("+  contents: write"):
+                entry["patch"] += "+permissions:\n"
+            with self.subTest(line=line), self.assertRaises(scan.CommandError):
+                scope(entry)
+        for entry in ({"status": "modified"}, {"status": "modified", "patch": ""},
+                      {"status": "added", "patch": step}, {"status": "removed", "patch": step},
+                      {"status": "renamed", "previous_filename": ".github/workflows/old.yml", "patch": step}):
+            with self.subTest(entry=entry), self.assertRaises(scan.CommandError):
+                scope(entry)
+
     def test_aligned_does_not_override_handoff_veto_or_live_gates(self):
         wait = f"<!-- xdial-review head={SHA_A} base=main kind=product verdict=needs_maintainer -->"
         final = f"<!-- xdial-review head={SHA_A} base=main kind=aligned verdict=pass -->"
