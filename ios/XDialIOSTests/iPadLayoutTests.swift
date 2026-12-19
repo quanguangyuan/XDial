@@ -106,7 +106,10 @@ final class iPadLayoutTests: XCTestCase {
     }
 
     func testBuiltAppBundleDeclaresUniversalDeviceFamilyAndIPadOrientations() throws {
-        let info = Bundle.main.infoDictionary ?? [:]
+        // Bundle.infoDictionary resolves device-specific variants on the host.
+        // Inspect the actual built product so the iPad keys are visible on iPhone too.
+        let data = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("Info.plist"))
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         let families = info["UIDeviceFamily"] as? [Int]
         XCTAssertEqual(families, [1, 2])
 

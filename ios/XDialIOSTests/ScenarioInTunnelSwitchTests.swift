@@ -314,9 +314,32 @@ final class ScenarioAutoSwitchRuleTests: XCTestCase {
         XCTAssertFalse(ScenarioSwitchCatalog(policy: policy, entries: full, deferredStarts: ["more": Data()]).isValid)
     }
 
+    func testSurveyOnlyRetainsReadyIDsAndSkipsColdStartEntries() {
+        let policy = ScenarioAutoPolicy(enabled: true, wifiRules: [], regionScenarios: [:], scenarioIDs: ["ready", "deferred"])
+        let catalog = ScenarioSwitchCatalog(policy: policy, entries: ["ready": Data([1])],
+                                            deferredStarts: ["deferred": Data([2])])
+        XCTAssertEqual(catalog.survey.readyIDs, ["ready"])
+        XCTAssertEqual(catalog.survey.revision, catalog.revision)
+        XCTAssertEqual(catalog.survey.policy, policy)
+    }
+
+    func testChangedPathShortCircuitsSlowValidationAndIsRecheckedAfterIt() {
+        let stale = ScenarioSwitchValidation(pathIsCurrent: { false }, rulesAreCurrent: {
+            XCTFail("stale path must not trigger another Keychain and SSID read")
+            return true
+        })
+        XCTAssertFalse(stale.isCurrent())
+        let cancelled = Progress(totalUnitCount: 1)
+        let changedDuringLookup = ScenarioSwitchValidation(pathIsCurrent: { !cancelled.isCancelled }, rulesAreCurrent: {
+            cancelled.cancel()
+            return true
+        })
+        XCTAssertFalse(changedDuringLookup.isCurrent())
+    }
+
     func testSwitchVerificationSkipsDirectWhileKeepingNonDirectLines() {
         XCTAssertEqual(
-            ScenarioSwitchVerificationPolicy.requiredProbeTags(from: ["vpn", "direct", "proxy-hk"]),
+            ScenarioSwitchVerificationPolicy.requiredProbeTags(from: ["vpn", "direct", "proxy-hk", "vpn"]),
             ["vpn", "proxy-hk"]
         )
         XCTAssertEqual(

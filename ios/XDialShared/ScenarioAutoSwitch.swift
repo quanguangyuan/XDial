@@ -62,7 +62,19 @@ enum ScenarioSwitchNetworkTransaction {
 /// after commit.
 enum ScenarioSwitchVerificationPolicy {
     static func requiredProbeTags(from tags: [String]) -> [String] {
-        tags.filter { $0 != "direct" }
+        var seen = Set<String>()
+        return tags.filter { $0 != "direct" && seen.insert($0).inserted }
+    }
+}
+
+/// Path checks between probes are local. Recheck the full policy, Wi-Fi and
+/// catalog only at decision and commit boundaries, away from the path monitor.
+struct ScenarioSwitchValidation: Sendable {
+    let pathIsCurrent: @Sendable () -> Bool
+    let rulesAreCurrent: @Sendable () -> Bool
+
+    func isCurrent() -> Bool {
+        pathIsCurrent() && rulesAreCurrent() && pathIsCurrent()
     }
 }
 
@@ -511,6 +523,18 @@ struct ScenarioSwitchCatalog: Codable, Equatable, Sendable {
         self.deferredStarts = deferredStarts.isEmpty ? nil : deferredStarts
     }
 
+    /// A survey can outlive a network lookup and an entire staged switch.
+    /// Keep only the IDs eligible for a live switch, never the credential blobs.
+    struct Survey: Sendable {
+        let revision: String
+        let policy: ScenarioAutoPolicy
+        let readyIDs: Set<String>
+    }
+
+    var survey: Survey {
+        Survey(revision: revision, policy: policy, readyIDs: Set(entries.keys))
+    }
+
     func coldStartEntry(for scenarioID: String) -> Data? {
         entries[scenarioID] ?? deferredStarts?[scenarioID]
     }
@@ -537,6 +561,13 @@ enum ScenarioSwitchCatalogStore {
     private static let infoKey = "XDialSharedKeychainAccessGroup"
     private static let service = "com.kafeifei.xdial.on-demand"
     private static let account = "scenario-catalog-v1"
+
+    static func loadSurvey() -> ScenarioSwitchCatalog.Survey? {
+        autoreleasepool {
+            guard case .available(let catalog) = load() else { return nil }
+            return catalog.survey
+        }
+    }
 
     static func load(bundle: Bundle = .main) -> LoadResult {
         guard let accessGroup = accessGroup(bundle: bundle) else {

@@ -1,3 +1,4 @@
+import NetworkExtension
 import XCTest
 @testable import XDial
 
@@ -14,6 +15,54 @@ final class ConnectionTimelineTests: XCTestCase {
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
         super.tearDown()
+    }
+
+    func testLateDisconnectErrorStaysWithTheEndedSessionAndIsRedacted() throws {
+        let tunnel = ConnectionTimelineStore(directory: directory, writer: .tunnel)
+        let app = ConnectionTimelineStore(directory: directory, writer: .app)
+        tunnel.append(session: "old", source: .tunnel, stage: "tunnel.engine_started", at: 1000)
+        tunnel.beginSession("new", markActive: true)
+        let failure = NSError(domain: NEVPNConnectionErrorDomain, code: NEVPNConnectionError.pluginFailed.rawValue,
+                              userInfo: [NSLocalizedDescriptionKey: "gateway.example secret"])
+        let detail = TunnelManager.disconnectErrorDetail(failure)
+        XCTAssertEqual(detail, "NEVPNConnection code=\(failure.code) plugin-failed")
+        XCTAssertEqual(TunnelManager.disconnectErrorDetail(NSError(domain: "gateway.example", code: -8)), "other code=-8")
+        XCTAssertEqual(TunnelManager.disconnectErrorDetail(nil), "none")
+        app.recordDisconnectError(detail, at: 2000)
+        let file = app.snapshot()
+        XCTAssertEqual(file.activeSessionID, "new")
+        XCTAssertEqual(file.sessions.first?.systemDisconnect?.detail, detail)
+        XCTAssertNil(file.sessions.last?.systemDisconnect)
+        let report = try XCTUnwrap(ConnectionTimelineReport.reconnectSummary(file, isChinese: true))
+        XCTAssertTrue(report.contains("系统断开错误 " + detail), report)
+        XCTAssertFalse(report.contains("停止原因未知"), report)
+        XCTAssertFalse(report.contains("gateway"), report)
+    }
+
+    func testFootprintSurvivesCoalescingAndNilSystemErrorDoesNotInventAReason() throws {
+        let tunnel = ConnectionTimelineStore(directory: directory, writer: .tunnel)
+        let app = ConnectionTimelineStore(directory: directory, writer: .app)
+        for t in [1000, 2000] {
+            tunnel.append(session: "old", source: .tunnel, stage: "tunnel.scenario_decision",
+                          detail: "pick=current", at: Int64(t),
+                          footprint: .init(currentKiB: UInt64(t) * 1024 / 100, peakKiB: 48 * 1024))
+        }
+        tunnel.endActiveSession("old")
+        app.recordDisconnectError("none", at: 3000)
+        let file = app.snapshot()
+        XCTAssertEqual(file.sessions.first?.events.first?.occurrences, 2)
+        let report = try XCTUnwrap(ConnectionTimelineReport.reconnectSummary(file, isChinese: true))
+        XCTAssertTrue(report.contains("隧道内存 20.0 MiB · 进程峰值 48.0 MiB"), report)
+        XCTAssertTrue(report.contains("停止原因未知"), report)
+        XCTAssertFalse(report.contains("系统断开错误"), report)
+        XCTAssertEqual(ConnectionTimeline.failureKeywords("自动判断已失效"), "decision-stale")
+    }
+
+    func testCachedEngineCountersAreDated() throws {
+        let summary = try XCTUnwrap(TunnelDiagnosticFormatter.summary([
+            "stage": "scenario_switch_failed", "engine": ["stack": "gvisor"], "engine_cached_at": 1_000.0,
+        ]))
+        XCTAssertTrue(summary.contains("engine_cached_at="))
     }
 
     func testAppAndTunnelWritersShareOneSessionAndActiveMarker() {
@@ -551,6 +600,10 @@ final class ConnectionTimelineTests: XCTestCase {
         XCTAssertEqual(health?.timelineStage, "line_health")
         XCTAssertEqual(health?.timelineResult, .failed)
         XCTAssertEqual(health?.timelineDetail, "anyconnect dns-timeout unavailable")
+        let probes = TunnelEngineStatusEvent.parse(
+            #"{"status":"line_health","health":"unavailable","reason":"dns-timeout","direct_probe":"ok","tunnel_probe":"internal.example","dns_probe":"timeout"}"#
+        )
+        XCTAssertEqual(probes?.timelineDetail, "anyconnect dns-timeout unavailable direct=ok dns=timeout")
         XCTAssertNil(TunnelEngineStatusEvent.parse(
             #"{"status":"line_health","health":"ok","reason":"internal.example"}"#
         ))

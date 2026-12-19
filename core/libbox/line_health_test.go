@@ -226,6 +226,62 @@ func TestLineHealthDirectFallbackSharesRealBudget(t *testing.T) {
 	}
 }
 
+func TestLineHealthDNSBackoffKeepsTransportRecoveryAvailable(t *testing.T) {
+	line := &anyConnectLineRuntime{dns: &enterpriseResolver{}}
+	ctx := t.Context()
+	h := &line.health
+	h.ctx = ctx
+	dnsOnly := lineProof{dns: errMobileDNSTimeout}
+	brokenTransport := lineProof{vpn: context.DeadlineExceeded, dns: errMobileDNSTimeout}
+	now := time.Now()
+	for _, delay := range []time.Duration{2, 4, 5, 5} {
+		h.noteDNSRepairFailure(now)
+		if h.dnsRetryAfter.Sub(now) != delay*time.Minute {
+			t.Fatalf("unexpected DNS delay %v", h.dnsRetryAfter.Sub(now))
+		}
+		if line.setHealth(ctx, line.dns, "unavailable", &dnsOnly) || h.state != "unavailable" {
+			t.Fatal("repeated a DNS-only repair or hid the failed verdict")
+		}
+		if !line.setHealth(ctx, line.dns, "unavailable", &brokenTransport) {
+			t.Fatal("DNS backoff suppressed transport recovery")
+		}
+		now = h.dnsRetryAfter
+	}
+	h.dnsRetryAfter = time.Now().Add(-time.Second)
+	if !line.setHealth(ctx, line.dns, "unavailable", &dnsOnly) {
+		t.Fatal("expired cooldown prevented recovery")
+	}
+	h.noteDNSRepairFailure(now)
+	if !line.setHealth(ctx, line.dns, "", &lineProof{}) || !h.dnsRetryAfter.IsZero() || h.dnsRetryDelay != 0 {
+		t.Fatal("healthy probe did not clear DNS backoff")
+	}
+	h.noteDNSRepairFailure(now)
+	h.sample(now, time.Millisecond, nil)
+	if h.dnsRetryAfter.IsZero() {
+		t.Fatal("one response prematurely cleared the cooldown")
+	}
+	h.sample(now.Add(time.Second), time.Millisecond, nil)
+	if !h.dnsRetryAfter.IsZero() || h.dnsRetryDelay != 0 {
+		t.Fatal("two business DNS successes did not reset the backoff")
+	}
+}
+
+func TestLineHealthPublishesOnlyClassifiedProbeResults(t *testing.T) {
+	cb := &gateTestCallback{}
+	l := New(cb)
+	line := &anyConnectLineRuntime{}
+	ctx := t.Context()
+	line.health.ctx, line.health.state = ctx, "unavailable"
+	l.running, l.anyConnectLine = true, line
+	l.publishHealth(ctx, line, "dns-timeout", true, &lineProof{
+		vpn: errors.New("internal.example 192.0.2.1"), dns: errMobileDNSTimeout,
+	})
+	if !cb.has("direct_probe\":\"ok") || !cb.has("tunnel_probe\":\"failed") || !cb.has("dns_probe\":\"timeout") ||
+		cb.has("internal.example") || cb.has("192.0.2.1") {
+		t.Fatalf("unsafe or incomplete probe results: %v", cb.status)
+	}
+}
+
 func TestLineHealthRecoversOnlyActiveLine(t *testing.T) {
 	client := &reconnectingSwitchVPNClient{}
 	l := newReconnectingSwitchTestLibbox(t, "line-runtime-v1:health", client)
@@ -281,7 +337,11 @@ func TestLineHealthRecoversOnlyActiveLine(t *testing.T) {
 	}
 	line.mu.RLock()
 	r, ctx := line.dns, line.health.ctx
+	retryDelay := line.health.dnsRetryDelay
 	line.mu.RUnlock()
+	if retryDelay != 2*time.Minute {
+		t.Fatalf("DNS still failed after a fresh handshake, backoff=%s", retryDelay)
+	}
 	if l.beginHealthRecovery(ctx, line, r, 0, "dns-timeout", time.Now()) != nil {
 		t.Fatal("cooldown ignored")
 	}
@@ -303,6 +363,9 @@ func TestLineHealthNetworkReplacement(t *testing.T) {
 	line := l.anyConnectLine
 	r, ctx := line.dns, line.health.ctx
 	line.observeDNS(r, time.Second, errMobileDNSTimeout)
+	line.mu.Lock()
+	line.health.noteDNSRepairFailure(time.Now())
+	line.mu.Unlock()
 	l.SetDefaultInterface("test0", 1)
 	if ctx.Err() != nil || line.dns != r {
 		t.Fatal("identical interface restarted check")
@@ -310,6 +373,12 @@ func TestLineHealthNetworkReplacement(t *testing.T) {
 	l.SetDefaultInterface("test1", 2)
 	if ctx.Err() == nil || line.dns == r || line.healthSnapshot().Minute.Queries != 0 {
 		t.Fatal("carried old network evidence")
+	}
+	line.mu.RLock()
+	stillDeferred := !line.health.dnsRetryAfter.IsZero()
+	line.mu.RUnlock()
+	if stillDeferred {
+		t.Fatal("carried a DNS-only cooldown onto the new network")
 	}
 	if l.beginHealthRecovery(ctx, line, r, 0, "network-change", time.Now()) != nil {
 		t.Fatal("stale recovery")

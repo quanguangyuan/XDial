@@ -16,6 +16,21 @@ import (
 // A valid DNS response (including NXDOMAIN) is proof of resolver reachability.
 type lineProof struct{ direct, vpn, dns error }
 
+func (p lineProof) onlyDNSTimedOut() bool {
+	return p.direct == nil && p.vpn == nil && isDiagnosticTimeoutError(p.dns)
+}
+
+func probeResult(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case isDiagnosticTimeoutError(err):
+		return "timeout"
+	default:
+		return "failed"
+	}
+}
+
 func (p lineProof) verdict(passive bool) string {
 	if p.dns == nil && p.vpn == nil {
 		return ""
@@ -87,7 +102,8 @@ func (l *Libbox) healthProof(ctx context.Context, r *enterpriseResolver) linePro
 }
 
 func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *enterpriseResolver, reason string) {
-	defer l.finishHealthCheck(ctx, line, reason)
+	var proof *lineProof
+	defer func() { l.publishHealth(ctx, line, reason, true, proof) }()
 	// Coalesce interface churn. A later binding cancels the old batch.
 	if reason == "network-change" && !waitHealth(ctx, 500*time.Millisecond) {
 		return
@@ -101,10 +117,11 @@ func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *
 		// A closed gate (sleep, no usable Underlay) only postpones the check.
 		// Resume it when the host reports the network usable again.
 		if !l.recoveryGate.openSince(gate) {
-			if !line.setHealth(ctx, r, "waiting") {
+			proof = nil
+			if !line.setHealth(ctx, r, "waiting", nil) {
 				return
 			}
-			l.publishHealth(ctx, line, reason, false)
+			l.publishHealth(ctx, line, reason, false, proof)
 			var err error
 			if gate, err = l.recoveryGate.awaitOpen(ctx, nil); err != nil {
 				return
@@ -112,12 +129,14 @@ func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *
 			attempt = -1
 			continue
 		}
-		state := l.healthProof(ctx, r).verdict(reason == "dns-timeout")
-		if !line.setHealth(ctx, r, state) || state == "" || state == "slow" {
+		result := l.healthProof(ctx, r)
+		proof = &result
+		state := result.verdict(reason == "dns-timeout")
+		if !line.setHealth(ctx, r, state, proof) || state == "" || state == "slow" {
 			return
 		}
 		if state == "waiting" {
-			l.publishHealth(ctx, line, reason, false)
+			l.publishHealth(ctx, line, reason, false, proof)
 			// Direct is down too: keep re-checking (slower after the first
 			// pause) until the network returns or a new binding cancels us.
 			delay := 5 * time.Second
@@ -150,10 +169,13 @@ func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *
 	current := line.dns
 	line.mu.RUnlock()
 	state := "unavailable"
+	proof = nil
 	if !l.recoveryGate.state().open {
 		state = "waiting"
 	} else if work.err == nil && current != nil && ctx.Err() == nil {
-		state = l.healthProof(ctx, current).verdict(true)
+		result := l.healthProof(ctx, current)
+		proof = &result
+		state = result.verdict(true)
 	}
 	line.mu.Lock()
 	defer line.mu.Unlock()
@@ -166,7 +188,13 @@ func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *
 	}
 	h.state = state
 	h.recoveryMS = time.Since(start).Milliseconds()
-	h.nextRecovery = time.Now().Add(time.Minute)
+	now := time.Now()
+	h.nextRecovery = now.Add(time.Minute)
+	if state == "unavailable" && proof != nil && proof.onlyDNSTimedOut() {
+		h.noteDNSRepairFailure(now)
+	} else if state == "" {
+		h.resetDNSBackoff()
+	}
 	h.result = "failed"
 	if state == "" {
 		h.result = "ok"
@@ -174,16 +202,10 @@ func (l *Libbox) checkLine(ctx context.Context, line *anyConnectLineRuntime, r *
 	}
 }
 
-// Publish a check independently of line_connected (protocol handshake).
-// Callbacks may reenter Stop or Diagnostics, so release all locks first.
-func (l *Libbox) finishHealthCheck(ctx context.Context, line *anyConnectLineRuntime, reason string) {
-	l.publishHealth(ctx, line, reason, true)
-}
-
 // publishHealth reports the current state. A check that stays parked (waiting
 // for the network) publishes without finishing, so observers see "waiting"
 // while the check is still alive.
-func (l *Libbox) publishHealth(ctx context.Context, line *anyConnectLineRuntime, reason string, finish bool) {
+func (l *Libbox) publishHealth(ctx context.Context, line *anyConnectLineRuntime, reason string, finish bool, proof *lineProof) {
 	l.mu.Lock()
 	line.mu.Lock()
 	h := &line.health
@@ -205,10 +227,16 @@ func (l *Libbox) publishHealth(ctx context.Context, line *anyConnectLineRuntime,
 	if state == "" {
 		state = "ok"
 	}
-	payload, _ := json.Marshal(map[string]any{
+	event := map[string]any{
 		"status": "line_health", "line_type": "vpn", "health": state, "reason": reason,
 		"attempt": 0, "max_attempts": maxAnyConnectReconnectAttempts,
-	})
+	}
+	if proof != nil {
+		event["direct_probe"] = probeResult(proof.direct)
+		event["tunnel_probe"] = probeResult(proof.vpn)
+		event["dns_probe"] = probeResult(proof.dns)
+	}
+	payload, _ := json.Marshal(event)
 	cb.OnStatusChanged(string(payload))
 }
 
@@ -221,7 +249,9 @@ func waitHealth(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (line *anyConnectLineRuntime) setHealth(ctx context.Context, r *enterpriseResolver, state string) bool {
+// setHealth reports whether this check may continue to the next probe or repair.
+// A DNS-only cooldown leaves the failed verdict visible to the UI.
+func (line *anyConnectLineRuntime) setHealth(ctx context.Context, r *enterpriseResolver, state string, proof *lineProof) bool {
 	line.mu.Lock()
 	defer line.mu.Unlock()
 	h := &line.health
@@ -235,8 +265,9 @@ func (line *anyConnectLineRuntime) setHealth(ctx context.Context, r *enterpriseR
 	h.state = state
 	if state == "" {
 		h.failures = 0
+		h.resetDNSBackoff()
 	}
-	return true
+	return proof == nil || !proof.onlyDNSTimedOut() || !time.Now().Before(h.dnsRetryAfter)
 }
 
 // Commit the repair decision under the same locks as switch publication

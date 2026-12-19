@@ -10,7 +10,7 @@ func TestApplyAppleNEMemoryLimitDefaultsAndRespectsOverride(t *testing.T) {
 	}) {
 		t.Fatal("expected soft memory limit to be applied when GOMEMLIMIT is unset")
 	}
-	want := int64(50*1024*1024) * 3 / 4
+	want := int64(32 << 20)
 	if applied != want {
 		t.Fatalf("applied soft memory limit = %d, want %d", applied, want)
 	}

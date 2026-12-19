@@ -1,3 +1,4 @@
+import Darwin
 import NetworkExtension
 import Network
 @preconcurrency import Libbox
@@ -170,7 +171,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var defaultInterfaceIndex = -1
     private var diagnosticSensitiveValues: [String] = []
     /// 最近一次采集到的脱敏引擎诊断 JSON，断开后仍随持久化快照保留。
-    private var lastEngineDiagnosticsJSON: String?
+    private var lastEngineDiagnostics: (json: String, sampledAt: TimeInterval)?
     /// 最近一次发布给引擎的 Underlay（接口快照与默认接口），场景切换准备候选时使用。
     private var latestUnderlay: UnderlaySnapshot?
     private let diagnosticLock = NSLock()
@@ -619,6 +620,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 _ = completion.finish()
             }
         }
+        // 先把系统给出的原因落盘。读取最后的引擎统计也可能卡住并耗尽停止宽限期。
+        recordTimeline("stop_reason", detail: Self.stopDetail(reason))
+        timeline?.flush()
         // 在摘除引擎前抓最后一份脱敏运行统计（仅计数与接口类型，不含域名/IP），
         // 避免用户先断开再导出「XDial 诊断」时丢失关键运行期证据。
         if let stats = captureFinalEngineDiagnostics() {
@@ -638,7 +642,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 #if os(iOS)
                 self?.clearRunningScenario()
                 #endif
-                self?.recordTimeline("stop_reason", detail: Self.stopDetail(reason))
                 if reason == .appUpdate, wasRunning {
                     AppUpdateRecoveryMarker.recordInterrupted(
                         defaults: UserDefaults(suiteName: Self.appGroupID)
@@ -1574,7 +1577,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 #endif
                 return bundle
             case .missing:
-                recordTimeline("start_envelope_missing", result: .failed)
+                recordTimeline("start_envelope_missing")
             case .unavailable(let status):
                 recordTimeline("start_envelope_unavailable", result: .failed, detail: "keychain=\(status)")
                 // 两份启动包访问级别相同，钥匙串暂时读不了时另一份也读不了。
@@ -1800,7 +1803,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         defaultInterfaceName = ""
         defaultInterfaceIndex = -1
         diagnosticSensitiveValues = []
-        lastEngineDiagnosticsJSON = nil
+        lastEngineDiagnostics = nil
         diagnosticLock.unlock()
     }
 
@@ -1850,6 +1853,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     /// Appends one extension event to the shared connection timeline.
+    /// No polling. The kernel peak includes short-lived allocations between events,
+    /// including an overlap of the old and candidate scenario engines.
+    private static func footprint(for stage: String) -> ConnectionTimeline.Footprint? {
+        guard stage == "engine_started" || stage == "stop_reason" || stage == "runtime_disconnected"
+                || stage == "scenario_decision" || stage.hasPrefix("scenario_switch_")
+                || stage == "line_health" || stage == "line_reconnecting" || stage == "line_connected"
+        else { return nil }
+        var info = task_vm_info_data_t()
+        let capacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        var count = mach_msg_type_number_t(capacity)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS, info.ledger_phys_footprint_peak > 0 else { return nil }
+        return .init(currentKiB: info.phys_footprint / 1024, peakKiB: UInt64(info.ledger_phys_footprint_peak) / 1024)
+    }
+
     private func recordTimeline(
         _ stage: String,
         result: ConnectionTimeline.Result? = nil,
@@ -1862,7 +1884,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         guard !sessionID.isEmpty else { return }
         timeline?.append(
             session: sessionID, source: .tunnel, stage: "tunnel." + stage, result: result,
-            ms: ms, detail: detail)
+            ms: ms, detail: detail, footprint: Self.footprint(for: stage))
     }
 
     private func recordDiagnostic(_ stage: String, detail: String? = nil) {
@@ -1924,17 +1946,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             if let sanitizedData = try? JSONSerialization.data(withJSONObject: sanitized),
                let sanitizedText = String(data: sanitizedData, encoding: .utf8) {
                 diagnosticLock.lock()
-                lastEngineDiagnosticsJSON = sanitizedText
+                lastEngineDiagnostics = (sanitizedText, Date().timeIntervalSince1970)
                 diagnosticLock.unlock()
             }
         } else {
             diagnosticLock.lock()
-            let cachedJSON = lastEngineDiagnosticsJSON
+            let sample = lastEngineDiagnostics
             diagnosticLock.unlock()
-            if let cachedJSON,
-               let data = cachedJSON.data(using: .utf8),
+            if let sample,
+               let data = sample.json.data(using: .utf8),
                let cached = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 snapshot["engine"] = cached
+                snapshot["engine_cached_at"] = sample.sampledAt
             }
         }
         return snapshot
@@ -1950,7 +1973,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         if let sanitizedData = try? JSONSerialization.data(withJSONObject: sanitized),
            let sanitizedText = String(data: sanitizedData, encoding: .utf8) {
             diagnosticLock.lock()
-            lastEngineDiagnosticsJSON = sanitizedText
+            lastEngineDiagnostics = (sanitizedText, Date().timeIntervalSince1970)
             diagnosticLock.unlock()
         }
         let fallbackName = captureDiagnosticState().defaultInterfaceName
@@ -1971,7 +1994,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         if let sanitizedData = try? JSONSerialization.data(withJSONObject: sanitized),
            let sanitizedText = String(data: sanitizedData, encoding: .utf8) {
             diagnosticLock.lock()
-            lastEngineDiagnosticsJSON = sanitizedText
+            lastEngineDiagnostics = (sanitizedText, Date().timeIntervalSince1970)
             diagnosticLock.unlock()
         }
         let fallbackName = captureDiagnosticState().defaultInterfaceName
@@ -2331,7 +2354,7 @@ extension PacketTunnelProvider {
         reapply: Bool = false,
         deadline: ScenarioSwitchDeadline = ScenarioSwitchDeadline(),
         decisionContext: ScenarioSurveyContext? = nil,
-        automaticValidation: (@Sendable () -> Bool)? = nil,
+        automaticValidation: ScenarioSwitchValidation? = nil,
         completion: @escaping @Sendable (Result<TunnelScenarioState, Error>) -> Void
     ) {
         lifecycleLock.lock()
@@ -2470,12 +2493,15 @@ extension PacketTunnelProvider {
         expectedRevision: String?,
         generation: UInt64,
         deadline: ScenarioSwitchDeadline,
-        automaticValidation: (@Sendable () -> Bool)?
+        automaticValidation: ScenarioSwitchValidation?
     ) -> Result<ScenarioSwitchOutcome, Error> {
         dispatchPrecondition(condition: .onQueue(engineOperationQueue))
         do { _ = try deadline.probeTimeoutMS() } catch { return .failure(error) }
         guard let engine = engine(for: generation), phase(for: generation) == .running else {
             return .failure(scenarioError("连接已结束"))
+        }
+        guard automaticValidation?.pathIsCurrent() != false else {
+            return .failure(scenarioError("自动判断已失效"))
         }
         let target: StartBundle
         switch catalogBundle(for: scenarioID, expectedRevision: expectedRevision) {
@@ -2498,7 +2524,7 @@ extension PacketTunnelProvider {
             }
             targetRemote = address
         }
-        guard automaticValidation?() != false else {
+        guard automaticValidation?.isCurrent() != false else {
             return .failure(scenarioError("自动判断已失效"))
         }
         let remoteChanges = targetRemote != sourceRemote
@@ -2577,7 +2603,14 @@ extension PacketTunnelProvider {
 
     /// Both switching paths use the same complete acceptance plan. Engine startup alone
     /// does not prove Tailscale authentication or an outbound's reachability.
-    private func verifyScenarioLines(_ engine: LibboxLibbox, bundle: StartBundle, prepared: Bool, deadline: ScenarioSwitchDeadline) throws {
+    private func verifyScenarioLines(
+        _ engine: LibboxLibbox, bundle: StartBundle, prepared: Bool,
+        deadline: ScenarioSwitchDeadline, automaticValidation: ScenarioSwitchValidation?
+    ) throws {
+        func checkPath() throws {
+            guard automaticValidation?.pathIsCurrent() != false else { throw scenarioError("自动判断已失效") }
+        }
+        try checkPath()
         guard let data = bundle.acceptancePlanJSON.data(using: .utf8),
               let plan = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let targets = plan["targets"] as? [[String: Any]], !targets.isEmpty else {
@@ -2600,11 +2633,13 @@ extension PacketTunnelProvider {
             targetTags.append(tag)
         }
         for tag in ScenarioSwitchVerificationPolicy.requiredProbeTags(from: targetTags) {
+            try checkPath()
             let timeoutMS = try deadline.probeTimeoutMS()
             var error: NSError?
             let address = prepared
                 ? engine.probePreparedSwitchOutboundIP(tag, timeoutMS: timeoutMS, error: &error)
                 : engine.probeOutboundIP(tag, timeoutMS: timeoutMS, error: &error)
+            try checkPath()
             guard error == nil, !address.isEmpty else {
                 throw ScenarioLineUnavailable(detail: error?.localizedDescription ?? "出口无回应")
             }
@@ -2618,7 +2653,7 @@ extension PacketTunnelProvider {
         underlay: UnderlaySnapshot,
         generation: UInt64,
         deadline: ScenarioSwitchDeadline,
-        automaticValidation: (@Sendable () -> Bool)?
+        automaticValidation: ScenarioSwitchValidation?
     ) -> Result<Void, Error> {
         do {
             if target.usesAnyConnect {
@@ -2653,12 +2688,14 @@ extension PacketTunnelProvider {
             return .failure(scenarioError("新场景没能准备好：\(error.localizedDescription)"))
         }
         recordDiagnostic("scenario_switch_prepared")
-        do { try verifyScenarioLines(engine, bundle: target, prepared: true, deadline: deadline) }
-        catch {
+        do {
+            try verifyScenarioLines(engine, bundle: target, prepared: true, deadline: deadline,
+                                    automaticValidation: automaticValidation)
+        } catch {
             try? engine.abortPreparedSwitch()
             return .failure(error)
         }
-        guard automaticValidation?() != false else {
+        guard automaticValidation?.isCurrent() != false else {
             try? engine.abortPreparedSwitch()
             return .failure(scenarioError("自动判断已失效"))
         }
@@ -2694,7 +2731,7 @@ extension PacketTunnelProvider {
         underlay: UnderlaySnapshot,
         generation: UInt64,
         deadline: ScenarioSwitchDeadline,
-        automaticValidation: (@Sendable () -> Bool)?
+        automaticValidation: ScenarioSwitchValidation?
     ) -> Result<Void, Error> {
         // 先让旧实例的回调失效，再停它：停止时报上来的「已断开」不是掉线。
         lifecycleLock.lock()
@@ -2740,7 +2777,7 @@ extension PacketTunnelProvider {
         generation: UInt64,
         verifyLines: Bool = false,
         deadline: ScenarioSwitchDeadline? = nil,
-        automaticValidation: (@Sendable () -> Bool)? = nil
+        automaticValidation: ScenarioSwitchValidation? = nil
     ) -> Result<Void, Error> {
         do { _ = try deadline?.probeTimeoutMS() } catch { return .failure(error) }
         guard let fd = tunFileDescriptor(), fd > 0 else {
@@ -2784,10 +2821,11 @@ extension PacketTunnelProvider {
         }
         do {
             if verifyLines, let deadline {
-                try verifyScenarioLines(replacement, bundle: bundle, prepared: false, deadline: deadline)
+                try verifyScenarioLines(replacement, bundle: bundle, prepared: false, deadline: deadline,
+                                        automaticValidation: automaticValidation)
             }
             _ = try deadline?.probeTimeoutMS()
-            guard automaticValidation?() != false else { throw scenarioError("自动判断已失效") }
+            guard automaticValidation?.isCurrent() != false else { throw scenarioError("自动判断已失效") }
         } catch {
             lifecycleLock.lock()
             if activeEngineToken == token { activeEngineToken = 0 }
@@ -2899,8 +2937,7 @@ extension PacketTunnelProvider {
 
     private func performScenarioEvaluation(pathNotification: Bool, deadline: ScenarioSwitchDeadline = ScenarioSwitchDeadline(), completion: @escaping @Sendable (TunnelScenarioState) -> Void) {
         dispatchPrecondition(condition: .onQueue(scenarioQueue))
-        guard case .available(let catalog) = ScenarioSwitchCatalogStore.load(),
-              catalog.policy.enabled,
+        guard let catalog = ScenarioSwitchCatalogStore.loadSurvey(), catalog.policy.enabled,
               let engine = currentEngine(), engine.isRunning() else {
             completion(currentScenarioState())
             return
@@ -3000,16 +3037,19 @@ extension PacketTunnelProvider {
         survey.exitMS = evidence.ms
         survey.networkToken = networkToken
 
-        let validation: @Sendable () -> Bool = { [weak self] in
-            guard let self, case .available(let latest) = ScenarioSwitchCatalogStore.load(),
-                  latest.revision == catalog.revision, latest.policy.hasSameRules(as: policy), latest.policy.enabled, latest.policy.placePick() == place,
-                  self.currentEngine()?.isRunning() == true else { return false }
+        let validation = ScenarioSwitchValidation(pathIsCurrent: { [weak self] in
+            guard let self else { return false }
             self.scenarioLock.lock()
-            let valid = self.runningBundle?.scenarioID == runningID && self.lastPathSignature == network
-            self.scenarioLock.unlock()
-            return valid && self.currentScenarioState().lastSwitch == previousSwitch && self.readCurrentSSID() == ssid
-        }
-        guard validation() else {
+            defer { self.scenarioLock.unlock() }
+            return self.runningBundle?.scenarioID == runningID && self.lastPathSignature == network
+        }, rulesAreCurrent: { [weak self] in
+            guard let self, let latest = ScenarioSwitchCatalogStore.loadSurvey(),
+                  latest.revision == catalog.revision, latest.policy.hasSameRules(as: policy),
+                  latest.policy.enabled, latest.policy.placePick() == place,
+                  self.currentEngine()?.isRunning() == true else { return false }
+            return self.currentScenarioState().lastSwitch == previousSwitch && self.readCurrentSSID() == ssid
+        })
+        guard validation.isCurrent() else {
             recordTimeline("scenario_decision_discarded", result: .cancelled,
                            detail: "network or catalog changed during the lookup")
             completion(currentScenarioState())
@@ -3031,7 +3071,7 @@ extension PacketTunnelProvider {
                 return
             }
             // 目录里没有这个场景（比如它的配置还不完整）：只提示，由用户在 App 里切换。
-            guard catalog.entries[pick.scenarioID] != nil else {
+            guard catalog.readyIDs.contains(pick.scenarioID) else {
                 state.suggestedScenarioID = pick.scenarioID
                 return
             }

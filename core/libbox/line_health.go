@@ -81,8 +81,22 @@ type lineHealth struct {
 	failures, successes     int
 	checking                bool
 	nextCheck, nextRecovery time.Time
+	dnsRetryAfter           time.Time
+	dnsRetryDelay           time.Duration
 	state, reason, result   string
 	recoveryMS              int64
+}
+
+// Reconnecting interrupts working flows. When a fresh session has working
+// IP transport and DNS still times out, space out DNS-only repairs on this network.
+// Continue checking the line, and never defer recovery of a broken transport.
+func (h *lineHealth) noteDNSRepairFailure(now time.Time) {
+	h.dnsRetryDelay = min(5*time.Minute, max(2*time.Minute, 2*h.dnsRetryDelay))
+	h.dnsRetryAfter = now.Add(h.dnsRetryDelay)
+}
+
+func (h *lineHealth) resetDNSBackoff() {
+	h.dnsRetryDelay, h.dnsRetryAfter = 0, time.Time{}
 }
 
 func (h *lineHealth) sample(now time.Time, elapsed time.Duration, err error) bool {
@@ -94,8 +108,11 @@ func (h *lineHealth) sample(now time.Time, elapsed time.Duration, err error) boo
 	if err == nil {
 		h.failures = 0
 		h.successes++
-		if h.successes >= 2 && h.state != "recovering" {
-			h.state = ""
+		if h.successes >= 2 {
+			h.resetDNSBackoff()
+			if h.state != "recovering" {
+				h.state = ""
+			}
 		}
 		return false
 	}
