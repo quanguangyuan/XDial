@@ -27,7 +27,7 @@ final class MenuBarStatusIconTests: XCTestCase {
         }
     }
 
-    func testOnlyUpdateVariantLeavesTemplateRendering() {
+    func testOrdinaryStatesUseTemplateRenderingExceptUpdateDot() {
         for connection in [MenuBarStatusIcon.ConnectionState.disconnected, .connecting, .connected] {
             for tone in [MenuBarStatusIcon.MenuBarTone.light, .dark] {
                 XCTAssertTrue(
@@ -56,6 +56,34 @@ final class MenuBarStatusIconTests: XCTestCase {
         )
     }
 
+    func testLineFailuresOverrideUpdatesButNotConnectionErrors() {
+        for allFailed in [true, false] {
+            let alert = LineHealthAlert(names: ["Line A"], allFailed: allFailed)
+            XCTAssertEqual(
+                MenuBarStatusIcon.Badge.resolve(hasError: false, updateAvailable: true, lineAlert: alert),
+                .lineFailure(allFailed: allFailed)
+            )
+            XCTAssertEqual(
+                MenuBarStatusIcon.Badge.resolve(hasError: true, updateAvailable: true, lineAlert: alert),
+                .error
+            )
+        }
+    }
+
+    func testLineFailuresDrawColoredExclamationForBothMenuBarTones() throws {
+        for tone in [MenuBarStatusIcon.MenuBarTone.light, .dark] {
+            let warning = tone == .dark ? XDialBrandPalette.warningDarkHex : XDialBrandPalette.warningLightHex
+            let danger = tone == .dark ? XDialBrandPalette.dangerDarkHex : XDialBrandPalette.dangerLightHex
+            for (allFailed, hex) in [(false, warning), (true, danger)] {
+                let badge = MenuBarStatusIcon.Badge.lineFailure(allFailed: allFailed)
+                XCTAssertFalse(MenuBarStatusIcon.image(connection: .connected, badge: badge, menuBarTone: tone).isTemplate)
+                let image = try render(.connected, badge: badge, tone: tone)
+                assertClose(try XCTUnwrap(color(image, x: 8, y: 6.9)), hex: hex)
+                assertClose(try XCTUnwrap(color(image, x: 8, y: 11.3)), hex: hex)
+            }
+        }
+    }
+
     func testCompactRatesFitFourCharactersAcrossUnitBoundaries() {
         let cases: [(Double?, String)] = [
             (nil, "—"), (.infinity, "—"), (0, "0"), (0.5, "<1B"), (1.25, "1.3B"),
@@ -68,7 +96,7 @@ final class MenuBarStatusIconTests: XCTestCase {
     }
 
     func testTrafficImageContainsBothRowsAndPreservesTemplateTinting() throws {
-        for badge in [MenuBarStatusIcon.Badge.none, .update] {
+        for badge in [MenuBarStatusIcon.Badge.none, .update, .lineFailure(allFailed: false), .lineFailure(allFailed: true)] {
             let icon = MenuBarStatusIcon.image(
                 connection: .connected, badge: badge, menuBarTone: .dark
             )

@@ -32,6 +32,14 @@ final class AppState: ObservableObject {
     private var profileRefreshTimer: AnyCancellable?
     let lineLatencies = LineLatencyStore()
     private var lineLatencyTimer: AnyCancellable?
+    @Published private(set) var lineHealthAlert: LineHealthAlert?
+    @Published private(set) var isRetryingFailedLines = false
+
+    func retryFailedLines() {
+        guard isConnected, engine.connectionReport?.transactionID == lineLatencies.transactionID else { return }
+        lineLatencies.retryFailedLines(manual: true)
+    }
+
     var profileLibraryLoaded = false
     private var isLayoutPreview = false
     @Published private(set) var currentSSID: String?
@@ -920,8 +928,22 @@ final class AppState: ObservableObject {
         }.store(in: &engineSubs)
         lineLatencies.request = { [weak self] tx, id, groupID, completion in
             guard let self else { completion(.failure(CocoaError(.userCancelled))); return }
-            self.engine.lineLatencies(transactionID: tx, probeLineID: id, groupID: groupID, completion: completion)
+            self.engine.lineLatencies(transactionID: tx, probeLineID: id, groupID: groupID) { result in
+                completion(result.mapError { LineProbeError(code: ($0 as? ProviderDiagnosticsHostError)?.code) })
+            }
         }
+        lineLatencies.$healthAlert.combineLatest(lineLatencies.$testing)
+            .sink { [weak self] alert, testing in
+                guard let self else { return }
+                let current = self.isConnected && self.engine.connectionReport?.transactionID == self.lineLatencies.transactionID
+                let next = current ? alert : nil
+                if next?.allFailed == true && self.lineHealthAlert?.allFailed != true {
+                    ConnectionNotice.lineProbesFailed.post()
+                }
+                if self.lineHealthAlert != next { self.lineHealthAlert = next }
+                let retrying = next != nil && !testing.isDisjoint(with: self.lineLatencies.confirmedFailureIDs)
+                if self.isRetryingFailedLines != retrying { self.isRetryingFailedLines = retrying }
+            }.store(in: &engineSubs)
         lineLatencyTimer = Timer.publish(every: 5, on: .main, in: .common)
             .autoconnect().sink { [weak self] _ in self?.synchronizeLineLatencies() }
         profileRefreshTimer = Timer.publish(every: 60, on: .main, in: .common)
@@ -1033,11 +1055,14 @@ final class AppState: ObservableObject {
                 lineLatencies.bind(transactionID: nil)
                 return
             }
+            let lines = profile.lines.filter { runtime.lineIDs.contains($0.id) }
+            let hasSubscription = report.tasks.contains { $0.kind == "subscription" }
             lineLatencies.bind(transactionID: runtime.transactionID,
-                               profileID: profileLibrary.activeProfileID,
-                               lines: profile.lines.filter { runtime.lineIDs.contains($0.id) })
+                               profileID: profileLibrary.activeProfileID, lines: lines,
+                               coversAllExits: !hasSubscription && lines.count == runtime.lineIDs.count)
         }
         lineLatencies.refresh()
+        if !engine.isBusy { lineLatencies.retryFailedLines() }
     }
 
     private let lineObservationQueue = LineObservationQueue()

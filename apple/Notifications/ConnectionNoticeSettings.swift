@@ -40,6 +40,14 @@ struct ConnectionNoticeSettings: View {
                     requestPermission()
                 }
             }
+        #if os(macOS)
+        Text(chinese
+            ? "当前场景正在使用的所有线路连续测速失败时也会通知。"
+            : "Also notify when all active lines in the current scenario fail repeated latency tests.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        #endif
         Toggle(
             chinese ? "场景切换时通知" : "Notify on scenario change",
             isOn: Binding(get: { scenario }, set: {

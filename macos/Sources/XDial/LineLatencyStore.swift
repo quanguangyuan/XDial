@@ -1,15 +1,47 @@
 import Combine
 import Foundation
 
+struct LineHealthAlert: Equatable {
+    let names: [String]
+    let allFailed: Bool
+}
+
+/// A transport or session error gives no evidence about the line itself.
+enum LineProbeError: Error {
+    case busy, failed, unavailable
+
+    init(code: String?) {
+        switch code {
+        case "probe-busy": self = .busy
+        case "probe-failed": self = .failed
+        default: self = .unavailable
+        }
+    }
+}
+
 /// Ephemeral native and explicit measurements, never saved with a Profile.
 @MainActor
 final class LineLatencyStore: ObservableObject {
     @Published private(set) var facts: [String: ProviderLineLatency] = [:]
     @Published private(set) var testing: Set<String> = []
     @Published private(set) var failures: Set<String> = []
+    @Published private(set) var healthAlert: LineHealthAlert?
+    private struct ProbeRetry {
+        let failures: Int
+        var confirmed: Bool { failures >= 2 }
+        let retryAfter: Date
+        /// The user stopped a test: keep the confirmed failure visible, but only
+        /// a manual retry may probe the line again.
+        var suspended = false
+    }
+    private var probeRetries: [String: ProbeRetry] = [:]
+    private var coversAllExits = false
     private(set) var transactionID: String?
     private(set) var profileID: String?
     private var lines: [String: Line] = [:]
+    // Only roots have Provider capabilities. Freeze their members for equality
+    // checks without granting standalone members a runtime capability.
+    private var boundCatalog: [String: Line] = [:]
     private var snapshotInFlight = false
     private var worker: Task<Void, Never>?
     private var workerID: UUID?
@@ -46,7 +78,7 @@ final class LineLatencyStore: ObservableObject {
     private var evaluationTokens: [String: UUID] = [:]
     private var automaticAttempts: Set<ProbeKey> = []
 
-    enum TestScope { case currentExit, allMembers }
+    enum TestScope { case currentExit, allMembers, committedExit }
     /// Stable control identity survives tab, popover, and lazy-row recreation.
     /// The Profile is part of ownership, but search results are a job snapshot.
     enum TestControl: Hashable {
@@ -96,6 +128,11 @@ final class LineLatencyStore: ObservableObject {
                 queueGroups.removeValue(forKey: key.line.id)
                 runtimeTokens.removeValue(forKey: key.line.id)
                 testing.remove(key.line.id)
+                // A stop also revokes the pending automatic retest.
+                if let retry = probeRetries[key.line.id] {
+                    if retry.confirmed { probeRetries[key.line.id]?.suspended = true }
+                    else { probeRetries.removeValue(forKey: key.line.id) }
+                }
             case let .standalone(key):
                 standaloneQueue.removeAll { $0 == key }
                 standaloneTargets.removeValue(forKey: key)
@@ -349,7 +386,8 @@ final class LineLatencyStore: ObservableObject {
         }
     }
 
-    func bind(transactionID: String?, profileID: String? = nil, lines: [Line] = []) {
+    func bind(transactionID: String?, profileID: String? = nil, lines: [Line] = [],
+              coversAllExits: Bool = true) {
         guard self.transactionID != transactionID || self.profileID != profileID else { return }
         worker?.cancel(); worker = nil; workerID = nil; queue = []; queueGroups = [:]; snapshotInFlight = false
         for probe in Set(jobs.values.flatMap { $0.probes }) {
@@ -359,6 +397,10 @@ final class LineLatencyStore: ObservableObject {
         self.transactionID = transactionID; self.profileID = profileID
         automaticAttempts = []
         self.lines = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        boundCatalog = profileID.flatMap { catalogs[$0] } ?? self.lines
+        self.coversAllExits = coversAllExits
+        probeRetries = [:]
+        healthAlert = nil
         facts = [:]; testing = []; failures = []; failedAt = [:]
         refresh()
     }
@@ -368,7 +410,8 @@ final class LineLatencyStore: ObservableObject {
     }
     private func isAvailable(_ line: Line, profileID: String, visited: Set<String>) -> Bool {
         guard !visited.contains(line.id) else { return false }
-        guard self.profileID == profileID, transactionID != nil, var active = lines[line.id] else { return false }
+        guard self.profileID == profileID, transactionID != nil,
+              var active = (visited.isEmpty ? lines : boundCatalog)[line.id] else { return false }
         var candidate = line
         // Renaming and verification do not change the connection being measured.
         active.name = ""; candidate.name = ""
@@ -405,14 +448,46 @@ final class LineLatencyStore: ObservableObject {
                let observed = value.observedAt, let previous = next[value.lineID]?.observedAt,
                observed < previous { continue }
             next[value.lineID] = value
-            if let observed = value.observedAt, observed > (failedAt[value.lineID] ?? Int64.max) {
+            if value.milliseconds != nil, let observed = value.observedAt,
+               observed > (failedAt[value.lineID] ?? Int64.max) {
+                probeRetries.removeValue(forKey: value.lineID)
+                failedAt.removeValue(forKey: value.lineID)
                 remainingFailures.remove(value.lineID)
             }
         }
         // One publication per snapshot, not one redraw of every row per result.
         if next != facts { facts = next }
         if remainingFailures != failures { failures = remainingFailures }
+        updateHealthAlert()
     }
+
+    private func updateHealthAlert() {
+        let names = probeRetries.keys.sorted().compactMap { id -> String? in
+            guard probeRetries[id]?.confirmed == true, let line = lines[id] else { return nil }
+            return line.name.isEmpty ? id : line.name
+        }
+        let alert = names.isEmpty ? nil : LineHealthAlert(
+            names: names, allFailed: coversAllExits && names.count == lines.count
+        )
+        if healthAlert != alert { healthAlert = alert }
+    }
+
+    var confirmedFailureIDs: Set<String> {
+        Set(probeRetries.compactMap { $0.value.confirmed ? $0.key : nil })
+    }
+
+    /// Reuse the serialized Provider queue. A retry must never start an offline
+    /// proxy for an edited profile or expand a group into its standby members.
+    func retryFailedLines(manual: Bool = false, now: Date = Date()) {
+        guard let profileID, transactionID != nil else { return }
+        let targets = probeRetries.keys.sorted().compactMap { id -> Line? in
+            guard let probe = probeRetries[id], !testing.contains(id),
+                  manual ? probe.confirmed : (!probe.suspended && probe.retryAfter <= now) else { return nil }
+            return lines[id]
+        }
+        if !targets.isEmpty { test(targets, profileID: profileID, scope: .committedExit) }
+    }
+
     private var failedAt: [String: Int64] = [:]
 
     /// False while the App Store build waits for the data use notice: no test may go online.
@@ -441,7 +516,12 @@ final class LineLatencyStore: ObservableObject {
         func append(_ item: Line, context: Line?) {
             guard visited.insert(item.id).inserted else { return }
             if onlyMissing && !item.enabled { return }
-            if item.isGroup {
+            let committed = scope == .committedExit
+                || (onlyMissing && item.type == "selector" && isAvailable(item, profileID: profileID))
+            if scope == .committedExit {
+                guard self.profileID == profileID, transactionID != nil, lines[item.id] == item else { return }
+            }
+            if item.isGroup && !committed {
                 if scope == .currentExit {
                     if let exit = currentExit(item, profileID: profileID) { append(exit, context: item) }
                     return
@@ -457,15 +537,16 @@ final class LineLatencyStore: ObservableObject {
                 return
             }
             if onlyMissing {
-                let measured = isAvailable(item, profileID: profileID)
+                let active = committed || isAvailable(item, profileID: profileID)
+                let measured = active
                     ? facts[item.id]?.milliseconds != nil : measurement(item, profileID: profileID)?.milliseconds != nil
                 let key = ProbeKey(item, profileID: profileID)
-                guard !measured, failure(item, profileID: profileID) == nil,
-                      canTest(item, profileID: profileID), !isTesting(item, profileID: profileID),
+                guard !measured, active || failure(item, profileID: profileID) == nil,
+                      active || canTest(item, profileID: profileID), !isTesting(item, profileID: profileID),
                       automaticAttempts.insert(key).inserted else { return }
             }
-            if !isAvailable(item, profileID: profileID) ||
-                        (context.map { $0.type == "urltest" && !isAvailable($0, profileID: profileID) } ?? false) {
+            if !committed && (!isAvailable(item, profileID: profileID) ||
+                        (context.map { $0.type == "urltest" && !isAvailable($0, profileID: profileID) } ?? false)) {
                 guard supportsStandalone(item) else { return }
                 let key = ProbeKey(item, profileID: profileID)
                 if let queued = enqueueStandalone(item, profileID: profileID, testURL: context?.type == "urltest" ? context?.groupURL ?? "" : "") { queuedStandalone[queued] = .queued }
@@ -513,7 +594,7 @@ final class LineLatencyStore: ObservableObject {
                         request(tx, id, groupID) { continuation.resume(returning: $0) }
                     }
                     guard case let .failure(error) = result,
-                          error.localizedDescription.contains("probe-busy"), attempt < 5 else { break }
+                          (error as? LineProbeError) == .busy, attempt < 5 else { break }
                     try? await Task.sleep(for: .seconds(2))
                 }
                 guard !Task.isCancelled, self.transactionID == tx else { return }
@@ -522,9 +603,24 @@ final class LineLatencyStore: ObservableObject {
                 testing.remove(id)
                 if let line = lines[id] { finish(.runtime(tx, ProbeKey(line, profileID: profileID))) }
                 if case let .success(values) = result {
-                    failures.remove(id); failedAt.removeValue(forKey: id); accept(values)
+                    failures.remove(id)
+                    failedAt.removeValue(forKey: id)
+                    probeRetries.removeValue(forKey: id)
+                    accept(values)
                 } else {
-                    failures.insert(id); failedAt[id] = Int64(Date().timeIntervalSince1970 * 1000)
+                    let now = Date()
+                    var count = probeRetries[id]?.failures ?? 0
+                    var delay: TimeInterval = 60
+                    if case let .failure(error) = result, (error as? LineProbeError) == .failed {
+                        count += 1
+                        if count == 1 { delay = 5 }
+                    }
+                    // Lease contention and IPC errors warrant a later attempt,
+                    // but do not count as failed tests or erase a prior failure.
+                    if count > 0 { failures.insert(id) }
+                    failedAt[id] = Int64(now.timeIntervalSince1970 * 1000)
+                    probeRetries[id] = ProbeRetry(failures: count, retryAfter: now.addingTimeInterval(delay))
+                    updateHealthAlert()
                 }
             }
             guard self.transactionID == tx, self.workerID == workerToken else { return }
