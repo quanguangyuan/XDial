@@ -32,6 +32,7 @@ Go 核心根据活动 Scenario 编译配置并协调恢复。sing-box 决定 DNS
 
 鸿蒙客户端使用 OHOS Clang 和 Go 的 `android/arm64` 目标构建动态库，通过 `harmony` 标签、独立 Go 工作区和输出目录隔离依赖。主仓库的检查脚本将 [sing-tun 和 gVisor 补丁](../../patches/harmony/)应用到临时副本，不修改根模块依赖或其他平台的构建参数。
 [OHOS 构建脚本](../../harmony/README.md)复用同一补丁流程生成动态库，并对照构建前后的 Android 产物。
+Node-API 桥接、VPN 扩展和 Debug HAP 也在 `harmony/` 下，按同一流程构建。
 
 系统 TUN 有两处独立的权限限制。
 
@@ -46,7 +47,7 @@ CI 的 Go 任务运行 `make test-harmony-core`，无需鸿蒙 SDK 或设备。[
 - 向 gVisor 补丁中的探测函数注入模拟的 `Fstat` 结果，验证标记、错误处理和套接字识别。
 - 运行选定的 libbox 测试，覆盖 Android 场景切换、共享数据入口和 TUN 描述符所有权。随后以 `CGO_ENABLED=0` 交叉编译 `android/arm64` 的 `core/libbox`。
 
-场景切换契约覆盖候选就绪、提交、中止和旧连接退役。鸿蒙专用的候选准备、系统 MTU 的传递、真机权限和完整流量路径由客户端验收。检查不编译鸿蒙桥接层、OHOS 动态库或 HAP。
+场景切换契约覆盖候选就绪、提交、中止和旧连接退役。鸿蒙专用的候选准备、真机权限和完整流量路径由客户端验收。鸿蒙宿主的系统隧道 MTU 跟随编译结果，与候选一致。检查不编译鸿蒙桥接层、OHOS 动态库或 HAP。
 
 ## 共享入口的行为
 

@@ -1,0 +1,356 @@
+//go:build harmony && arm64
+
+package main
+
+/*
+#cgo android LDFLAGS: -lnet_connection
+#include <errno.h>
+#ifdef __OHOS__
+#include <network/netmanager/net_connection.h>
+static int bindSocket(int fd, int netID) {
+    // BindSocket may accept a stale ID. Never silently move a session to a
+    // different network while its DNS and interface facts still refer to this one.
+    NetConn_NetHandle network = {0};
+    int rc = OH_NetConn_GetDefaultNet(&network);
+    if (rc != 0) return rc;
+    if (network.netId != netID) return ENETUNREACH;
+    return OH_NetConn_BindSocket(fd, &network);
+}
+#else
+static int bindSocket(int fd, int netID) { return ENOTSUP; }
+#endif
+*/
+import "C"
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/netip"
+	"strings"
+	"syscall"
+
+	"github.com/kafeifei/xdial/core/config"
+	"github.com/kafeifei/xdial/core/libbox"
+	"github.com/sagernet/sing-box/option"
+	tun "github.com/sagernet/sing-tun"
+	"golang.org/x/sys/unix"
+)
+
+// protectProcessNet excludes the extension. Pin each dial to the OS network
+// captured before VPN creation, including DNS sockets. Never retry unbound.
+type underlay int32
+
+func (n underlay) ProtectSocket(fd int) error {
+	if rc := C.bindSocket(C.int(fd), C.int(n)); rc != 0 {
+		return fmt.Errorf("underlay bind failed (%d)", int(rc))
+	}
+	return nil
+}
+
+type preparation struct {
+	Profile string   `json:"profile"`
+	DNS     []string `json:"dns"`
+	NetID   underlay `json:"netId"`
+	Base    string   `json:"base"`
+}
+
+type session struct{ profile, compiled string }
+
+// Guarded by registry. Only the handle that prepared a session can start it,
+// and each handle runs at most one prepare or start at a time.
+var (
+	pending = make(map[uint32]session)
+	busy    = make(map[uint32]bool)
+)
+
+// tunnel is what the host passes to VpnConnection.create. Every value comes
+// from the compiled TUN inbound, so the system device always matches the engine
+// and a later candidate compiled for the same profile keeps the same settings.
+type tunnel struct {
+	MTU       int      `json:"mtu"`
+	Addresses []string `json:"addresses"`
+	// One default route per address family present, so the tunnel captures
+	// exactly the families the engine serves.
+	Routes []string `json:"routes"`
+	// The system resolver address: the address after the IPv4 TUN address,
+	// the convention shared with the engine's DNS takeover and sing-box libbox
+	// (GetDNSServerAddress). The engine answers it by protocol (hijack-dns).
+	DNS []string `json:"dns"`
+}
+
+func tunnelConfig(data string) (tunnel, error) {
+	var root struct {
+		Inbounds []struct {
+			Type    string   `json:"type"`
+			MTU     int      `json:"mtu"`
+			Address []string `json:"address"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal([]byte(data), &root); err != nil {
+		return tunnel{}, err
+	}
+	var device tunnel
+	count := 0
+	for _, in := range root.Inbounds {
+		if in.Type != "tun" {
+			continue
+		}
+		count++
+		device.MTU = in.MTU
+		device.Addresses = in.Address
+	}
+	if count != 1 {
+		return tunnel{}, errors.New("expected one TUN")
+	}
+	if device.MTU <= 0 {
+		return tunnel{}, errors.New("missing TUN MTU")
+	}
+	if len(device.Addresses) == 0 {
+		return tunnel{}, errors.New("missing TUN address")
+	}
+	families := map[bool]bool{}
+	for i, address := range device.Addresses {
+		prefix, err := netip.ParsePrefix(address)
+		if err != nil {
+			return tunnel{}, errors.New("invalid TUN address")
+		}
+		device.Addresses[i] = prefix.String()
+		v4 := prefix.Addr().Is4()
+		if !families[v4] {
+			families[v4] = true
+			unspecified := netip.IPv6Unspecified()
+			if v4 {
+				unspecified = netip.IPv4Unspecified()
+				device.DNS = append(device.DNS, prefix.Addr().Next().String())
+			}
+			device.Routes = append(device.Routes, netip.PrefixFrom(unspecified, 0).String())
+		}
+	}
+	if len(device.DNS) == 0 {
+		return tunnel{}, errors.New("missing IPv4 TUN address for DNS")
+	}
+	return device, nil
+}
+
+// Limit the acceptance build to offline manual rules. Only the shared
+// compiler decides which lines are active and how DNS and traffic are routed.
+func validateAcceptanceProfile(raw string) error {
+	profile, err := config.ParseProfile([]byte(raw))
+	if err != nil || config.ValidateDocumentProfile(profile) != nil {
+		return errors.New("invalid acceptance profile")
+	}
+	for _, line := range profile.Lines {
+		switch line.Type {
+		case config.LineTypeDirect:
+		case config.LineTypeShadowsocks:
+			if line.SSServer == "" || line.SSPort < 1 || line.SSPort > math.MaxUint16 || line.SSMethod == "" || line.SSPass == "" {
+				return errors.New("incomplete Shadowsocks line")
+			}
+		default:
+			return errors.New("unsupported acceptance line")
+		}
+	}
+	for _, rule := range profile.RuleSets {
+		if rule.Type != config.RuleSetTypeManual {
+			return errors.New("expected manual acceptance rules")
+		}
+	}
+	if _, err = config.BuildConnectionPlan(profile); err != nil {
+		return errors.New("invalid connection plan")
+	}
+	return nil
+}
+
+// systemDNS keeps only the resolver addresses from the host's DNS list.
+// HarmonyOS can report placeholder entries that are not addresses (the
+// emulator reports "*"); the shared core rejects a whole snapshot containing
+// one, so the platform layer reports address facts only.
+func systemDNS(entries []string) []string {
+	servers := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if _, err := netip.ParseAddr(entry); err == nil {
+			servers = append(servers, entry)
+		}
+	}
+	return servers
+}
+
+func prepare(core *libbox.Libbox, p preparation) (session, tunnel, error) {
+	p.DNS = systemDNS(p.DNS)
+	if p.NetID <= 0 || p.Base == "" || len(p.DNS) == 0 {
+		return session{}, tunnel{}, errors.New("invalid VPN parameters")
+	}
+	if err := validateAcceptanceProfile(p.Profile); err != nil {
+		return session{}, tunnel{}, err
+	}
+	if err := core.SetSocketProtector(p.NetID); err != nil {
+		return session{}, tunnel{}, err
+	}
+	dns, _ := json.Marshal(p.DNS)
+	compiled, err := core.PrepareAndroidConfig(p.Profile, string(dns), p.Base, nil)
+	if err != nil {
+		return session{}, tunnel{}, errors.New("VPN configuration preparation failed")
+	}
+	device, err := tunnelConfig(compiled)
+	if err != nil {
+		return session{}, tunnel{}, err
+	}
+	// Detect a denied binding before redirecting system traffic.
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+	if err != nil {
+		return session{}, tunnel{}, err
+	}
+	defer syscall.Close(fd)
+	if err = p.NetID.ProtectSocket(fd); err != nil {
+		return session{}, tunnel{}, err
+	}
+	return session{p.Profile, compiled}, device, nil
+}
+
+// claim marks a handle busy so the long call can run outside the registry
+// lock; finish reports whether the handle survived until the call returned.
+func claim(id uint32) (*libbox.Libbox, error) {
+	core := registry.cores[id]
+	if core == nil {
+		return nil, errors.New("invalid VPN handle")
+	}
+	if busy[id] {
+		return nil, errors.New("VPN handle busy")
+	}
+	busy[id] = true
+	return core, nil
+}
+
+func finish(id uint32, core *libbox.Libbox) bool {
+	delete(busy, id)
+	return registry.cores[id] == core
+}
+
+// XDialPrepare compiles and checks the session without touching system
+// traffic. Called from a Node-API worker thread; spec receives the TUN
+// parameters for VpnConnection.create and must be freed by the caller.
+//
+//export XDialPrepare
+func XDialPrepare(handle C.uint, raw *C.char, spec **C.char) *C.char {
+	if raw == nil || spec == nil {
+		return result(errors.New("invalid VPN request"))
+	}
+	*spec = nil
+	id := uint32(handle)
+	registry.Lock()
+	if _, ok := pending[id]; ok {
+		registry.Unlock()
+		return result(errors.New("already prepared"))
+	}
+	core, err := claim(id)
+	registry.Unlock()
+	if err != nil {
+		return result(err)
+	}
+	var p preparation
+	var s session
+	var device tunnel
+	if err = json.Unmarshal([]byte(C.GoString(raw)), &p); err != nil {
+		err = errors.New("invalid VPN request")
+	} else {
+		s, device, err = prepare(core, p)
+	}
+	registry.Lock()
+	defer registry.Unlock()
+	if !finish(id, core) {
+		return result(errors.New("VPN handle released"))
+	}
+	if err != nil {
+		return result(err)
+	}
+	data, err := json.Marshal(device)
+	if err != nil {
+		return result(err)
+	}
+	pending[id] = s
+	*spec = C.CString(string(data))
+	return nil
+}
+
+// Only VpnConnection.create hands us this packet device. The sandbox denies
+// TUNGETIFF on a working system TUN. Never register a guessed interface name.
+func systemTunnel(fd int) libbox.TunOpener {
+	return func(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+		dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
+		if err != nil {
+			return nil, err
+		}
+		options.FileDescriptor = dup
+		options.KnownPacketDevice = true
+		options.Name = ""
+		options.EXP_ExternalConfiguration = true
+		device, err := tun.New(*options)
+		if err != nil {
+			unix.Close(dup)
+			return nil, err
+		}
+		name, err := device.Name()
+		if err != nil && !errors.Is(err, syscall.EACCES) {
+			device.Close()
+			return nil, err
+		}
+		if name != "" {
+			options.Name = name
+			if options.InterfaceMonitor != nil {
+				options.InterfaceMonitor.RegisterMyInterface(name)
+			}
+		}
+		return device, nil
+	}
+}
+
+// XDialStart starts the prepared session on the system TUN. Called from a
+// Node-API worker thread.
+//
+//export XDialStart
+func XDialStart(handle C.uint, fd C.int) *C.char {
+	id := uint32(handle)
+	registry.Lock()
+	s, ok := pending[id]
+	if !ok || fd <= 0 {
+		registry.Unlock()
+		return result(errors.New("invalid prepared session or TUN"))
+	}
+	core, err := claim(id)
+	if err == nil {
+		delete(pending, id)
+	}
+	registry.Unlock()
+	if err != nil {
+		return result(err)
+	}
+	// Libbox duplicates this borrowed fd. The VPN extension owns the original.
+	core.SetTunFD(int(fd))
+	core.SetTunOpener(systemTunnel(int(fd)))
+	err = core.StartAndroidSession(s.profile, s.compiled, nil)
+	registry.Lock()
+	alive := finish(id, core)
+	registry.Unlock()
+	if !alive {
+		// Released while starting: never leave an engine reading the TUN.
+		core.Stop()
+		return result(errors.New("VPN handle released"))
+	}
+	if err != nil {
+		return result(errors.New("VPN session start failed"))
+	}
+	return nil
+}
+
+//export XDialTraffic
+func XDialTraffic(handle C.uint) *C.char {
+	registry.Lock()
+	defer registry.Unlock()
+	if core := registry.cores[uint32(handle)]; core != nil {
+		return C.CString(core.TrafficTotals())
+	}
+	return nil
+}
