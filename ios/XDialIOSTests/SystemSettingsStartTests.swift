@@ -83,6 +83,29 @@ final class SystemSettingsStartTests: XCTestCase {
         XCTAssertNil(adopt(settings: .unavailable(-1)))
     }
 
+    func testStopMarkLeftFromAnEarlierConnectionDoesNotBlockASettingsStart() {
+        let stop = Date(timeIntervalSince1970: 1_000)
+        func stale(
+            requestedAt: Date? = stop, source: SystemSettingsStartPolicy.StartSource? = .systemSettings,
+            connected: Bool = true, connectedDate: Date? = Date(timeIntervalSince1970: 1_060)
+        ) -> Bool {
+            SystemOnDemandReconnectPolicy.stopRequestBelongsToEarlierSession(
+                requestedAt: requestedAt, source: source, connected: connected, connectedDate: connectedDate
+            )
+        }
+        // Suspended across the stop, then started from Settings afterwards.
+        XCTAssertTrue(stale())
+        // The connection being stopped began before the request: still protected.
+        XCTAssertFalse(stale(connectedDate: Date(timeIntervalSince1970: 900)))
+        XCTAssertFalse(stale(connectedDate: nil))
+        // Only a confirmed, connected Settings session releases the mark.
+        XCTAssertFalse(stale(source: .app))
+        XCTAssertFalse(stale(source: .onDemand))
+        XCTAssertFalse(stale(source: nil))
+        XCTAssertFalse(stale(connected: false))
+        XCTAssertFalse(stale(requestedAt: nil))
+    }
+
     func testRefreshKeepsTheAccountThatAlreadyConnected() {
         let stored = anyConnect()
         // 换场景、改规则：账号没变就换上新包。

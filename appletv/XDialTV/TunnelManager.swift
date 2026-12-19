@@ -880,6 +880,19 @@ enum SystemOnDemandReconnectPolicy {
               active.isValid, active.parameters[ScenarioStartParameter.scenarioID] == runningScenario else { return nil }
         return active
     }
+
+    /// A manual stop that the app never saw complete stays marked while a new
+    /// Settings session runs. A confirmed Settings start that connected after the
+    /// stop request is a different connection, so the old mark must not block it.
+    /// A stop still in progress keeps its protection: its connection predates it.
+    static func stopRequestBelongsToEarlierSession(
+        requestedAt: Date?, source: SystemSettingsStartPolicy.StartSource?,
+        connected: Bool, connectedDate: Date?
+    ) -> Bool {
+        guard let requestedAt, connected, source == .systemSettings,
+              let connectedDate else { return false }
+        return connectedDate > requestedAt
+    }
     #endif
 
     static func shouldSuspendActiveProfile(
@@ -1182,6 +1195,8 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     private var providerFailureNotice: ProviderFailureNoticeIncident?
     private var reconnectScenarioName = ""
     private var noticeStopRequested = false
+    /// 手动停止发出的时间，用来分清这次停止是针对哪一次连接的。
+    private var noticeStopRequestedAt: Date?
     /// 场景设成不需要 VPN 的 Wi-Fi。系统按需规则在这些 Wi-Fi 上让 VPN 保持断开，离开后照常连接。
     private(set) var onDemandDisconnectSSIDs: [String] = []
     /// App 已经算出过这份名单。在此之前不按名单改写系统里的规则。
@@ -1987,9 +2002,20 @@ final class TunnelManager: ObservableObject, TunnelManaging {
               !systemOnDemandSuspendedForSetup else { return }
         let tunnelReady = manager.connection.status == .connected
         #if os(iOS)
-        guard !noticeStopRequested else { return }
         let defaults = UserDefaults(suiteName: kAppGroupIdentifier)
         let source = SystemSettingsStartPolicy.lastStartSource(defaults: defaults)
+        // The stop flag is only cleared on an observed disconnect or an in-app
+        // start. If the app was suspended across a manual stop and a later
+        // Settings start, it belongs to the earlier connection: drop it here.
+        if noticeStopRequested,
+           SystemOnDemandReconnectPolicy.stopRequestBelongsToEarlierSession(
+               requestedAt: noticeStopRequestedAt, source: source, connected: tunnelReady,
+               connectedDate: manager.connection.connectedDate
+           ) {
+            noticeStopRequested = false
+            noticeStopRequestedAt = nil
+        }
+        guard !noticeStopRequested else { return }
         // The app can miss both an intervening stop and the next system start
         // while suspended. Never use the previous app attempt's pending package.
         if tunnelReady, !startOperationState.hasPendingOperation, source == .systemSettings {
@@ -2287,6 +2313,7 @@ final class TunnelManager: ObservableObject, TunnelManaging {
                 observeProviderFailure(for: connection)
             }
             noticeStopRequested = false
+            noticeStopRequestedAt = nil
             #endif
             cancelActiveDataPathProbe()
             dataPathProbeTask = nil
@@ -3248,6 +3275,7 @@ final class TunnelManager: ObservableObject, TunnelManaging {
             discardReconnectNotice()
         }
         noticeStopRequested = false
+        noticeStopRequestedAt = nil
         // 连着不需要 VPN 的 Wi-Fi 时不拨号，改由系统待命（见 holdsOnVPNOffWiFi）。
         // 读 Wi-Fi 名称和生成配置同时进行，不拖慢连接。
         startWiFiProbe = nil
@@ -4092,6 +4120,7 @@ final class TunnelManager: ObservableObject, TunnelManaging {
     private func stopAfterSuspendingOnDemand(_ stop: @escaping @MainActor () -> Void) {
         #if os(iOS)
         noticeStopRequested = true
+        noticeStopRequestedAt = Date()
         discardReconnectNotice()
         #endif
         timeline?.recordAppStopRequest(fallbackSession: timelineSessionID ?? "")
