@@ -31,6 +31,7 @@ Go 核心根据活动 Scenario 编译配置并协调恢复。sing-box 决定 DNS
 ## 构建隔离
 
 鸿蒙客户端使用 OHOS Clang 和 Go 的 `android/arm64` 目标构建动态库，通过 `harmony` 标签、独立 Go 工作区和输出目录隔离依赖。主仓库的检查脚本将 [sing-tun 和 gVisor 补丁](../../patches/harmony/)应用到临时副本，不修改根模块依赖或其他平台的构建参数。
+[OHOS 构建脚本](../../harmony/README.md)复用同一补丁流程生成动态库，并对照构建前后的 Android 产物。
 
 系统 TUN 有两处独立的权限限制。
 

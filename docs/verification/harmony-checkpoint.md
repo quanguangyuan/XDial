@@ -8,6 +8,17 @@
 
 **与鸿蒙宿主的差异**　对照 [`cindy/HarmonyOS@2a8a304` 的切换代码](https://github.com/Jchen-oss/XDial/blob/2a8a3047e168b62d65c51ab7e8f2dd07a100eedf/harmony/native/scenario_android.go)，主仓库的 `AndroidPreparedSwitchReady` 要求传入毫秒超时值，分支调用只传入 Profile。分支使用的 `PrepareHarmonySwitch` 在该主仓库基线中不存在。接口契约按主仓库签名检查。该版本的宿主源码无法直接与这份核心一起编译。
 
+## 构建工具链
+
+**验证环境**　主仓库基线 `b02b664`，macOS arm64，Go 1.26.5，OpenHarmony SDK 26.0.1，Android NDK 27.1.12297006，HarmonyOS 模拟器 7.0.0.130（API 26，aarch64）。按[构建说明](../../harmony/README.md)执行 `bash harmony/scripts/check-compat.sh 127.0.0.1:5555`，全部通过。
+
+- `build-core.sh` 在临时工作区应用鸿蒙依赖补丁，生成 AArch64 ELF 动态库，只依赖 `libc.so`。无法取得 Go 1.26.5 或传入 SDK 25.0.0 时，脚本均在编译前失败。
+- 宿主上的 config、mobile、libbox 筛选测试通过。
+- 模拟器动态加载后，4 个原生线程各执行 20 次实例创建、状态检查和停止，返回 `XDIAL_CHECK_OK`。设备上的临时目录已删除。
+- 鸿蒙构建前后，Android arm64 libbox 测试程序逐字节一致，SHA-256 为 `98e2d07a2f5a8522414691a34bd88bef9873785537dde6bbe36c456c0e726102`。
+
+检查不覆盖真机、系统 VPN 和联网，这些随原生桥接接入时验收。
+
 ## 鸿蒙分支真机结果
 
 以下结果来自[鸿蒙分支截至 2026-12-16 的多轮验收记录](https://github.com/Jchen-oss/XDial/blob/2a8a3047e168b62d65c51ab7e8f2dd07a100eedf/docs/verification/harmony-checkpoint.md)。设备为 ALN-AL00（系统 7.0.0.111，API 26）。各项使用了不同的签名包，不能据此判定单一发布候选包已通过全量回归。
@@ -25,7 +36,7 @@
 - **后台存活**　主应用冻结时扩展仍可转发。模拟扩展退出后，主应用回到前台可重建连接。
   一次约一小时待机中有短暂亮屏，最长连续熄屏约 35 分钟。另一次锁屏后扩展退出，原因未明。
 - **首页**　真机已核对单场景与速率刷新。多场景卡片、断开重连和重开应用后的选择仍需对照实际出口。
-- **跨端兼容**　早期同一提交上的 Android arm64 测试程序在鸿蒙构建前后逐字节一致，仅证明该轮工具链隔离。
-  共享核心检查未比较各平台产物，也不覆盖 Android 真机和其他平台的运行行为。
+- **跨端兼容**　[构建工具链](#构建工具链)检查只比较 Android arm64 测试程序，证明鸿蒙构建不改变该产物。
+  其他平台的产物和 Android 真机的运行行为不在检查范围内。
 
 参见[共享核心检查](../plans/harmony-client.md#共享核心检查)和[交付路线](../plans/harmony-roadmap.md)。
