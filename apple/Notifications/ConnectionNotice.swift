@@ -12,6 +12,7 @@ enum ConnectionNotice: Equatable {
     case scenario
 
     #if os(macOS)
+    case lineProbesFailed
     case network(available: Bool)
     static let networkPreferenceKey = "xdial.notify.network"
     #endif
@@ -32,6 +33,7 @@ enum ConnectionNotice: Equatable {
         case .disconnect, .reconnected, .configurationDisabled: Self.disconnectPreferenceKey
         case .scenario: Self.scenarioPreferenceKey
         #if os(macOS)
+        case .lineProbesFailed: Self.disconnectPreferenceKey
         case .network: Self.networkPreferenceKey
         #endif
         #if os(iOS)
@@ -125,6 +127,13 @@ enum ConnectionNotice: Equatable {
     func payload(chinese: Bool, scenarioName: String = "") -> Payload {
         switch self {
         #if os(macOS)
+        case .lineProbesFailed:
+            return Payload(
+                title: chinese ? "XDial 线路测速失败" : "XDial line tests failed",
+                body: chinese
+                    ? "当前场景正在使用的所有线路都已连续测速失败。请检查网络或重试。"
+                    : "All active lines in the current scenario failed repeated latency tests. Check your network or try again."
+            )
         case let .network(available):
             return Payload(
                 title: chinese ? "系统网络已变化" : "Network changed",

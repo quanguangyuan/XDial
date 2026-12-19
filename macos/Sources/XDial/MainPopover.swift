@@ -16,6 +16,15 @@ private struct FailurePresentation {
     var collapsesDetail = false
 }
 
+extension LineHealthAlert {
+    func summary(chinese: Bool) -> String {
+        if allFailed {
+            return chinese ? "所有使用中的线路测速连续失败" : "Latency tests keep failing on all active lines"
+        }
+        return chinese ? "部分线路测速连续失败" : "Latency tests keep failing on some lines"
+    }
+}
+
 struct MainPopover: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var updater: AppUpdateChecker
@@ -390,7 +399,7 @@ struct MainPopover: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                DialControl(phase: dialPhase, attentionTint: dangerColor, connectedTint: connectedColor, diameter: 112) {
+                DialControl(phase: dialPhase, attentionTint: dangerColor, connectedTint: dialTint, diameter: 112) {
                     if state.scenarioSwitchTargetID != nil && state.isConnected {
                         state.cancelPendingScenarioSwitch()
                     } else if state.isConnected || state.isBusy {
@@ -414,6 +423,10 @@ struct MainPopover: View {
             .environment(\.colorScheme, .dark)
             .background { DialInstrumentSurface() }
             .clipShape(RoundedRectangle(cornerRadius: 22))
+
+            if let alert = state.lineHealthAlert, !state.isBusy {
+                lineHealthBand(alert)
+            }
 
             if !state.dataUseNoticeAccepted {
                 HStack(alignment: .top, spacing: 8) {
@@ -492,11 +505,45 @@ struct MainPopover: View {
         .padding(.bottom, 14)
     }
 
+    private var dialTint: Color {
+        guard let alert = state.lineHealthAlert else { return connectedColor }
+        return alert.allFailed ? dangerColor : warningColor
+    }
+
+    private func lineHealthBand(_ alert: LineHealthAlert) -> some View {
+        let retrying = state.isRetryingFailedLines
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(dialTint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(alert.summary(chinese: state.language == .zh))
+                    .font(.subheadline.weight(.semibold))
+                Text(alert.names.joined(separator: state.tr("、", ", ")))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(retrying ? state.tr("复测中…", "Retesting…") : state.tr("重新测速", "Retest")) {
+                state.retryFailedLines()
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(retrying)
+        }
+        .padding(10)
+        .background(dialTint.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private var dialTitle: String {
         if state.surveyingRegion && !state.isBusy && !state.isConnected {
             return state.tr("正在选择场景…", "Choosing a scenario…")
         }
         if state.isBusy { return dialActivityTitle }
+        if state.lineHealthAlert != nil {
+            return state.tr("已连接 · 线路异常", "Connected · Line issue")
+        }
         if let loginFailure = AnyConnectLoginFailure(message: state.statusText) {
             return loginFailure == .rejectedSession
                 ? state.tr("VPN 网关拒绝连接", "VPN connection rejected")

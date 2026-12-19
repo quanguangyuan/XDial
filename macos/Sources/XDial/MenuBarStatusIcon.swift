@@ -4,11 +4,8 @@ import AppKit
 /// 绘制时整体缩放到 `canvasSize`；用 drawingHandler 而不是预烘焙位图，使 1x / 2x
 /// 菜单栏都按目标分辨率重画。
 ///
-/// 除「有更新」外都是 template image，由系统按菜单栏明暗与按下态着色。
-/// 「有更新」需要一枚品牌 Danger 实色圆点，template 会把它一起压成单色，
-/// 因此单独按菜单栏当前明暗生成一张非模板图；墨色由调用方从 label 的
-/// colorScheme 得到——它跟随真实菜单栏（含壁纸导致的深色），不受 App 外观
-/// 覆盖影响。
+/// 更新圆点和线路告警使用非模板图，保留各自的颜色。调用方从 label 的
+/// colorScheme 取得菜单栏实际明暗，不受 App 外观覆盖影响。
 enum MenuBarStatusIcon {
     enum ConnectionState: Equatable {
         case disconnected
@@ -19,21 +16,23 @@ enum MenuBarStatusIcon {
         case connectedProxyOnly
     }
 
-    /// 错误优先级高于更新；两者同时存在时只显示错误，避免小尺寸图标过载。
+    /// 连接或安装错误优先于线路告警，告警优先于更新。
     /// 错误是一张独立字形（空心环 + 叹号），不与连接底图叠加。
     enum Badge: Equatable {
         case none
         case update
         case error
+        case lineFailure(allFailed: Bool)
 
-        static func resolve(hasError: Bool, updateAvailable: Bool) -> Badge {
+        static func resolve(hasError: Bool, updateAvailable: Bool, lineAlert: LineHealthAlert? = nil) -> Badge {
             if hasError { return .error }
+            if let lineAlert { return .lineFailure(allFailed: lineAlert.allFailed) }
             if updateAvailable { return .update }
             return .none
         }
     }
 
-    /// 只影响非模板的「有更新」图：菜单栏为深色时墨色用白、圆点用 Danger 深色档。
+    /// 只影响带颜色的非模板图。
     enum MenuBarTone: Equatable {
         case light
         case dark
@@ -71,15 +70,14 @@ enum MenuBarStatusIcon {
         menuBarTone: MenuBarTone,
         animationFrame: Int = 0
     ) -> NSImage {
-        let isTemplate = badge != .update
+        let isTemplate = badge == .none || badge == .error
         let ink: NSColor = isTemplate
             ? .black
             : (menuBarTone == .dark ? .white : .black)
-        let dot = XDialBrandPalette.color(
-            menuBarTone == .dark
-                ? XDialBrandPalette.dangerDarkHex
-                : XDialBrandPalette.dangerLightHex
-        )
+        let dark = menuBarTone == .dark
+        let accent = badge == .lineFailure(allFailed: false)
+            ? XDialBrandPalette.color(dark ? XDialBrandPalette.warningDarkHex : XDialBrandPalette.warningLightHex)
+            : XDialBrandPalette.color(dark ? XDialBrandPalette.dangerDarkHex : XDialBrandPalette.dangerLightHex)
 
         let image = NSImage(
             size: NSSize(width: canvasSize, height: canvasSize),
@@ -91,7 +89,7 @@ enum MenuBarStatusIcon {
                     connection: connection,
                     badge: badge,
                     ink: ink,
-                    dot: dot,
+                    accent: accent,
                     frame: animationFrame
                 )
             }
@@ -164,12 +162,18 @@ enum MenuBarStatusIcon {
         connection: ConnectionState,
         badge: Badge,
         ink: NSColor,
-        dot: NSColor,
+        accent: NSColor,
         frame: Int
     ) {
-        if badge == .error {
+        switch badge {
+        case .error:
             drawErrorGlyph(ink: ink)
             return
+        case .lineFailure:
+            drawErrorGlyph(ink: accent)
+            return
+        case .none, .update:
+            break
         }
 
         switch connection {
@@ -189,7 +193,7 @@ enum MenuBarStatusIcon {
         }
 
         if badge == .update {
-            dot.setFill()
+            accent.setFill()
             RotaryDial.circle(at: updateDotCenter, radius: updateDotRadius).fill()
         }
     }

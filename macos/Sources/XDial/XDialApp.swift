@@ -67,15 +67,15 @@ extension Notification.Name {
 private struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
     // label 的 colorScheme 来自 status item 所在的 NSStatusBarWindow，跟随真实
-    // 菜单栏明暗（含壁纸压暗），不受设置页外观覆盖影响；只用于非模板的「有更新」图。
+    // 菜单栏明暗（含壁纸压暗），不受设置页外观覆盖影响；只用于带颜色的非模板图。
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var trafficInfo: TrafficInfo
     let connected: Bool
     let proxyOnly: Bool
     let connecting: Bool
-    let hasError: Bool
-    let updateAvailable: Bool
+    let badge: MenuBarStatusIcon.Badge
+    let accessibilityTitle: String
     let trafficTransactionID: String?
     let downloadLabel: String
     let uploadLabel: String
@@ -96,10 +96,7 @@ private struct MenuBarLabel: View {
         let tone: MenuBarStatusIcon.MenuBarTone = colorScheme == .dark ? .dark : .light
         let icon = MenuBarStatusIcon.image(
             connection: connection,
-            badge: .resolve(
-                hasError: hasError,
-                updateAvailable: updateAvailable
-            ),
+            badge: badge,
             menuBarTone: tone,
             animationFrame: animationFrame
         )
@@ -114,10 +111,10 @@ private struct MenuBarLabel: View {
                 download: download,
                 upload: upload
             )
-            label = "\(XDialBuildIdentity.productTitle), \(downloadLabel) \(TrafficInfo.formatRate(download)), \(uploadLabel) \(TrafficInfo.formatRate(upload))"
+            label = "\(accessibilityTitle), \(downloadLabel) \(TrafficInfo.formatRate(download)), \(uploadLabel) \(TrafficInfo.formatRate(upload))"
         } else {
             image = icon
-            label = XDialBuildIdentity.productTitle
+            label = accessibilityTitle
         }
         // MenuBarExtra projects its label into a status item image and title.
         // Put both rows inside the image so macOS preserves their layout.
@@ -225,6 +222,12 @@ struct XDialApp: App {
         return trafficTransactionID
     }
 
+    private var menuBarTitle: String {
+        let title = XDialBuildIdentity.productTitle
+        guard !state.hasMenuBarError, let alert = state.lineHealthAlert else { return title }
+        return title + ", " + alert.summary(chinese: state.language == .zh)
+    }
+
     var body: some Scene {
         MenuBarExtra(isInserted: menuBar.insertion) {
             MainPopover(trafficInfo: trafficInfo)
@@ -240,8 +243,12 @@ struct XDialApp: App {
                 proxyOnly: state.isConnected
                     && state.committedIngress?.mode == .localSOCKS,
                 connecting: state.isBusy,
-                hasError: state.hasMenuBarError,
-                updateAvailable: updateChecker.isUpdateAvailable,
+                badge: .resolve(
+                    hasError: state.hasMenuBarError,
+                    updateAvailable: updateChecker.isUpdateAvailable,
+                    lineAlert: state.lineHealthAlert
+                ),
+                accessibilityTitle: menuBarTitle,
                 trafficTransactionID: state.showsMenuBarTraffic ? trafficTransactionID : nil,
                 downloadLabel: state.tr("下载速度", "Download speed"),
                 uploadLabel: state.tr("上传速度", "Upload speed")

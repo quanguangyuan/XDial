@@ -39,6 +39,26 @@ final class ConnectionNoticeTests: XCTestCase {
         )
     }
 
+    func testLineProbeNoticeUsesDisconnectSettingAndOmitsScenarioName() {
+        let notice = ConnectionNotice.lineProbesFailed
+        XCTAssertEqual(notice.preferenceKey, ConnectionNotice.disconnectPreferenceKey)
+        XCTAssertFalse(notice.answersUserAction)
+        XCTAssertEqual(
+            notice.payload(chinese: true, scenarioName: "办公"),
+            .init(
+                title: "XDial 线路测速失败",
+                body: "当前场景正在使用的所有线路都已连续测速失败。请检查网络或重试。"
+            )
+        )
+        XCTAssertEqual(
+            notice.payload(chinese: false, scenarioName: "Office"),
+            .init(
+                title: "XDial line tests failed",
+                body: "All active lines in the current scenario failed repeated latency tests. Check your network or try again."
+            )
+        )
+    }
+
     func testReconnectStateNotifiesOnceAfterUnexpectedDisconnectRecovery() {
         var state = ConnectionReconnectNoticeState()
         XCTAssertNil(state.automaticReconnectCommitted(preferenceEpoch: "initial"))
