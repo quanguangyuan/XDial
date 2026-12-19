@@ -135,4 +135,57 @@ final class LineHealthAlertTests: XCTestCase {
         store.bind(transactionID: nil)
         XCTAssertNil(store.healthAlert)
     }
+
+    func testStoppingATestRevokesItsAutomaticRetest() async throws {
+        let store = LineLatencyStore()
+        var probes = 0
+        var held: [(Result<[ProviderLineLatency], Error>) -> Void] = []
+        var hold = false
+        store.request = { _, id, _, reply in
+            guard id != nil else { reply(.success([])); return }
+            probes += 1
+            if hold { held.append(reply) } else { reply(.failure(LineProbeError.failed)) }
+        }
+        store.bind(transactionID: "t", profileID: "p", lines: [direct])
+        store.test([direct], profileID: "p")
+        try await settle(store)
+        XCTAssertEqual(probes, 1)
+
+        // An unconfirmed failure has only a scheduled retest to lose.
+        hold = true
+        let first = store.test([direct], profileID: "p")
+        for _ in 0..<100 where held.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        store.cancel(first)
+        held.forEach { $0(.failure(LineProbeError.failed)) }
+        held = []
+        try await Task.sleep(for: .milliseconds(50))
+        store.retryFailedLines(now: .distantFuture)
+        XCTAssertTrue(store.testing.isEmpty)
+        XCTAssertEqual(probes, 2)
+        XCTAssertNil(store.healthAlert)
+
+        // A confirmed failure stays visible, but only a manual retry probes again.
+        hold = false
+        store.test([direct], profileID: "p")
+        try await settle(store)
+        store.retryFailedLines(now: .distantFuture)
+        try await settle(store)
+        XCTAssertEqual(store.healthAlert, .init(names: ["Direct"], allFailed: true))
+        hold = true
+        let second = store.test([direct], profileID: "p")
+        for _ in 0..<100 where held.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        store.cancel(second)
+        held.forEach { $0(.failure(LineProbeError.failed)) }
+        held = []
+        try await Task.sleep(for: .milliseconds(50))
+        let before = probes
+        store.retryFailedLines(now: .distantFuture)
+        XCTAssertTrue(store.testing.isEmpty)
+        XCTAssertEqual(probes, before)
+        XCTAssertNotNil(store.healthAlert)
+        hold = false
+        store.retryFailedLines(manual: true)
+        try await settle(store)
+        XCTAssertEqual(probes, before + 1)
+    }
 }

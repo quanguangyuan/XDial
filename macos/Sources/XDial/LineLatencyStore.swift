@@ -30,6 +30,9 @@ final class LineLatencyStore: ObservableObject {
         let failures: Int
         var confirmed: Bool { failures >= 2 }
         let retryAfter: Date
+        /// The user stopped a test: keep the confirmed failure visible, but only
+        /// a manual retry may probe the line again.
+        var suspended = false
     }
     private var probeRetries: [String: ProbeRetry] = [:]
     private var coversAllExits = false
@@ -125,6 +128,11 @@ final class LineLatencyStore: ObservableObject {
                 queueGroups.removeValue(forKey: key.line.id)
                 runtimeTokens.removeValue(forKey: key.line.id)
                 testing.remove(key.line.id)
+                // A stop also revokes the pending automatic retest.
+                if let retry = probeRetries[key.line.id] {
+                    if retry.confirmed { probeRetries[key.line.id]?.suspended = true }
+                    else { probeRetries.removeValue(forKey: key.line.id) }
+                }
             case let .standalone(key):
                 standaloneQueue.removeAll { $0 == key }
                 standaloneTargets.removeValue(forKey: key)
@@ -474,7 +482,7 @@ final class LineLatencyStore: ObservableObject {
         guard let profileID, transactionID != nil else { return }
         let targets = probeRetries.keys.sorted().compactMap { id -> Line? in
             guard let probe = probeRetries[id], !testing.contains(id),
-                  manual ? probe.confirmed : probe.retryAfter <= now else { return nil }
+                  manual ? probe.confirmed : (!probe.suspended && probe.retryAfter <= now) else { return nil }
             return lines[id]
         }
         if !targets.isEmpty { test(targets, profileID: profileID, scope: .committedExit) }
