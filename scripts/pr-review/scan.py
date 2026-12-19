@@ -2333,32 +2333,88 @@ def sync_pr_labels(
     return {"added": to_add, "removed": to_remove}
 
 
-# The main CI workflow is reviewed on its actual diff. Its patch must stay clear
-# of the surfaces below; release, preview and composite-action files still veto.
+# The main CI workflow is reviewed on its actual diff, but only plain run steps
+# and job timeouts may differ. Release, preview and composite-action files still veto.
 REVIEWABLE_WORKFLOW = ".github/workflows/ci.yml"
-SENSITIVE_WORKFLOW_LINE_RE = re.compile(
-    r"^\s*(?:-\s*)?(?:on|permissions|uses|runs-on|environment|concurrency|continue-on-error"
-    r"|container|services|secrets|workflow_call|workflow_run|workflow_dispatch|pull_request_target"
-    r"|schedule|push|pull_request|branches|branches-ignore|paths|paths-ignore|id-token)\s*:"
-    r"|secrets\.|github\.token|GITHUB_TOKEN|ACTIONS_\w*TOKEN|ACTIONS_ID_TOKEN|id-token"
-    r"|pull_request_target|workflow_run|self-hosted",
-    re.IGNORECASE,
-)
 
 
-def workflow_patch_requires_manual_review(entry: dict[str, Any]) -> bool:
-    """Veto CI workflow edits that touch triggers, permissions, secrets, actions or runners."""
-    if entry.get("status") != "modified" or entry.get("previous_filename"):
-        return True
-    patch = entry.get("patch")
-    if not isinstance(patch, str) or not patch.strip():
-        return True
-    for line in patch.splitlines():
-        if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
+def is_plain_run_step(lines: list[str]) -> bool:
+    """A step holding only name, run and timeout-minutes, with no expressions."""
+    if any("${{" in line for line in lines):
+        return False
+    keys: set[str] = set()
+    in_block = False
+    for line in [" " * 8 + lines[0][8:], *lines[1:]]:
+        if in_block and (not line.strip() or line.startswith(" " * 10)):
             continue
-        if SENSITIVE_WORKFLOW_LINE_RE.search(line[1:]):
-            return True
-    return False
+        in_block = False
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = re.fullmatch(r" {8}(name|run|timeout-minutes): +(\S.*)", line.rstrip())
+        if not match or match[1] in keys:
+            return False
+        keys.add(match[1])
+        if match[1] == "run" and re.fullmatch(r"[|>][+-]?", match[2]):
+            in_block = True
+        # Anchors, tags, flow collections and quoted scalars can reach past this step.
+        elif match[2][0] in "&*!{[|>\"'":
+            return False
+    return "run" in keys
+
+
+def workflow_skeleton(text: str) -> list[str] | None:
+    """Everything in a workflow that automatic review may not change.
+
+    Unrecognized layouts stay in the skeleton, so they can only veto.
+    """
+    if any(char in text for char in "\x85\u2028\u2029"):
+        return None
+    lines = text.split("\n")
+    kept: list[str] = []
+    in_jobs = in_steps = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        end = index + 1
+        meaningful = bool(line.strip()) and not line.lstrip().startswith("#")
+        if in_steps and line.startswith("      - "):
+            while end < len(lines) and (not lines[end].strip() or lines[end].startswith(" " * 8)
+                                        or lines[end].lstrip().startswith("#")):
+                end += 1
+            if not is_plain_run_step(lines[index:end]):
+                kept.extend(item for item in lines[index:end]
+                            if item.strip() and not item.lstrip().startswith("#"))
+        elif meaningful:
+            if not line.startswith(" "):
+                in_jobs = line.rstrip() == "jobs:"
+            in_steps = (in_jobs and line.rstrip() == "    steps:") or (in_steps and line.startswith(" " * 5))
+            if in_jobs:
+                line = re.sub(r"^(    timeout-minutes:) +\d+ *$", r"\1 N", line)
+            kept.append(line)
+        index = end
+    return kept
+
+
+def fetch_workflow_text(repo: str, sha: str) -> str:
+    return run_gh(["api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.raw+json",
+                   f"repos/{repo}/contents/{REVIEWABLE_WORKFLOW}?ref={quote(sha, safe='')}"])
+
+
+def check_workflow_change(repo: str, *, base_sha: str, head_sha: str, paths: list[str]) -> None:
+    """Compare the CI workflow at the merge base and the head; patches lack parent keys."""
+    raw = run_gh(["api", "--hostname", "github.com",
+                  f"repos/{repo}/compare/{quote(base_sha, safe='')}...{quote(head_sha, safe='')}"])
+    entries, truncated = parse_compare_files(raw, expected_count=None)
+    workflow = [entry for entry in entries
+                if REVIEWABLE_WORKFLOW in (entry.get("filename"), entry.get("previous_filename"))]
+    merge_base = str((json.loads(raw).get("merge_base_commit") or {}).get("sha") or "")
+    if (truncated or extract_changed_paths(entries) != paths or len(workflow) != 1
+            or workflow[0].get("status") != "modified" or not merge_base):
+        raise CommandError("CI workflow change cannot be verified")
+    before = workflow_skeleton(fetch_workflow_text(repo, merge_base))
+    after = workflow_skeleton(fetch_workflow_text(repo, head_sha))
+    if before is None or before != after:
+        raise CommandError("CI workflow changes more than plain run steps and job timeouts")
 
 
 def requires_manual_review(path: str) -> bool:
@@ -2366,7 +2422,7 @@ def requires_manual_review(path: str) -> bool:
     # Only governance, workflow, signing/privilege and release surfaces veto here.
     # Core networking, dependency patches and build/test scripts are reviewed on
     # their actual behavior and may merge automatically. The main CI workflow is
-    # checked by workflow_patch_requires_manual_review instead, by exact path only.
+    # checked by check_workflow_change instead, by exact path only.
     if path == REVIEWABLE_WORKFLOW:
         return False
     path = path.strip().replace("\\", "/").lower()
@@ -2397,16 +2453,8 @@ def check_auto_review_scope(repo: str, pr: dict[str, Any]) -> None:
     )
     if truncated or not paths or any(requires_manual_review(path) for path in paths):
         raise CommandError("sensitive or incomplete changes require maintainer review")
-    if REVIEWABLE_WORKFLOW not in paths:
-        return
-    entries, truncated = fetch_commit_changed_entries(
-        repo, base_sha=pr.get("baseRefOid") or "", head_sha=pr["headRefOid"], expected_count=count,
-    )
-    workflow = [entry for entry in entries
-                if REVIEWABLE_WORKFLOW in (entry.get("filename"), entry.get("previous_filename"))]
-    if (truncated or extract_changed_paths(entries) != paths or len(workflow) != 1
-            or workflow_patch_requires_manual_review(workflow[0])):
-        raise CommandError("CI workflow change touches triggers, permissions, secrets, actions or runners")
+    if REVIEWABLE_WORKFLOW in paths:
+        check_workflow_change(repo, base_sha=pr.get("baseRefOid") or "", head_sha=pr["headRefOid"], paths=paths)
 
 
 def live_branch_checks(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
