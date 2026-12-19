@@ -13,8 +13,57 @@ import (
 	"sslcon/session"
 
 	"go.uber.org/atomic"
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
+
+func TestCopyVPNPacket(t *testing.T) {
+	for _, reserve := range []int{0, 20, 64} {
+		payload := buffer.MakeWithData([]byte("first"))
+		tail := buffer.MakeWithData([]byte("second"))
+		payload.Merge(&tail)
+		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{ReserveHeaderBytes: reserve, Payload: payload})
+		want := []byte("firstsecond")
+		if reserve != 0 {
+			h := pkt.NetworkHeader().Push(20)
+			for i := range h {
+				h[i] = byte(i)
+			}
+			want = append(bytes.Clone(h), want...)
+		}
+		got := copyVPNPacket(pkt)
+		if reserve != 0 {
+			clear(pkt.NetworkHeader().Slice())
+		}
+		pkt.DecRef()
+		if !bytes.Equal(got, want) || cap(got)-len(got) != 8 {
+			t.Fatalf("reserve=%d got %x cap=%d want %x plus framing", reserve, got, cap(got), want)
+		}
+	}
+}
+
+func BenchmarkVPNPacketCopy(b *testing.B) {
+	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+		ReserveHeaderBytes: 64, Payload: buffer.MakeWithData(make([]byte, 1380)),
+	})
+	defer pkt.DecRef()
+	pkt.NetworkHeader().Push(20)
+	b.Run("intermediate-view", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			view := pkt.ToView()
+			data := make([]byte, view.Size(), view.Size()+8)
+			copy(data, view.AsSlice())
+		}
+	})
+	b.Run("single-copy", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			copyVPNPacket(pkt)
+		}
+	})
+}
 
 func TestNewVPNBridgeRejectsIPv6Address(t *testing.T) {
 	if _, err := NewVPNBridge("2001:db8::1", 1400); err == nil {

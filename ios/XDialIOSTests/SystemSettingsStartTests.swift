@@ -49,6 +49,40 @@ final class SystemSettingsStartTests: XCTestCase {
                        OnDemandStartEnvelopeStore.Slot.allCases.count)
     }
 
+    func testOnlyALiveSettingsSessionCanFillAMissingOnDemandPackage() throws {
+        let saved = anyConnect()
+        let preferred = standalone(scenarioID: "office")
+        let officeData = try entry(preferred)
+        func adopt(
+            source: SystemSettingsStartPolicy.StartSource? = .systemSettings,
+            connected: Bool = true, stopping: Bool = false, allowed: Bool = true,
+            onDemand: OnDemandStartEnvelopeStore.LoadResult = .missing,
+            running: String? = "home", settings: OnDemandStartEnvelopeStore.LoadResult? = nil
+        ) -> OnDemandStartEnvelope? {
+            SystemOnDemandReconnectPolicy.settingsStartEnvelope(
+                source: source, connected: connected, stopping: stopping,
+                allowed: allowed, onDemand: onDemand, runningScenario: running,
+                settings: settings ?? .available(saved), catalogEntry: { _ in officeData }
+            )
+        }
+        XCTAssertEqual(adopt(), saved)
+        XCTAssertEqual(adopt(running: "office"), preferred)
+        XCTAssertNil(adopt(running: "another-scenario"))
+        XCTAssertNil(adopt(running: nil))
+        XCTAssertNil(adopt(source: .app))
+        XCTAssertNil(adopt(source: .onDemand))
+        XCTAssertNil(adopt(source: nil))
+        XCTAssertNil(adopt(connected: false))
+        XCTAssertNil(adopt(stopping: true))
+        XCTAssertNil(adopt(allowed: false))
+        XCTAssertNil(adopt(onDemand: .available(preferred)))
+        XCTAssertNil(adopt(onDemand: .unavailable(-1)))
+        XCTAssertNil(adopt(onDemand: .corrupt))
+        XCTAssertNil(adopt(settings: .missing))
+        XCTAssertNil(adopt(settings: .corrupt))
+        XCTAssertNil(adopt(settings: .unavailable(-1)))
+    }
+
     func testRefreshKeepsTheAccountThatAlreadyConnected() {
         let stored = anyConnect()
         // 换场景、改规则：账号没变就换上新包。

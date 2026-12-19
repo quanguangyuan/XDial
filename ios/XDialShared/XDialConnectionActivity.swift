@@ -38,6 +38,19 @@ extension XDialConnectionAttributes.ContentState {
 
     var speedExpiresAt: Date? { speedSampledAt?.addingTimeInterval(Self.speedLifetime) }
 
+    /// Keep the visible values fresh without asking WidgetKit to redraw identical
+    /// text every sample. Leave one sampling interval before expiry.
+    func needsSpeedUpdate(download: Double?, upload: Double?, at now: Date) -> Bool {
+        guard let last = speedSampledAt, now >= last,
+              now.timeIntervalSince(last) < Self.speedLifetime - 2 else { return true }
+        func changed(_ old: Double?, _ new: Double?) -> Bool {
+            guard old != new else { return false }
+            return XDialSpeedFormat.full(old) != XDialSpeedFormat.full(new)
+                || XDialSpeedFormat.short(compactSpeed(old)) != XDialSpeedFormat.short(compactSpeed(new))
+        }
+        return changed(downloadBytesPerSecond, download) || changed(uploadBytesPerSecond, upload)
+    }
+
     func displayed(isStale: Bool, at now: Date = Date()) -> Self {
         guard !isStale, let expiry = speedExpiresAt, expiry > now else {
             return clearingSpeed()

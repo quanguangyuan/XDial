@@ -324,6 +324,17 @@ func (b *VPNBridge) vpnToStack(cSess *session.ConnSession) {
 	}
 }
 
+// The async sslcon writer owns the packet after gVisor drops its reference.
+// Copy once into that final buffer, skipping unused header space and leaving
+// room for the same eight bytes of framing as before.
+func copyVPNPacket(pkt stack.PacketBufferPtr) []byte {
+	data := make([]byte, 0, pkt.Size()+8)
+	for _, part := range pkt.AsSlices() {
+		data = append(data, part...)
+	}
+	return data
+}
+
 // stackToVPN reads outgoing IP packets from gVisor and sends to sslcon VPN tunnel.
 func (b *VPNBridge) stackToVPN(cSess *session.ConnSession) {
 	for {
@@ -331,10 +342,7 @@ func (b *VPNBridge) stackToVPN(cSess *session.ConnSession) {
 		if pkt.IsNil() {
 			return
 		}
-		view := pkt.ToView()
-		sz := view.Size()
-		data := make([]byte, sz, sz+8)
-		copy(data, view.AsSlice())
+		data := copyVPNPacket(pkt)
 		pkt.DecRef()
 		if b.packetAllowed != nil && !b.packetAllowed(data, false) {
 			continue

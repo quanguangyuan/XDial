@@ -37,6 +37,12 @@ enum ConnectionTimeline {
         case failed
     }
 
+    /// Physical footprint of the extension process, measured at an existing lifecycle event.
+    struct Footprint: Codable, Equatable, Sendable {
+        let currentKiB: UInt64
+        let peakKiB: UInt64
+    }
+
     struct Event: Codable, Equatable, Sendable {
         /// Wall-clock milliseconds since 1970; comparable across the two processes.
         var t: Int64
@@ -49,6 +55,7 @@ enum ConnectionTimeline {
         var detail: String?
         var occurrences: Int?
         var lastAt: Int64?
+        var footprint: Footprint?
     }
 
     struct Session: Codable, Equatable, Sendable {
@@ -62,12 +69,14 @@ enum ConnectionTimeline {
         var stopRequestedAt: Int64?
         var stopReason: Event?
         var runtimeDisconnect: Event?
+        var systemDisconnect: Event?
 
         mutating func record(_ event: Event) {
             if event.stage == "app.connection_established" { systemConnectedAt = event.t }
             if event.stage == "app.stop_requested" { stopRequestedAt = event.t }
             if event.stage == "tunnel.runtime_disconnected" { runtimeDisconnect = event }
             if event.stage == "tunnel.stop_reason" { stopReason = event }
+            if event.stage == "app.disconnect_error" { systemDisconnect = event }
             if event.occurrences != nil,
                let index = events.lastIndex(where: {
                    $0.stage == event.stage && $0.t == event.t && $0.detail == event.detail && $0.result == event.result
@@ -174,6 +183,7 @@ enum ConnectionTimeline {
             ("service-backoff", "backoff"), ("connection is not running", "engine-stopped"),
             ("连接引擎未运行", "engine-stopped"), ("outbound is unavailable", "outbound-missing"),
             ("connection changed", "connection-changed"), ("响应无效", "bad-reply"),
+            ("自动判断已失效", "decision-stale"),
             ("不可用", "unavailable"), ("cancel", "cancelled"), ("取消", "cancelled"),
         ]
         var found: [String] = []
@@ -237,7 +247,7 @@ enum ConnectionTimeline {
 enum TunnelEngineStatusEvent: Equatable, Sendable {
     case disconnected
     case lineReconnecting(line: String, attempt: Int?, maxAttempts: Int?, closeCode: String?)
-    case lineHealth(state: String, reason: String)
+    case lineHealth(state: String, reason: String, probes: [String])
     case lineConnected(line: String, attempt: Int?, maxAttempts: Int?)
     case lineWaiting(line: String, reason: String?, attempt: Int?, maxAttempts: Int?)
 
@@ -265,7 +275,12 @@ enum TunnelEngineStatusEvent: Equatable, Sendable {
             guard let state = object["health"] as? String, state == "ok" || LineHealth(rawValue: state) != nil,
                   let reason = object["reason"] as? String, ["dns-timeout", "network-change"].contains(reason)
             else { return nil }
-            return .lineHealth(state: state, reason: reason)
+            let probes = ["direct", "tunnel", "dns"].compactMap { key -> String? in
+                guard let value = object[key + "_probe"] as? String,
+                      ["ok", "timeout", "failed"].contains(value) else { return nil }
+                return "\(key)=\(value)"
+            }
+            return .lineHealth(state: state, reason: reason, probes: probes)
         case "line_connected":
             return .lineConnected(
                 line: normalizedLineLabel(object["line_type"] as? String),
@@ -296,7 +311,7 @@ enum TunnelEngineStatusEvent: Equatable, Sendable {
 
     var timelineResult: ConnectionTimeline.Result? {
         switch self {
-        case .lineHealth(let state, _): return state == "ok" ? .ok : .failed
+        case .lineHealth(let state, _, _): return state == "ok" ? .ok : .failed
         case .lineConnected: return .ok
         case .disconnected, .lineReconnecting, .lineWaiting: return nil
         }
@@ -315,8 +330,8 @@ enum TunnelEngineStatusEvent: Equatable, Sendable {
                 parts.append(closeCode)
             }
             return parts.joined(separator: " ")
-        case .lineHealth(let state, let reason):
-            return "anyconnect \(reason) \(state)"
+        case .lineHealth(let state, let reason, let probes):
+            return (["anyconnect", reason, state] + probes).joined(separator: " ")
         case .lineConnected(let line, let attempt, let maxAttempts):
             var parts = [line]
             if let budget = Self.attemptSummary(attempt: attempt, maxAttempts: maxAttempts) {
@@ -442,11 +457,12 @@ final class ConnectionTimelineStore: @unchecked Sendable {
         result: ConnectionTimeline.Result? = nil,
         ms: Int? = nil,
         detail: String? = nil,
-        at timestamp: Int64? = nil
+        at timestamp: Int64? = nil,
+        footprint: ConnectionTimeline.Footprint? = nil
     ) {
         let event = ConnectionTimeline.Event(
             t: timestamp ?? ConnectionTimeline.nowMilliseconds(), src: source, stage: stage,
-            result: result, ms: ms, detail: ConnectionTimeline.sanitized(detail))
+            result: result, ms: ms, detail: ConnectionTimeline.sanitized(detail), footprint: footprint)
         Self.queue.async { [self] in
             if event.stage == "tunnel.scenario_decision", !preferActiveSession {
                 if var previous = survey, id == surveySession,
@@ -454,6 +470,7 @@ final class ConnectionTimelineStore: @unchecked Sendable {
                     previous.occurrences = (previous.occurrences ?? 1) + 1
                     previous.lastAt = event.t
                     previous.ms = event.ms
+                    previous.footprint = event.footprint
                     survey = previous
                     surveyDirty = true
                     if checkpoint == nil {
@@ -499,6 +516,17 @@ final class ConnectionTimelineStore: @unchecked Sendable {
                 session.record(event)
                 file.sessions.append(session)
             }
+        }
+    }
+
+    /// The error callback may run after the provider removed its active marker or
+    /// after a new session started. Associate it with the observed transition.
+    func recordDisconnectError(_ detail: String, at timestamp: Int64) {
+        Self.queue.async { [self] in
+            guard let session = read(.tunnel).sessions.last(where: { $0.startedAt <= timestamp }) else { return }
+            let event = ConnectionTimeline.Event(t: timestamp, src: .app, stage: "app.disconnect_error",
+                                                  detail: ConnectionTimeline.sanitized(detail))
+            persist(event, session: session.id)
         }
     }
 
@@ -558,6 +586,7 @@ final class ConnectionTimelineStore: @unchecked Sendable {
             session.startOrigin = app.startOrigin ?? session.startOrigin
             session.systemConnectedAt = app.systemConnectedAt ?? session.systemConnectedAt
             session.stopRequestedAt = app.stopRequestedAt ?? session.stopRequestedAt
+            session.systemDisconnect = app.systemDisconnect ?? session.systemDisconnect
             session.events = app.events + session.events
             session.events.sort { $0.t < $1.t }
             let excess = max(0, session.events.count - ConnectionTimeline.maxEventsPerSession)
@@ -609,6 +638,12 @@ enum ConnectionTimelineReport {
         var lines: [String] = []
         func ending(_ session: ConnectionTimeline.Session, previous: Bool) {
             let label = previous ? (isChinese ? "上次连接" : "Previous session") : (isChinese ? "本次连接" : "Latest session")
+            if let event = session.events.last(where: { $0.footprint != nil }), let memory = event.footprint {
+                let usage = String(format: "%.1f MiB", Double(memory.currentKiB) / 1024)
+                let peak = String(format: "%.1f MiB", Double(memory.peakKiB) / 1024)
+                lines.append("\(label) · \(time(event.lastAt ?? event.t)) · " +
+                             (isChinese ? "隧道内存 \(usage) · 进程峰值 \(peak)" : "Tunnel memory \(usage) · process peak \(peak)"))
+            }
             if let t = session.stopRequestedAt ?? session.events.last(where: { $0.stage == "app.stop_requested" })?.t {
                 lines.append("\(label) · \(time(t)) · " + (isChinese ? "App 请求断开" : "App requested stop"))
             }
@@ -618,9 +653,14 @@ enum ConnectionTimelineReport {
                 lines.append("\(label) · \(time(event.t)) · " + (isChinese ? "引擎断开" : "Engine disconnected")
                              + (event.detail.map { " " + $0 } ?? ""))
             }
+            let systemError = session.systemDisconnect ?? session.events.last(where: { $0.stage == "app.disconnect_error" })
+            if let event = systemError, let detail = event.detail, detail != "none" {
+                lines.append("\(label) · \(time(event.t)) · " + (isChinese ? "系统断开错误 " : "System disconnect error ") + detail)
+            }
             if let event = session.stopReason ?? session.events.last(where: { $0.stage == "tunnel.stop_reason" }) {
                 lines.append("\(label) · \(time(event.t)) · " + (isChinese ? "系统停止原因 " : "System stop reason ") + (event.detail ?? "?"))
-            } else if runtimeDisconnect == nil, session.id != file.activeSessionID {
+            } else if runtimeDisconnect == nil, systemError?.detail == nil || systemError?.detail == "none",
+                      session.id != file.activeSessionID {
                 let last = session.events.map { $0.lastAt ?? $0.t }.max() ?? session.startedAt
                 lines.append("\(label) · " + (isChinese ? "最后记录 " : "Last record ") + time(last)
                              + (isChinese ? " · 停止原因未知" : " · stop reason unknown"))

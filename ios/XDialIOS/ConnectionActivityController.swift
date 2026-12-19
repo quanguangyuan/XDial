@@ -76,6 +76,11 @@ final class ConnectionActivityController {
                     self.refreshSampling()
                     return
                 }
+                guard !Activity<XDialConnectionAttributes>.activities.isEmpty else {
+                    lastSample = nil
+                    estimator = TrafficRateEstimator()
+                    continue
+                }
                 let start = self.app.engine.connectedAt
                 let totals = await self.app.trafficTotals()
                 guard !Task.isCancelled else { return }
@@ -96,7 +101,9 @@ final class ConnectionActivityController {
                 for activity in Activity<XDialConnectionAttributes>.activities {
                     guard !Task.isCancelled else { return }
                     var state = activity.content.state
-                    guard state.connectedAt != nil else { continue }
+                    guard state.connectedAt != nil, state.needsSpeedUpdate(
+                        download: rate.downloadBytesPerSecond, upload: rate.uploadBytesPerSecond, at: now
+                    ) else { continue }
                     state.downloadBytesPerSecond = rate.downloadBytesPerSecond
                     state.uploadBytesPerSecond = rate.uploadBytesPerSecond
                     state.speedSampledAt = now
@@ -137,7 +144,7 @@ final class ConnectionActivityController {
                 phase: .connected,
                 title: app.tr("已连接", "Connected"),
                 scenarioName: scenario,
-                connectedAt: app.engine.connectedAt ?? Date(),
+                connectedAt: app.engine.connectedAt ?? lastState?.connectedAt ?? Date(),
                 detail: detail
             )
         default:

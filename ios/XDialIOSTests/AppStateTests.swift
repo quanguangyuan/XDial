@@ -1855,6 +1855,7 @@ final class AppStateTests: XCTestCase {
         let app = AppState(engine: engine, tunnelManager: manager, persistence: makePersistence())
         app.profile = configuredProfile()
         app.profile.scenarios.append(Scenario(id: "place", name: "Place", defaultLineID: "direct"))
+        app.profile.ensureConnectivityTestConfiguration()
         let unchanged = app.profile
         app.currentWiFiSSID = { nil }
         app.scenarioAutoPolicyProvider = { ScenarioAutoPolicy.make(profile: $0, enabled: true, regionScenarios: [:]) }

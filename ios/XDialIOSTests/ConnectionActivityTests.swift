@@ -18,6 +18,22 @@ final class ConnectionActivityTests: XCTestCase {
         )
     }
 
+    func testOnlyPublishChangedSpeedLabelsOrRenewBeforeExpiry() {
+        let now = Date(timeIntervalSince1970: 2000)
+        var sample = state(download: 12_300, upload: 0)
+        XCTAssertTrue(sample.needsSpeedUpdate(download: 12_300, upload: 0, at: now))
+        sample.speedSampledAt = now
+        let next = now.addingTimeInterval(2)
+        XCTAssertFalse(sample.needsSpeedUpdate(download: 12_350, upload: 0, at: next))
+        XCTAssertTrue(sample.needsSpeedUpdate(download: 12_350, upload: 1, at: next))
+        XCTAssertTrue(sample.needsSpeedUpdate(download: 12_350, upload: 0, at: now.addingTimeInterval(4)))
+        XCTAssertTrue(sample.needsSpeedUpdate(download: nil, upload: nil, at: next))
+        XCTAssertTrue(sample.needsSpeedUpdate(download: 12_300, upload: 0, at: now.addingTimeInterval(-1)))
+        // A compact label change must reach the island, even at a rounding boundary.
+        sample.downloadBytesPerSecond = 1_249_999
+        XCTAssertTrue(sample.needsSpeedUpdate(download: 1_250_000, upload: 0, at: next))
+    }
+
     func testSpeedExpiresWithoutLosingConnectionState() {
         let now = Date()
         var sample = state(download: 2_000, upload: 3_000)
