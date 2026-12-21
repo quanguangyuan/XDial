@@ -26,11 +26,25 @@ func brokerName() string {
 	return "XDialWintunPublic"
 }
 func brokerPipe() string { return `\\.\pipe\` + brokerName() + "-" + runningRevision() }
-func installedHome() bool {
+
+const brokerDescription = "仅维护 XDial 实验网卡。连接由用户在托盘发起。"
+
+func brokerDisplay() string { return "XDial Wintun " + editionName() }
+
+// The fixed image path of this edition's service installation.
+func installedImage() (string, bool) {
 	root, e := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	exe, err := os.Executable()
-	return e == nil && err == nil && runningRevision() != "unknown" && strings.EqualFold(exe, filepath.Join(root, brokerName(), "xdial-wintun-tray.exe"))
+	return filepath.Join(root, brokerName(), installedGUI), e == nil
 }
+func installedHome() bool {
+	image, ok := installedImage()
+	exe, err := os.Executable()
+	return ok && err == nil && runningRevision() != "unknown" && strings.EqualFold(exe, image)
+}
+
+// The command line prefix the service was registered with. The bound
+// desktop user's SID follows it.
+func brokerCommand(image string) string { return windows.EscapeArg(image) + " -adapter-service " }
 func processIdentity(pid uint32, sameImage bool) (string, error) {
 	if pid == 0 {
 		return "", errLease
@@ -78,14 +92,7 @@ func brokerInstall(remove bool) error {
 			return e
 		}
 		defer s.Close()
-		cfg, e := s.Config()
-		if e != nil || !strings.HasPrefix(cfg.BinaryPathName, windows.EscapeArg(exe)+" -adapter-service ") {
-			return errLease
-		}
-		if _, e = s.Control(svc.Stop); e != nil && e != windows.ERROR_SERVICE_NOT_ACTIVE {
-			return e
-		}
-		if !waitBroker(s, svc.Stopped) {
+		if !ownBroker(s, exe) || !stopBroker(s) {
 			return errLease
 		}
 		return s.Delete()
@@ -101,7 +108,7 @@ func brokerInstall(remove bool) error {
 	if e != nil {
 		return e
 	}
-	s, e := m.CreateService(brokerName(), exe, mgr.Config{StartType: mgr.StartAutomatic, DisplayName: "XDial Wintun " + editionName(), Description: "仅维护 XDial 实验网卡。连接由用户在托盘发起。"}, "-adapter-service", sid)
+	s, e := m.CreateService(brokerName(), exe, mgr.Config{StartType: mgr.StartAutomatic, DisplayName: brokerDisplay(), Description: brokerDescription}, "-adapter-service", sid)
 	if e != nil {
 		return e
 	}
@@ -113,6 +120,36 @@ func brokerInstall(remove bool) error {
 		return errLease
 	}
 	return nil
+}
+
+// ownBroker accepts only the service registered for this image and one
+// well-formed desktop user.
+func ownBroker(s *mgr.Service, image string) bool {
+	cfg, e := s.Config()
+	if e != nil {
+		return false
+	}
+	sid, ok := boundSID(cfg.BinaryPathName, brokerCommand(image))
+	if !ok {
+		return false
+	}
+	parsed, e := windows.StringToSid(sid)
+	return e == nil && parsed.String() == sid
+}
+
+// stopBroker is shared by uninstallation and in-place upgrade. Stopping
+// withdraws any session and releases the adapter before the image is freed.
+func stopBroker(s *mgr.Service) bool {
+	if _, e := s.Control(svc.Stop); e != nil && e != windows.ERROR_SERVICE_NOT_ACTIVE {
+		return false
+	}
+	return waitBroker(s, svc.Stopped)
+}
+func startBroker(s *mgr.Service) bool {
+	if e := s.Start(); e != nil && e != windows.ERROR_SERVICE_ALREADY_RUNNING {
+		return false
+	}
+	return waitBroker(s, svc.Running)
 }
 func waitBroker(s *mgr.Service, want svc.State) bool {
 	for until := time.Now().Add(30 * time.Second); time.Now().Before(until); time.Sleep(150 * time.Millisecond) {

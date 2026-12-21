@@ -48,6 +48,12 @@ func run() error {
 				return errLease
 			}
 			return brokerInstall(os.Args[1] == "-remove-adapter")
+		case "-upgrade-adapter":
+			// Run by the service installer from its staged payload.
+			if len(os.Args) != 3 {
+				os.Exit(upgradeRefused)
+			}
+			os.Exit(upgradeAdapter(os.Args[2]))
 		case "-adapter-service":
 			if len(os.Args) != 3 || !installedHome() {
 				return errLease

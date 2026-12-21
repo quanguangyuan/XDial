@@ -146,7 +146,7 @@ func generalRows(page generalPage, st generalState) []generalRow {
 	case generalAbout:
 		return []generalRow{
 			{key: keyVersion, name: "XDial", state: st.version, detail: "Windows Wintun " + st.edition + " · 测试版"},
-			{key: keyUpdates, name: "手动更新", disabled: true, detail: "测试版不接收自动更新。安装新版前请先卸载当前网卡服务版，再运行新的安装器。"},
+			{key: keyUpdates, name: "手动更新", disabled: true, detail: "测试版不接收自动更新。直接运行同版别的新安装器即可就地升级，账号和配置会保留。"},
 		}
 	}
 	return nil

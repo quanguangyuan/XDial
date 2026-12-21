@@ -82,7 +82,11 @@ func showInstallStatus() {
 	}
 	exe, _ := os.Executable()
 	dir, _ := editionDir()
-	message("安装与维护", fmt.Sprintf("%s\n%s\n\n程序：%s\n配置：%s\n\n修复或升级：先在 Windows「已安装的应用」中卸载当前版本，再运行新的安装器。", diagnosticVersion(), kind, exe, dir), 0x40)
+	maintain := "修复或升级：先在 Windows「已安装的应用」中卸载当前版本，再运行新的安装器。"
+	if installedHome() {
+		maintain = "升级或修复：直接运行同版别的安装器。它会退出托盘、替换程序并重启网卡服务，保留账号、配置和服务绑定的用户。"
+	}
+	message("安装与维护", fmt.Sprintf("%s\n%s\n\n程序：%s\n配置：%s\n\n%s", diagnosticVersion(), kind, exe, dir, maintain), 0x40)
 }
 
 // Windows shows a tray balloon as a system notification. Each kind is off
