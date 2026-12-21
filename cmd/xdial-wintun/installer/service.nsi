@@ -12,7 +12,7 @@ CRCCheck force
 Name "${APP}"
 OutFile "${SETUP}"
 !define MUI_WELCOMEPAGE_TITLE "安装 XDial 网卡服务版"
-!define MUI_WELCOMEPAGE_TEXT "安装会注册自动启动的本机服务并创建 Wintun 虚拟网卡，可能安装驱动。服务仅供安装时的桌面用户使用。退出托盘后仍保留网卡。默认不会自动登录，可在设置的「启动与连接」开启。请先退出旧版托盘。$\r$\n$\r$\n点拨盘即使用已保存的账号连接，临时路由和 DNS 会影响所有应用。断开后清理，卸载时移除服务和网卡。"
+!define MUI_WELCOMEPAGE_TEXT "安装会注册自动启动的本机服务并创建 Wintun 虚拟网卡，可能安装驱动。服务仅供安装时的桌面用户使用。退出托盘后仍保留网卡。默认不会自动登录，可在设置的「启动与连接」开启。$\r$\n$\r$\n已安装同版别时将就地升级：断开连接，退出托盘，替换程序并重启服务。账号、配置、服务绑定的桌面用户和网卡驱动都会保留。$\r$\n$\r$\n点拨盘即使用已保存的账号连接，临时路由和 DNS 会影响所有应用。断开后清理，卸载时移除服务和网卡。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "从开始菜单打开「${APP}」。确认账号后，点击拨盘连接。请勿以管理员身份运行托盘。"
@@ -22,6 +22,9 @@ OutFile "${SETUP}"
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+Var OldName
+Var OldVersion
+
 Section
  SetShellVarContext all
  SetRegView 64
@@ -29,11 +32,12 @@ Section
   SetErrorLevel 1
   Abort
  ${EndIf}
- ; Do not honor /D for the service image. Require a fresh protected directory.
+ ; Do not honor /D for the service image. A fresh install requires a fresh
+ ; protected directory. An existing registration of this edition upgrades.
  StrCpy $INSTDIR "${ROOT}"
- IfFileExists "$SMPROGRAMS\${APP}.lnk" collision
  ReadRegStr $0 HKLM "${KEY}" "InstallLocation"
- StrCmp $0 "" 0 collision
+ StrCmp $0 "" 0 upgrade
+ IfFileExists "$SMPROGRAMS\${APP}.lnk" collision
  System::Call 'kernel32::CreateDirectoryW(w "$INSTDIR", p 0) i.r0'
  StrCmp $0 0 collision
  ClearErrors
@@ -56,7 +60,7 @@ Section
  IfErrors failed
  StrCmp $0 0 done failed
  collision:
- MessageBox MB_ICONSTOP "已有同版别服务或安装目录。请先卸载原网卡服务版。" /SD IDOK
+ MessageBox MB_ICONSTOP "已有的安装目录、注册信息或服务与本安装包不符，无法就地升级。请先在「已安装的应用」卸载原网卡服务版，再运行本安装包。账号和配置会保留。" /SD IDOK
  SetErrorLevel 1
  Abort
  failed:
@@ -67,6 +71,99 @@ Section
  SetOutPath "$TEMP"
  RMDir "$INSTDIR"
  MessageBox MB_ICONSTOP "网卡服务安装失败。请检查桌面用户、系统服务和驱动授权。" /SD IDOK
+ SetErrorLevel 1
+ Abort
+
+ ; In-place upgrade of this edition. Only the fixed directory qualifies. The
+ ; staged helper rechecks the registration, directory and service binding.
+ upgrade:
+ StrCmp $0 "${ROOT}" 0 collision
+ ; $1 records an uninstaller that a rollback could not restore.
+ StrCpy $1 0
+ ReadRegStr $OldName HKLM "${KEY}" "DisplayName"
+ ReadRegStr $OldVersion HKLM "${KEY}" "DisplayVersion"
+ ; Stage both files first. A failure here changes nothing.
+ InitPluginsDir
+ ClearErrors
+ File /oname=$PLUGINSDIR\${GUI} "${PAYLOAD}"
+ IfErrors upgrade_untouched
+ WriteUninstaller "$PLUGINSDIR\Uninstall.exe"
+ IfErrors upgrade_untouched
+ ; End the trays and stop the service. The helper restarts the service on
+ ; failure. 40 means nothing was changed, 41 the old service runs again.
+ ExecWait '"$PLUGINSDIR\${GUI}" -upgrade-adapter stop' $0
+ IfErrors upgrade_untouched
+ StrCmp $0 0 upgrade_stopped
+ StrCmp $0 40 collision
+ StrCmp $0 41 upgrade_kept upgrade_broken
+ upgrade_stopped:
+ ; Backups left by an interrupted attempt must not shadow this one.
+ Delete "$INSTDIR\${GUI}.upgrade-old"
+ Delete "$INSTDIR\Uninstall.exe.upgrade-old"
+ IfFileExists "$INSTDIR\${GUI}.upgrade-old" upgrade_restart
+ IfFileExists "$INSTDIR\Uninstall.exe.upgrade-old" upgrade_restart
+ ClearErrors
+ Rename "$INSTDIR\${GUI}" "$INSTDIR\${GUI}.upgrade-old"
+ IfErrors upgrade_restart
+ Rename "$INSTDIR\Uninstall.exe" "$INSTDIR\Uninstall.exe.upgrade-old"
+ IfErrors upgrade_restore
+ System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\${GUI}", w "$INSTDIR\${GUI}", i 1) i.r0'
+ StrCmp $0 0 upgrade_restore
+ System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\Uninstall.exe", w "$INSTDIR\Uninstall.exe", i 1) i.r0'
+ StrCmp $0 0 upgrade_restore
+ ClearErrors
+ SetOutPath "$INSTDIR"
+ WriteRegStr HKLM "${KEY}" "DisplayName" "${APP}"
+ WriteRegStr HKLM "${KEY}" "DisplayVersion" "${REV}"
+ CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${GUI}"
+ IfErrors upgrade_restore
+ ; The service keeps its name, image path and bound desktop user.
+ ExecWait '"$PLUGINSDIR\${GUI}" -upgrade-adapter start' $0
+ IfErrors upgrade_unstart
+ StrCmp $0 0 0 upgrade_unstart
+ StrCmp $OldName "${APP}" +2
+ Delete "$SMPROGRAMS\$OldName.lnk"
+ Delete "$INSTDIR\${GUI}.upgrade-old"
+ Delete "$INSTDIR\Uninstall.exe.upgrade-old"
+ Goto done
+ upgrade_unstart:
+ ; The new image did not reach Running. Release it before restoring.
+ ExecWait '"$PLUGINSDIR\${GUI}" -upgrade-adapter stop' $0
+ IfErrors upgrade_broken
+ StrCmp $0 0 0 upgrade_broken
+ upgrade_restore:
+ ; Put back whatever was replaced, then start the previous image.
+ StrCmp $OldName "${APP}" +2
+ Delete "$SMPROGRAMS\${APP}.lnk"
+ WriteRegStr HKLM "${KEY}" "DisplayName" "$OldName"
+ WriteRegStr HKLM "${KEY}" "DisplayVersion" "$OldVersion"
+ IfFileExists "$INSTDIR\Uninstall.exe.upgrade-old" 0 upgrade_restore_gui
+ Delete "$INSTDIR\Uninstall.exe"
+ ClearErrors
+ Rename "$INSTDIR\Uninstall.exe.upgrade-old" "$INSTDIR\Uninstall.exe"
+ IfErrors 0 upgrade_restore_gui
+ StrCpy $1 1
+ upgrade_restore_gui:
+ IfFileExists "$INSTDIR\${GUI}.upgrade-old" 0 upgrade_restart
+ Delete "$INSTDIR\${GUI}"
+ ClearErrors
+ Rename "$INSTDIR\${GUI}.upgrade-old" "$INSTDIR\${GUI}"
+ IfErrors upgrade_broken
+ upgrade_restart:
+ ExecWait '"$PLUGINSDIR\${GUI}" -upgrade-adapter start' $0
+ IfErrors upgrade_broken
+ StrCmp $0 0 0 upgrade_broken
+ StrCmp $1 0 upgrade_kept upgrade_broken
+ upgrade_untouched:
+ MessageBox MB_ICONSTOP "未能准备升级，原版本未改动。" /SD IDOK
+ SetErrorLevel 1
+ Abort
+ upgrade_kept:
+ MessageBox MB_ICONSTOP "升级未完成，原版本已恢复运行。请从开始菜单重新打开托盘，稍后再试。" /SD IDOK
+ SetErrorLevel 1
+ Abort
+ upgrade_broken:
+ MessageBox MB_ICONSTOP "升级未完成，且未能恢复原网卡服务。请在「已安装的应用」卸载 XDial 网卡服务版后重新安装。账号和配置会保留。" /SD IDOK
  SetErrorLevel 1
  Abort
  done:
@@ -88,6 +185,8 @@ Section "Uninstall"
  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "XDialWintun${MODE}"
  DeleteRegKey HKLM "${KEY}"
  Delete "$INSTDIR\Uninstall.exe"
+ Delete "$INSTDIR\${GUI}.upgrade-old"
+ Delete "$INSTDIR\Uninstall.exe.upgrade-old"
  RMDir "$INSTDIR"
  Goto done
  failed:
