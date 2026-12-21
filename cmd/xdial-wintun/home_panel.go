@@ -8,7 +8,7 @@ import (
 
 type homePanel struct {
 	wheel                               dialMotion
-	packet                              bool
+	packet, proxy                       bool
 	expanded, details, internet, routed bool
 	alias                               string
 	lastSample                          time.Time
@@ -30,8 +30,8 @@ func (p homePanel) height(c catalog) int {
 	return h
 }
 func (c catalog) homeSummary(sc sceneRow) string {
-	if sc.bindings == 0 && sc.defaultID == "direct" {
-		return "全部直连，不经过 VPN"
+	if !sc.routed {
+		return "全部直连，无需连接"
 	}
 	var names []string
 	for _, b := range c.mappings[sc.id].bindings {
@@ -61,7 +61,13 @@ func (c catalog) homeSummary(sc sceneRow) string {
 }
 func (p homePanel) reach(phase trayPhase) string {
 	if phase != trayOnline {
+		if p.proxy {
+			return "未连接"
+		}
 		return "未接入 VPN"
+	}
+	if p.proxy {
+		return "场景分流已启用 · 代理线路，未使用 VPN"
 	}
 	if p.packet {
 		if !p.routed {

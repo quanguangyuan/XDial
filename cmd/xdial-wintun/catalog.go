@@ -26,6 +26,9 @@ type sceneRow struct {
 	activation                 activationSummary
 	id, name, defaultID, vpnID string
 	bindings                   int
+	// routed is set when any traffic can leave through a line other than
+	// direct. A scene without it needs no connection at all.
+	routed bool
 }
 type sourceRow struct {
 	ID, Name     string
@@ -143,6 +146,10 @@ func projectLibrary(lib string) (catalog, error) {
 		single.ActiveScenarioID = sc.ID
 		if v := single.ActiveVPNLine(); v != nil {
 			row.vpnID = v.ID
+		}
+		row.routed = sc.DefaultSubscriptionID != "" || (sc.DefaultLineID != "" && sc.DefaultLineID != "direct")
+		for _, b := range sc.Bindings {
+			row.routed = row.routed || b.SubscriptionID != "" || (b.LineID != "" && b.LineID != "direct")
 		}
 		c.hasRegions = c.hasRegions || row.activation.regions > 0
 		c.hasWifi = c.hasWifi || row.activation.wifi > 0

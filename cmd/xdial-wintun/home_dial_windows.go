@@ -28,10 +28,11 @@ func homeSelection() systemSelection {
 }
 func (s systemSelection) slot() string { return accountSlot(editionName(), s) }
 
-// An account belongs to a VPN line, and only a scene that uses that line
-// can connect. Never save a server-only account that no dial can reach.
+// An account belongs to a VPN line. Proxy lines need none, so a scene
+// without AnyConnect connects without this prompt. Never save a server-only
+// account that no dial can reach.
 func noVPNLine() {
-	if message("XDial", "还没有可用的 VPN 线路。\n\n请在设置的「线路」页添加 VPN 线路并填写账号，再在场景中使用这条线路。是否现在打开设置？", 0x24) {
+	if message("XDial", "还没有可用的 AnyConnect VPN 线路，因此没有需要填写的账号。\n\n只使用直连和代理线路（Trojan、Shadowsocks、VMess、AnyTLS）的场景不需要账号，可直接连接。需要 VPN 时，请在设置的「线路」页添加 VPN 线路并填写账号，再在场景中使用这条线路。是否现在打开设置？", 0x24) {
 		showSettings()
 	}
 }
@@ -71,22 +72,30 @@ func dialHome(auto bool) error {
 	if auto && !installedHome() {
 		return errAutoSkipped{"便携版不支持自动连接"}
 	}
-	sel := homeSelection()
-	if sel.server == "" && !sel.temporary {
-		return skip("还没有 VPN 线路", noVPNLine)
+	// A scene with no AnyConnect line connects through its proxies with no
+	// account. A scene that only goes direct needs no tunnel at all.
+	scene := tray.catalog.scene(tray.catalog.active)
+	proxy := scene.vpnID == "" && scene.routed
+	if scene.vpnID == "" && !scene.routed {
+		return skip("当前场景全部直连，无需连接", func() { message("当前场景", "此场景全部直连，无需连接。", 0x40) })
 	}
-	if tray.catalog.scene(tray.catalog.active).vpnID == "" {
-		return skip("当前场景全部直连，无需连接", func() { message("当前场景", "此场景全部直连，无需连接 VPN。", 0x40) })
+	sel, slot, target := tray.catalog.proxySelection(), "", ""
+	if proxy {
+		slot, target = proxySlot(sel), "当前场景　"+tray.catalog.sceneCard(sel.scene).scene+"\n只用直连和代理线路，无需账号"
+	} else {
+		sel = homeSelection()
+		if sel.temporary || sel.server == "" {
+			return skip("当前场景的 VPN 线路不可用", func() {
+				message("XDial", "当前场景使用的 AnyConnect VPN 线路不可用（已停用、跳过证书验证或缺少服务器地址）。请在设置中检查这条线路，或改用其他场景。", 0x40)
+			})
+		}
+		account, e := readAccount(sel.slot())
+		if e != nil || account.Server != sel.server {
+			return skip("未保存此线路的账号", showAccount)
+		}
+		slot, target = sel.slot(), account.Server
+		account = savedAccount{}
 	}
-	if sel.temporary || sel.server == "" {
-		return skip("当前场景没有可用的 VPN 线路", func() { message("XDial", "当前场景没有可用的 VPN 线路，请先选择场景。", 0x40) })
-	}
-	account, e := readAccount(sel.slot())
-	if e != nil || (sel.server != "" && account.Server != sel.server) {
-		return skip("未保存此线路的账号", showAccount)
-	}
-	server := account.Server
-	account = savedAccount{}
 	lib, e := currentLibrary()
 	if e != nil || tray.catalog.checkSnapshot(lib) != nil {
 		return skip("配置已变化，请手动连接", func() { showError(errChanged) })
@@ -95,6 +104,9 @@ func dialHome(auto bool) error {
 	// decides DNS, routing and forwarding. The public edition has no bundled
 	// rules; its worker fetches URL rule sets directly before sign-in.
 	raw, err := packetProfile(lib, sel)
+	if err == nil && proxy {
+		_, err = packetEndpoints(raw)
+	}
 	if err == nil && employeeProfile != "" {
 		err = validatePacket(raw)
 	}
@@ -107,10 +119,18 @@ func dialHome(auto bool) error {
 	if employeeProfile == "" {
 		scopeText = "按当前场景的域名、IP 和规则集分流，默认走直连。网址规则集会在连接前直接下载。"
 	}
-	if tray.catalog.scene(sel.scene).defaultID == sel.line {
-		scopeText = strings.Replace(scopeText, "默认走直连", "默认走 VPN", 1)
+	if proxy {
+		payload = proxyRequest(sel)
+		if d := tray.catalog.scene(sel.scene).defaultID; d != "direct" && d != "" {
+			scopeText = strings.Replace(scopeText, "默认走直连", "默认走代理线路", 1)
+		}
+		scopeText += "接管本机全部 IPv4 和 IPv6。代理服务器地址会在连接前解析一次并排除在接管范围外；本地网络和已有路由沿用系统网络。"
+	} else {
+		if tray.catalog.scene(sel.scene).defaultID == sel.line {
+			scopeText = strings.Replace(scopeText, "默认走直连", "默认走 VPN", 1)
+		}
+		scopeText += "接管网关允许的 IPv4 和本机 IPv6。已有本地路由和范围外流量沿用系统网络。"
 	}
-	scopeText += "接管网关允许的 IPv4 和本机 IPv6。已有本地路由和范围外流量沿用系统网络。"
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	managed := installedHome()
@@ -123,13 +143,21 @@ func dialHome(auto bool) error {
 		return errLease
 	}
 	if !managed {
-		ok := message("连接 VPN", server+"\n\n"+scopeText+"\n\n将使用已保存的账号连接一次。Windows 会请求授权，首次使用可能安装 Wintun 驱动。连接期间会添加临时网卡、路由和 DNS，影响所有应用。是否继续？", 0x134)
+		title, how := "连接 VPN", "将使用已保存的账号连接一次。"
+		if proxy {
+			title, how = "连接代理线路", "不使用 VPN，也不需要账号。"
+		}
+		ok := message(title, target+"\n\n"+scopeText+"\n\n"+how+"Windows 会请求授权，首次使用可能安装 Wintun 驱动。连接期间会添加临时网卡、路由和 DNS，影响所有应用。是否继续？", 0x134)
 		if !ok {
 			return errCancelled
 		}
 	}
+	current := homeSelection()
+	if proxy {
+		current = tray.catalog.proxySelection()
+	}
 	fresh, e := currentLibrary()
-	if e != nil || tray.catalog.checkSnapshot(fresh) != nil || fresh != lib || tray.quitting || sel != homeSelection() || !tray.canStart() {
+	if e != nil || tray.catalog.checkSnapshot(fresh) != nil || fresh != lib || tray.quitting || sel != current || !tray.canStart() {
 		return skip("配置已变化，请手动连接", func() { showError(errChanged) })
 	}
 	exe, e := os.Executable()
@@ -137,7 +165,7 @@ func dialHome(auto bool) error {
 		return errAutoSkipped{"无法定位程序"}
 	}
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
-	payload = "@" + sel.slot() + "\n" + payload
+	payload = "@" + slot + "\n" + payload
 	s := &tray.session
 	args, e := s.systemArgs(id, payload)
 	if e != nil {
@@ -151,6 +179,7 @@ func dialHome(auto bool) error {
 	home.alias = homeAlias(id)
 	home.internet = internet
 	home.packet = true
+	home.proxy = proxy
 	home.routed = false
 	home.lastSample = time.Time{}
 	home.expanded = false
@@ -214,6 +243,9 @@ func pollHome() {
 			tray.diagnostic.finish(homeDiagnosticCode(code), time.Now())
 			tray.finish(exitLost)
 			tray.detail = "请检查账号、网关和接入范围"
+			if home.proxy {
+				tray.detail = "请检查代理线路和本机网络"
+			}
 			if code == exitRejected {
 				tray.detail = "账号或证书未通过，请检查账号"
 			}

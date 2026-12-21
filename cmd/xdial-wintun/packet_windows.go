@@ -40,7 +40,30 @@ func underlayIndex(gateway netip.Addr) (uint32, error) {
 // Snapshot the original interface before publishing any capture route. A
 // direct socket must never follow the more specific temporary VPN routes.
 func startPacket(ctx context.Context, raw string, s *session.ConnSession, gateway netip.Addr, name string, a *systemAdapter) (func() error, error) {
-	index, e := underlayIndex(gateway)
+	var vpnDNS []string
+	for _, ip := range a.plan.dns {
+		vpnDNS = append(vpnDNS, ip.String())
+	}
+	return runPacket(ctx, raw, gateway, name, a, func(cfg string) (string, error) { return cfg, nil }, func(open libbox.TunOpener) *libbox.Libbox {
+		return libbox.NewWintunPacketSession(s, vpnDNS, a.plan.accepts, open)
+	}, func(client *libbox.Libbox, cfg string) error {
+		return client.StartResolved(gateway.String(), gateway.String(), "", "", cfg)
+	})
+}
+
+// startProxyPacket runs a scene without AnyConnect. Every proxy hostname is
+// pinned to the addresses the capture excludes before the engine starts.
+func startProxyPacket(ctx context.Context, raw string, pins proxyPins, name string, a *systemAdapter) (func() error, error) {
+	if len(pins.servers) == 0 || !a.plan.proxy {
+		return nil, errPacketRules
+	}
+	return runPacket(ctx, raw, pins.servers[0], name, a, func(cfg string) (string, error) { return pinProxyServers(cfg, pins) }, libbox.NewWintunStandalone, func(client *libbox.Libbox, cfg string) error {
+		return client.StartStandalone(cfg)
+	})
+}
+
+func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a *systemAdapter, finish func(string) (string, error), engine func(libbox.TunOpener) *libbox.Libbox, start func(*libbox.Libbox, string) error) (func() error, error) {
+	index, e := underlayIndex(peer)
 	if e != nil {
 		return nil, e
 	}
@@ -60,7 +83,7 @@ func startPacket(ctx context.Context, raw string, s *session.ConnSession, gatewa
 	if e != nil {
 		return nil, e
 	}
-	var dns, vpnDNS []string
+	var dns []string
 	for _, ip := range servers {
 		ip = ip.Unmap()
 		if ip.Is4() && ip.IsGlobalUnicast() {
@@ -70,20 +93,20 @@ func startPacket(ctx context.Context, raw string, s *session.ConnSession, gatewa
 	if len(dns) == 0 {
 		return nil, errPacketRules
 	}
-	for _, ip := range a.plan.dns {
-		vpnDNS = append(vpnDNS, ip.String())
-	}
 	dir, e := os.MkdirTemp("", "xdial-rules-")
 	if e != nil {
 		return nil, e
 	}
 	clean := func() error { return os.RemoveAll(dir) }
 	cfg, e := compilePacket(raw, dir, name, dns, a.plan.mtu, employeeRules)
+	if e == nil {
+		cfg, e = finish(cfg)
+	}
 	if e != nil || ctx.Err() != nil {
 		return clean, errPacketRules
 	}
 	var opened atomic.Bool
-	client := libbox.NewWintunPacketSession(s, vpnDNS, a.plan.accepts, func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+	client := engine(func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
 		if o == nil || o.Name != name || o.MTU != uint32(a.plan.mtu) || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled || len(o.Inet6Address) != 1 || o.Inet6Address[0] != netip.MustParsePrefix(libbox.WintunPacketIPv6) || o.Inet6Address[0].Addr() != v6Local || !opened.CompareAndSwap(false, true) {
 			return nil, errPacketRules
 		}
@@ -94,7 +117,7 @@ func startPacket(ctx context.Context, raw string, s *session.ConnSession, gatewa
 	if e = client.SetSocketProtector(packetProtector(bindUplink(nic, src))); e != nil {
 		return stop, e
 	}
-	if e = client.StartResolved(gateway.String(), gateway.String(), "", "", cfg); e != nil || !opened.Load() || !client.IsRunning() {
+	if e = start(client, cfg); e != nil || !opened.Load() || !client.IsRunning() {
 		return stop, errPacketRules
 	}
 	return stop, nil
