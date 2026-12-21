@@ -13,6 +13,8 @@ type homePanel struct {
 	alias                               string
 	lastSample                          time.Time
 	offset                              int
+	// facts is the reviewed selection of the running dial, for 连接详情.
+	facts connectionFacts
 }
 
 func (p homePanel) rows(c catalog) int {
@@ -25,10 +27,20 @@ func (p homePanel) accountY(c catalog) int { return 346 + p.rows(c)*55 }
 func (p homePanel) height(c catalog) int {
 	h := p.accountY(c) + 112
 	if p.details {
-		h += 96
+		h += detailsHeight
 	}
 	return h
 }
+
+// The expanded footer: reach, totals, scene summary and the 连接详情 link.
+const detailsHeight = 124
+
+// detailsLink is the footer row that opens 连接详情 while connected.
+func (p homePanel) detailsLink(c catalog, y int) bool {
+	top := p.accountY(c) + 68 + 122
+	return p.details && y >= top && y < p.height(c)
+}
+
 func (c catalog) homeSummary(sc sceneRow) string {
 	if sc.bindings == 0 && sc.defaultID == "direct" {
 		return "全部直连，不经过 VPN"
@@ -179,6 +191,9 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 		text(20, y+47, 320, 26, 13, 650, accent, p.reach(v.phase))
 		text(20, y+75, 320, 24, 12, 400, soft, m.totals())
 		text(20, y+102, 320, 22, 12, 500, soft, "场景配置  ·  "+c.homeSummary(sc))
+		if v.phase == trayOnline {
+			text(20, y+128, 320, 22, 12, 650, accent, "连接详情 ›")
+		}
 	}
 	return labels
 }

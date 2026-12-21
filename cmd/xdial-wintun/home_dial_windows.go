@@ -155,6 +155,7 @@ func dialHome(auto bool) error {
 	home.lastSample = time.Time{}
 	home.expanded = false
 	home.details = false
+	home.facts = tray.catalog.connectionFacts(sel, 0)
 	layoutPanel()
 	refreshTray()
 	key := systemSignalID(id, payload)

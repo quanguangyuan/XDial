@@ -353,6 +353,9 @@ func trayMenu() {
 	if !previewOnly() {
 		add(18, "流量统计…")
 	}
+	if tray.homeSession && tray.phase == trayOnline {
+		add(25, "连接详情…")
+	}
 	add(10, "当前场景详情")
 	add(4, "刷新状态")
 	add(5, "退出 XDial")
@@ -372,6 +375,8 @@ func trayMenu() {
 		showTraffic()
 	case 17:
 		showDiagnostics()
+	case 25:
+		showConnectionDetails()
 	case 10:
 		message("当前场景", tray.catalog.description(), 0x40)
 	case 6:
