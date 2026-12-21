@@ -6,7 +6,7 @@ import (
 )
 
 func endpointForm(k config.LineType, id string, cloud bool) {
-	if !tray.canStart() || !editableEndpoint(k) {
+	if !tray.canEdit() || !editableEndpoint(k) {
 		return
 	}
 	var l config.Line

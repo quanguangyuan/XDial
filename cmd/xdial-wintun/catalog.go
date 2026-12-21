@@ -173,7 +173,7 @@ func (c catalog) checkSnapshot(lib string) error {
 	return nil
 }
 func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view trayView) (catalog, error) {
-	if !view.canStart() {
+	if !view.canEdit() {
 		return c, errLocked
 	}
 	lib, e := store.Text()
@@ -189,6 +189,9 @@ func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view tr
 	}
 	updated, e := projectLibrary(next)
 	if e != nil {
+		return c, e
+	}
+	if e = liveEditAllowed(c, updated, view); e != nil {
 		return c, e
 	}
 	if next != lib {

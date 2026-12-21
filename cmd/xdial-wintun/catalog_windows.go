@@ -36,7 +36,7 @@ func messageResult(title, body string, flags uintptr) uintptr {
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
 func reloadCatalog() {
-	if previewOnly() || !tray.canStart() {
+	if previewOnly() || !tray.canEdit() {
 		return
 	}
 	c, e := catalogFor(tray.options.dir)
@@ -49,7 +49,7 @@ func reloadCatalog() {
 	refreshTray()
 }
 func applyChange(change catalogEdit) error {
-	if !tray.canStart() {
+	if !tray.canEdit() {
 		return errLocked
 	}
 	if previewOnly() {
@@ -79,7 +79,11 @@ func applyChange(change catalogEdit) error {
 	if !tray.catalog.automatic {
 		resetWifi()
 	}
-	tray.trayView = trayView{}
+	if tray.canStart() {
+		tray.trayView = trayView{}
+	} else {
+		noteLiveEdit()
+	}
 	refreshTray()
 	return nil
 }
@@ -148,7 +152,7 @@ func catalogMenu(lines bool) {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	if lines {
-		sel := browseLines(tray.catalog, !tray.canStart(), pick, lineBrowserSearch, showSceneForm)
+		sel := browseLines(tray.catalog, !tray.canEdit(), pick, lineBrowserSearch, showSceneForm)
 		if sel.server != "" {
 			showLineAccount(sel)
 		}
@@ -242,7 +246,7 @@ func showSceneForm(sc sceneRow) {
 func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []formField) bool, confirm func(string) bool, save func(catalogEdit) error) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
 	}
 	if !current() || c.mappings[sc.id].remote {
 		return
@@ -270,7 +274,8 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 		fields = outletFields(fields[0], "默认线路", rows, selected, sc.id == "")
 		if sc.id == "" && c.scene(c.active).id != "" {
 			choice := 0
-			if sc.defaultID != "" {
+			// A live session keeps its scene; select it after disconnecting.
+			if sc.defaultID != "" || !tray.canStart() {
 				choice = 1
 			}
 			fields = append(fields, formField{Label: "保存后", Selected: choice, Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})

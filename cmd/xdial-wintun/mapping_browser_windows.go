@@ -38,7 +38,7 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, focus int
 	current := func() bool {
 		return !tray.quitting && tray.catalog.revision == c.revision && phase == tray.phase && sample == previewOnly()
 	}
-	locked = locked || !tray.canStart()
+	locked = locked || !tray.canEdit()
 	source := c.savedVPN(c.scene(sceneID))
 	title += " · 单目标 VPN · " + c.vpnOrigin(source)
 	if source.lineID != "" && !c.line(source.lineID).usable() {
@@ -102,7 +102,7 @@ func chooseMappingScope(c catalog, sceneID string, all []memberChoice, focus int
 		case 7:
 			return len(all) + 5, rows
 		case 3, 4, 5, 6:
-			if tray.canStart() && !tray.quitting {
+			if tray.canEdit() && !tray.quitting {
 				return len(all) + i - 3, rows
 			}
 			return -1, nil
@@ -193,7 +193,7 @@ func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form f
 		menu([]menuItem{{title: title + " · 沿用订阅默认出口，仅可查看", disabled: true}, {title: "返回"}})
 		return lineUse{}
 	}
-	locked := !tray.canStart() || c.mappings[sc.id].remote
+	locked := !tray.canEdit() || c.mappings[sc.id].remote
 	items := []menuItem{{title: title + " · " + c.line(sc.defaultID).label(), disabled: true}, {title: "出口详情与引用…"}, {title: "更换默认出口…", disabled: locked}}
 	i := menu(items)
 	if !current() {
@@ -215,7 +215,7 @@ func defaultOutletMenu(c catalog, sc sceneRow, menu func([]menuItem) int, form f
 func editSingleOutlet(c catalog, original catalogEdit, all []memberChoice, rule string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canEdit() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	sc := c.scene(original.id)
 	m, exists := c.mappings[original.id]
@@ -282,7 +282,7 @@ func editSingleOutlet(c catalog, original catalogEdit, all []memberChoice, rule 
 func reviewOutlet(c catalog, e catalogEdit, body string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && sample == previewOnly()
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.catalog.revision == c.revision && sample == previewOnly()
 	}
 	if !current() {
 		return

@@ -250,7 +250,7 @@ func (s *settingsDialog) selection() (settingsSelection, bool) {
 	if !s.current() || i < 0 || i >= len(s.rows) {
 		return settingsSelection{}, false
 	}
-	return tray.catalog.settingsSelection(s.page, s.rows[i], tray.canStart())
+	return tray.catalog.settingsSelection(s.page, s.rows[i], tray.canEdit())
 }
 func (s *settingsDialog) buttons() {
 	sel, ok := s.selection()
@@ -301,7 +301,7 @@ func (s *settingsDialog) buttons() {
 	s.enable(prefsSceneLogin, canLogin && sel.page == settingsScenes)
 	s.enable(prefsLineLogin, canLogin && sel.page == settingsLines)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
-	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
+	quick := liveQuick(tray.catalog.settingsQuick(sel.page, sel.row, tray.canEdit()), tray.trayView)
 	if quick.label == "" {
 		quick.label = "无可用操作"
 	}
@@ -353,13 +353,13 @@ func (s *settingsDialog) refresh() {
 		if mode != "" {
 			mode += " · "
 		}
-		mode += "连接期间只读"
+		mode += liveSettingsNote()
 	}
 	s.label(prefsStatus, mode)
 	s.enable(prefsAutomatic, tray.canStart())
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, p.add)
-	s.enable(prefsAdd, tray.canStart() && (s.page != settingsLines || !tray.previewLocked))
+	s.enable(prefsAdd, tray.canEdit() && (s.page != settingsLines || !tray.previewLocked))
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsSearch), 0, 1)
 	clearState := uintptr(0)
 	if s.queries[s.page] != "" {
@@ -402,7 +402,7 @@ func (s *settingsDialog) refresh() {
 	s.cards = make([]settingsSummary, len(rows))
 	names := make(map[string]int, len(rows))
 	for i, row := range rows {
-		v, ok := tray.catalog.compactRow(s.page, row, tray.canStart())
+		v, ok := tray.catalog.compactRow(s.page, row, tray.canEdit())
 		if !ok {
 			continue
 		}
@@ -724,11 +724,11 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 	case prefsQuick:
 		if sel, ok := s.selection(); ok {
-			current := func() bool { return s.current() && tray.canStart() }
+			current := func() bool { return s.current() && tray.canEdit() }
 			tray.catalog.reviewSettingsQuick(sel.page, sel.row, current, func(body string) bool { return message("确认配置变更", body, 0x134) }, changeOnce)
 		}
 	case prefsAdd:
-		if !tray.canStart() {
+		if !tray.canEdit() {
 			return
 		}
 		switch s.page {

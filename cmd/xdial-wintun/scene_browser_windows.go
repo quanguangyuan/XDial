@@ -16,7 +16,7 @@ func sceneFilterSearch(query string) string {
 func chooseScene(c catalog, menu func([]menuItem) int, search func(string) string) sceneChoice {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return c.revision == tray.catalog.revision && tray.canStart() && !tray.quitting && phase == tray.phase && dir == tray.options.dir
+		return c.revision == tray.catalog.revision && tray.canEdit() && !tray.quitting && phase == tray.phase && dir == tray.options.dir
 	}
 	return browseScenes(c, current, menu, search)
 }
@@ -60,9 +60,9 @@ func pickRoutingScene(c catalog, hint, op, resourceID string, menu func([]menuIt
 	all := c.sceneChoices()
 	query := ""
 	preview := op == "plan"
-	editable, sample := tray.canStart(), previewOnly()
+	editable, sample := tray.canEdit(), previewOnly()
 	current := func() bool {
-		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canStart()
+		return !tray.quitting && c.revision == tray.catalog.revision && sample == previewOnly() && editable == tray.canEdit()
 	}
 	for current() {
 		rows := c.filterScenes(all, query)
@@ -153,7 +153,7 @@ func pickRoutingScene(c catalog, hint, op, resourceID string, menu func([]menuIt
 func reviewSceneRemoval(c catalog, id string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
 	}
 	if !current() {
 		return

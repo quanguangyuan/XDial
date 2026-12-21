@@ -10,7 +10,7 @@ func chooseMovePosition(c catalog, all []memberChoice, from int, title, note str
 	}
 	sample := previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.catalog.revision == c.revision && sample == previewOnly()
+		return !tray.quitting && tray.canEdit() && tray.catalog.revision == c.revision && sample == previewOnly()
 	}
 	query := ""
 	for current() {

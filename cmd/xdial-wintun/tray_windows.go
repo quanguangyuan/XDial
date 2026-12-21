@@ -45,6 +45,10 @@ func trayLabels() (string, string) {
 			_, elapsed := tray.labels(time.Now())
 			return "已连接 · 线路异常", lineAlert + " · " + elapsed
 		}
+		if livePending() {
+			_, elapsed := tray.labels(time.Now())
+			return "已连接 · 修改待应用", livePendingHint + " · " + elapsed
+		}
 		return tray.labels(time.Now())
 	}
 	if previewOnly() {
@@ -341,6 +345,9 @@ func trayMenu() {
 		}
 	} else if tray.phase == trayOnline {
 		add(3, "断开")
+		if livePending() {
+			add(25, "应用修改并重连")
+		}
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
@@ -389,6 +396,8 @@ func trayMenu() {
 	case 24:
 		stopTray()
 		refreshTray()
+	case 25:
+		applyLiveEdits()
 	case 4:
 		pollTray()
 		reloadCatalog()

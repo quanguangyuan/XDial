@@ -31,9 +31,9 @@ func groupBrowserSearch(query string) string {
 func chooseGroup(c catalog, hint string, menu func([]menuItem) int, search func(string) string) groupChoice {
 	all := c.groupBrowserRows()
 	query := ""
-	preview, editable := previewOnly(), tray.canStart()
+	preview, editable := previewOnly(), tray.canEdit()
 	current := func() bool {
-		return !tray.quitting && c.revision == tray.catalog.revision && previewOnly() == preview && tray.canStart() == editable
+		return !tray.quitting && c.revision == tray.catalog.revision && previewOnly() == preview && tray.canEdit() == editable
 	}
 	for current() {
 		rows := c.filterGroups(all, query)
@@ -144,7 +144,7 @@ func chooseReplacementSlot(c catalog, g groupRow, number int, target memberChoic
 func pickReplacement(title, prompt string, available []memberChoice, c catalog, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, draft func(memberChoice) (catalogEdit, string, bool)) (catalogEdit, bool) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	query := ""
 	for current() {
@@ -194,7 +194,7 @@ func chooseMemberTransfer(c catalog, from groupRow, move bool, menu func([]menuI
 	}
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	all := c.groupChoices()
 	query := ""
@@ -262,7 +262,7 @@ func showGroupSelection(c catalog, g groupRow, menu func([]menuItem) int, search
 	}
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	opts := c.groupSelectionOptions(g)
 	title := "另存为新组 · " + groupTitle(c.line(g.id))
@@ -302,7 +302,7 @@ func chooseMemberReorder(c catalog, g groupRow, all []memberChoice, menu func([]
 func chooseRowReorder(c catalog, title string, order []string, all, movable []memberChoice, filter memberFilter, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, draft func([]string, []string, memberChoice) (catalogEdit, string, bool)) (catalogEdit, bool) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return tray.canStart() && !tray.quitting && phase == tray.phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return tray.canEdit() && !tray.quitting && phase == tray.phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	pick := func(items []menuItem) int {
 		if current() {

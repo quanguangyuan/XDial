@@ -25,7 +25,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		choice := list.choose(c, locked, current, menu, search)
 		switch choice.action {
 		case "new":
-			if tray.canStart() {
+			if tray.canEdit() {
 				showVPNForm(lineRow{}, 0, editForm, applyChange)
 			}
 			return
@@ -122,7 +122,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 		case 1:
 			message("单条出口预览", c.latencyExit(l.id).description(), 0x40)
 		case 2:
-			if !locked && tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && l.canStartScene() {
+			if !locked && tray.canEdit() && tray.phase == phase && !tray.quitting && sample == previewOnly() && l.canStartScene() {
 				create(sceneRow{defaultID: l.id})
 			}
 			return
@@ -144,7 +144,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				if !locked && tray.phase == phase && sample == previewOnly() {
 					addLineToGroup(c, row, menu, groupSearch, func(body string) bool { return message("加入线路组", body, 0x134) }, changeOnce)
 				}
-			} else if tray.canStart() {
+			} else if tray.canEdit() {
 				showVPNForm(l, row.ordinal, editForm, applyChange)
 			}
 			return
@@ -169,7 +169,7 @@ func browseLines(c catalog, locked bool, menu func([]menuItem) int, search func(
 				}
 				return
 			}
-			writable := func() bool { return !locked && current() && tray.canStart() && (!tray.previewLocked || sample) }
+			writable := func() bool { return !locked && current() && tray.canEdit() && (!tray.previewLocked || sample) }
 			if c.reviewVPNRemoval(row, writable, func(body string) bool { return message("删除线路", body, 0x134) }, changeOnce) {
 				return
 			}
@@ -229,7 +229,7 @@ func openLineUse(c catalog, use lineUse) {
 		if sc.id == "" {
 			return
 		}
-		if use.kind == "default" && tray.canStart() && !c.mappings[sc.id].remote {
+		if use.kind == "default" && tray.canEdit() && !c.mappings[sc.id].remote {
 			showSceneForm(sc)
 			return
 		}
@@ -239,7 +239,7 @@ func openLineUse(c catalog, use lineUse) {
 
 func setSceneOutlet(c catalog, line memberChoice, menu func([]menuItem) int, search func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
-	if tray.quitting || !tray.canStart() || c.revision != tray.catalog.revision || line.ordinal < 1 || line.ordinal > len(c.lines) {
+	if tray.quitting || !tray.canEdit() || c.revision != tray.catalog.revision || line.ordinal < 1 || line.ordinal > len(c.lines) {
 		return
 	}
 	l := c.lines[line.ordinal-1]
@@ -260,7 +260,7 @@ func setSceneOutlet(c catalog, line memberChoice, menu func([]menuItem) int, sea
 func addLineMappings(c catalog, target memberChoice, menu func([]menuItem) int, findScene, findRule func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	if !current() || target.ordinal < 1 || target.ordinal > len(c.lines) {
 		return
@@ -298,7 +298,7 @@ func addLineMappings(c catalog, target memberChoice, menu func([]menuItem) int, 
 func replaceLineMappings(c catalog, target memberChoice, menu func([]menuItem) int, findScene, findMapping func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	if !current() || target.ordinal < 1 || target.ordinal > len(c.lines) {
 		return
@@ -354,7 +354,7 @@ const (
 func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu func([]menuItem) int, search, searchMember func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	if !current() || target.ordinal < 1 || target.ordinal > len(c.lines) {
 		return
@@ -467,7 +467,7 @@ func editLineGroup(c catalog, target memberChoice, mode lineGroupAction, menu fu
 func createLineGroup(c catalog, scope []memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, confirm func(string) bool, save func(catalogEdit) error, report func(error)) {
 	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
-		return tray.options.dir == dir && tray.canStart() && tray.phase == phase && !tray.quitting && sample == previewOnly() && tray.catalog.revision == c.revision
+		return tray.options.dir == dir && tray.canEdit() && tray.phase == phase && !tray.quitting && sample == previewOnly() && tray.catalog.revision == c.revision
 	}
 	if !current() {
 		return
@@ -569,7 +569,7 @@ func createLineGroup(c catalog, scope []memberChoice, menu func([]menuItem) int,
 func appendLinesToGroup(c catalog, scope []memberChoice, menu func([]menuItem) int, searchLine, searchGroup func(string) string, confirm func(string) bool, save func(catalogEdit)) {
 	phase, sample, dir := tray.phase, previewOnly(), tray.options.dir
 	current := func() bool {
-		return tray.options.dir == dir && tray.canStart() && !tray.quitting && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return tray.options.dir == dir && tray.canEdit() && !tray.quitting && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	pickCurrent := func(items []menuItem) int {
 		if current() {

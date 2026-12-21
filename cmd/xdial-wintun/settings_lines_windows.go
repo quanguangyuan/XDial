@@ -73,7 +73,7 @@ type lineCardsPage struct {
 }
 
 func draftKey(serial int) string { return "\x00draft" + strconv.Itoa(serial) }
-func lineEditable() bool         { return tray.canStart() && !tray.previewLocked }
+func lineEditable() bool         { return tray.canEdit() && !tray.previewLocked }
 func (s *settingsDialog) linesShown() bool {
 	return s.general == generalNone && s.page == settingsLines
 }
