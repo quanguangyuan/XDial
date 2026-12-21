@@ -42,8 +42,9 @@ func trayLabels() (string, string) {
 			return "连接中", "正在建立 VPN 隧道"
 		}
 		if tray.phase == trayOnline && lineAlert != "" {
+			// The band under the dial names the lines, as on the Mac.
 			_, elapsed := tray.labels(time.Now())
-			return "已连接 · 线路异常", lineAlert + " · " + elapsed
+			return "已连接 · 线路异常", elapsed
 		}
 		if livePending() {
 			_, elapsed := tray.labels(time.Now())

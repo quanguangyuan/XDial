@@ -23,6 +23,7 @@ var latencyCache struct {
 	lines    map[string]config.Line
 	urls     map[string]string
 	inUse    []string
+	shown    []shownLine
 }
 
 func latencyRunnerNow() *latencyRunner {
@@ -64,7 +65,7 @@ func latencyLines() (map[string]config.Line, map[string]string, []string, bool) 
 			}
 		}
 	}
-	c.inUse, c.ok = inUseLines(p), true
+	c.inUse, c.shown, c.ok = inUseLines(p), connectedLines(p), true
 	return c.lines, c.urls, c.inUse, true
 }
 
@@ -149,6 +150,7 @@ func pollLatency() {
 			}
 			failing, all := lr.alerting(inUse)
 			alert = alertText(failing)
+			showConnected(lr, failing, all, inUse)
 			if all && !lr.noticed {
 				lr.noticed = true
 				notifyUser(loadStartup().NotifyDisconnect, "线路异常", "当前连接使用的线路都连续测速失败。连接仍保持，可在设置 → 线路重新测速。")
@@ -156,11 +158,15 @@ func pollLatency() {
 				lr.noticed = false
 			}
 		}
-	} else if lr.monitor != nil {
-		lr.unwatch()
+	} else {
+		if lr.monitor != nil {
+			lr.unwatch()
+		}
+		clearConnected()
 	}
 	if alert != lineAlert {
 		lineAlert = alert
+		layoutPanel()
 		refreshTray()
 	}
 	if changed {

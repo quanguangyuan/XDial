@@ -52,16 +52,55 @@ func TestConnectionDetails(t *testing.T) {
 	}
 }
 
-func TestDetailsLinkOnlyWhenExpanded(t *testing.T) {
+// The overview under the traffic pill follows the Mac: it only expands with
+// something to show, the ↻ and 分流规则 rows react in their own rows, and
+// the alert band pushes everything below the dial header down.
+func TestConnectedOverviewHits(t *testing.T) {
 	c := catalog{}
 	p := homePanel{}
-	bottom := p.accountY(c) + 68 + 130
-	if p.detailsLink(c, bottom) {
-		t.Fatal("link must not react while collapsed")
+	f := p.footer(c)
+	if hit, _ := p.footerHit(c, 180, f+20); hit != "" || p.detailsHeight() != 0 {
+		t.Fatal("nothing to expand without lines or rules")
+	}
+	p.lines = []liveLine{{id: "direct", name: "直连", retest: true}, {id: "vpn", name: "VPN"}}
+	p.routes = []liveRoute{{rule: "Intranet", line: "VPN"}}
+	if hit, _ := p.footerHit(c, 180, f+20); hit != "details" {
+		t.Fatal("pill toggles the overview")
 	}
 	p.details = true
-	if !p.detailsLink(c, bottom) || p.detailsLink(c, p.accountY(c)+80) || p.detailsLink(c, p.height(c)) {
-		t.Fatal("link must cover only its own row")
+	top := p.linesTop(c)
+	if hit, i := p.footerHit(c, 320, top+lineRowHeight/2); hit != "retest" || i != 0 {
+		t.Fatalf("retest row 0: %s %d", hit, i)
+	}
+	if hit, _ := p.footerHit(c, 320, top+lineRowHeight+5); hit != "" {
+		t.Fatal("a row without a test target has no ↻")
+	}
+	if hit, _ := p.footerHit(c, 60, p.rulesTop(c)+5); hit != "rules" {
+		t.Fatal("分流规则 header toggles")
+	}
+	closed := p.height(c)
+	p.rules = true
+	if p.height(c) != closed+routeRowHeight+4 {
+		t.Fatal("expanded rules add their rows")
+	}
+	before := p.accountY(c)
+	p.health = lineHealth{names: []string{"直连"}}
+	if p.accountY(c) != before+bandHeight+8 || !p.bandButton(300, bandTop+20) || p.bandButton(100, bandTop+20) {
+		t.Fatal("band geometry")
+	}
+}
+
+func TestLineHealthTints(t *testing.T) {
+	if (lineHealth{}).heroTint() != heroSuccess {
+		t.Fatal("healthy dial is the success tint")
+	}
+	some := lineHealth{names: []string{"a"}}
+	if some.heroTint() != heroWarning || some.summary() != "部分线路测速连续失败" || some.bandTint() != panelWarning {
+		t.Fatal("some failing is the warning tint")
+	}
+	all := lineHealth{names: []string{"a"}, all: true}
+	if all.heroTint() != heroDanger || all.summary() != "所有使用中的线路测速连续失败" || all.bandTint() != panelDanger {
+		t.Fatal("all failing is the danger tint")
 	}
 }
 

@@ -146,6 +146,16 @@ func TestMainSurfacesTranslated(t *testing.T) {
 	}
 	h := p.height(c)
 	s := surface{w: 360, h: h, scale: 1, pix: make([]uint32, 360*h)}
+	live := homePanel{details: true, rules: true, health: lineHealth{names: []string{"Office VPN"}, retrying: true},
+		lines:  []liveLine{{id: "direct", name: "直连", address: "查询中…", latency: "测速中…", retest: true}, {id: "vpn", name: "Office VPN", address: "未读到出口地址", latency: "失败", failing: true}},
+		routes: c.panelRoutes(c.scenes[0], func(string) string { return "" })}
+	h = live.height(c)
+	s = surface{w: 360, h: h, scale: 1, pix: make([]uint32, 360*h)}
+	for _, l := range s.homeView(live, c, trayView{phase: trayOnline}, "已连接 · 线路异常", "00:00:01", "", "Office VPN", "账号已保存", trafficMeter{}, time.Now()) {
+		assertEnglish(t, "connected overview", l.label)
+	}
+	h = p.height(c)
+	s = surface{w: 360, h: h, scale: 1, pix: make([]uint32, 360*h)}
 	for _, l := range s.homeView(homePanel{details: true}, c, trayView{phase: trayOnline}, "已连接", "00:00:01", "", "Office VPN", "账号已保存", trafficMeter{}, time.Now()) {
 		assertEnglish(t, "home", l.label)
 	}
@@ -155,8 +165,8 @@ func TestMainSurfacesTranslated(t *testing.T) {
 	assertEnglish(t, "settings", "XDial 设置", "配置", "通用", "管理配置", "清除", "更多操作", "打开", "查看关联", "展开", "收起",
 		"定位 VPN 线路", "查找场景", "全部线路", "按线路连接…", "按场景连接…", "仅本次连接…", "线路账号…", "检查网段…",
 		"测速当前列表", "测速所选线路", "整组测速", "场景规则映射…", "Wi-Fi 自动切换…", "分流预览…", "无可用操作",
-		"离线示例 · 退出后丢弃", "连接期间只读", latencyProgress(1, 2), "从文件导入…", "从文件更新当前配置…", "从链接添加订阅…",
-		"导出配置…", "恢复默认配置…", "移除当前本地配置…", "立即更新当前订阅", "订阅更新中…", "订阅自动更新…", "配置库与连接…")
+		"离线示例 · 退出后丢弃", "连接期间只读", latencyProgress(1, 2), "从文件导入…", "从链接订阅…", "选择配置", "添加配置", "新建空白配置…",
+		"导出配置…", "恢复默认配置…", "重命名…", "从文件更新…", "立即更新", "正在更新…", "查看线路和规则…", "删除…", "配置库与连接…", "修改配置", "配置名称")
 	for _, page := range []settingsPage{settingsLines, settingsGroups, settingsRules, settingsScenes} {
 		for _, editable := range []bool{false, true} {
 			for _, row := range c.settingsRows(page) {

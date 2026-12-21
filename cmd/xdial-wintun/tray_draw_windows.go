@@ -244,7 +244,7 @@ func drawPanel(hwnd uintptr, view trayView, title, hint, addr, link string) {
 		link = fmt.Sprintf("连接设置   ·   接口 %d   ·   单目标模式", tray.options.uplink)
 	}
 	status := ""
-	if tray.catalog.automatic && view.phase == trayIdle {
+	if tray.catalog.automatic && (view.phase == trayIdle || view.phase == trayOnline) {
 		status = automaticStatus()
 	}
 	cards := tray.catalog.cards(status)

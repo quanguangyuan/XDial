@@ -39,7 +39,7 @@ func startSubscription(j subscriptionJob) bool {
 	return true
 }
 
-// addSubscription follows the Mac 从链接添加订阅: name, HTTPS link and the
+// addSubscription follows the Mac 从链接订阅: name, HTTPS link and the
 // refresh interval; the download is reviewed before it is saved.
 func addSubscription() {
 	if !subscriptionIdle() || tray.menu {
@@ -55,7 +55,7 @@ func addSubscription() {
 		choices[i] = c.label
 	}
 	fields := []formField{{Label: "订阅名称"}, {Label: "HTTPS 订阅链接"}, {Label: "自动更新", Choices: choices, Selected: 2}}
-	if !actionForm(tray.hwnd, "从链接添加订阅", "直连下载订阅，先预览再写入加密库，不会发起连接。支持 sing-box、Clash 和分享链接格式；含 VPN 用户名或密码的订阅会被拒绝。", fields, "下载并预览") || !subscriptionIdle() {
+	if !actionForm(tray.hwnd, "从链接订阅", "直连下载订阅，先预览再写入加密库，不会发起连接。支持 sing-box、Clash 和分享链接格式；含 VPN 用户名或密码的订阅会被拒绝。", fields, "下载并预览") || !subscriptionIdle() {
 		return
 	}
 	link, e := checkSubscriptionURL(fields[1].Value)
@@ -79,7 +79,7 @@ func addSubscription() {
 		showError(fmt.Errorf("正在更新另一个订阅，请稍后再试"))
 		return
 	}
-	message("从链接添加订阅", "正在下载「"+name+"」，完成后会显示预览。", 0x40)
+	message("从链接订阅", "正在下载「"+name+"」，完成后会显示预览。", 0x40)
 }
 
 // currentSubscription returns the edited source's link, if it has one.
@@ -252,7 +252,7 @@ func finishSubscription(j subscriptionJob) {
 	}
 	if j.manual && !j.update {
 		tray.menu = true
-		ok := message("从链接添加订阅", subscriptionSummary(c, updated, j.name, counts, j.link), 0x124)
+		ok := message("从链接订阅", subscriptionSummary(c, updated, j.name, counts, j.link), 0x124)
 		tray.menu = false
 		if !ok {
 			return

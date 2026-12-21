@@ -112,7 +112,10 @@ func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a 
 		}
 		return a.dev, nil
 	})
-	stop := func() error { return errors.Join(client.Stop(), clean()) }
+	stop := func() error {
+		packetEngine.CompareAndSwap(client, nil)
+		return errors.Join(client.Stop(), clean())
+	}
 	client.SetDefaultInterface(nic.Name, nic.Index)
 	if e = client.SetSocketProtector(packetProtector(bindUplink(nic, src))); e != nil {
 		return stop, e
@@ -120,6 +123,7 @@ func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a 
 	if e = start(client, cfg); e != nil || !opened.Load() || !client.IsRunning() {
 		return stop, errPacketRules
 	}
+	packetEngine.Store(client)
 	return stop, nil
 }
 

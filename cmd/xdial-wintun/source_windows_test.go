@@ -5,60 +5,6 @@ import (
 	"testing"
 )
 
-func TestCatalogSourceMenuWindows(t *testing.T) {
-	saved := tray
-	defer func() { tray = saved }()
-	c := catalog{editorID: "a", editor: "Same", sources: []sourceRow{{ID: "a", Name: "Same"}, {ID: "b", Name: "Same", Remote: true}}}
-	for _, mode := range []string{"save", "phase", "quit", "revision", "dir", "cancel"} {
-		tray.catalog = c
-		tray.phase = trayIdle
-		tray.quitting = false
-		tray.options.dir = "synthetic"
-		tray.previewLocked = false
-		steps, reviews, saves := 0, 0, 0
-		chooseSource(c, func(items []menuItem) int {
-			steps++
-			if steps == 1 {
-				if !items[4].checked || !items[4].disabled {
-					t.Fatal(items)
-				}
-				return 1
-			}
-			if len(items) != 7 || items[6].title != "新建空白本地来源…" || !strings.HasPrefix(items[4].title, "2.") || items[5].title != "重命名当前本地来源…" {
-				t.Fatal(items)
-			}
-			if steps > 2 {
-				return -1
-			}
-			return 4
-		}, func(string) string { return "#2" }, func(body string) bool {
-			reviews++
-			if !strings.Contains(body, "订阅来源只读") {
-				t.Fatal(body)
-			}
-			switch mode {
-			case "phase":
-				tray.phase = trayFailed
-			case "quit":
-				tray.quitting = true
-			case "revision":
-				tray.catalog.revision[0]++
-			case "dir":
-				tray.options.dir = ""
-			}
-			return mode != "cancel"
-		}, func(e catalogEdit) {
-			saves++
-			if e.id != "b" || e.index != 1 || e.op != "selectSource" {
-				t.Fatal(e)
-			}
-		})
-		if reviews != 1 || mode == "save" && saves != 1 || mode != "save" && saves != 0 {
-			t.Fatal(mode, reviews, saves)
-		}
-	}
-}
-
 func TestCatalogSourceBlockerNavigationWindows(t *testing.T) {
 	saved := tray
 	defer func() { tray = saved }()
@@ -136,99 +82,6 @@ func TestCatalogSourceRenameWindows(t *testing.T) {
 	}
 }
 
-func TestCatalogSourceInspectWindows(t *testing.T) {
-	saved := tray
-	defer func() { tray = saved }()
-	c := sourceResourceFixture(t)
-	tray.catalog = c
-	tray.phase = trayIdle
-	tray.options.dir = "synthetic"
-	tray.quitting = false
-	tray.previewLocked = false
-	step := 0
-	chooseSource(c, func(items []menuItem) int {
-		step++
-		switch step {
-		case 1:
-			return 3
-		case 2:
-			if !items[3].checked || items[5].disabled {
-				t.Fatal(items)
-			}
-			return 4
-		case 3:
-			if len(items) != 7 || !strings.Contains(items[0].title, "来源 1") || !strings.Contains(items[0].title, "订阅") {
-				t.Fatal(items)
-			}
-			return 1
-		case 4:
-			return 5
-		case 5:
-			if !strings.Contains(items[0].title, "来源 2") {
-				t.Fatal(items)
-			}
-			return 1
-		case 6:
-			return -1
-		default:
-			t.Fatal(step)
-			return -1
-		}
-	}, nil, func(string) bool { t.Fatal("unexpected confirmation"); return false }, func(catalogEdit) { t.Fatal("unexpected edit") })
-	if step != 6 || tray.catalog.editorID != "local" {
-		t.Fatal(step)
-	}
-	for _, stale := range []bool{false, true} {
-		step = 0
-		valid := true
-		queries := 0
-		use := browseSourceResources(c, c.sourceChoices()[1], func() bool { return valid }, func(items []menuItem) int {
-			step++
-			switch step {
-			case 1:
-				return 4
-			case 2:
-				if len(items) != 7 || !strings.Contains(items[6].title, "Free") {
-					t.Fatal(items)
-				}
-				return 3
-			case 3:
-				if len(items) != 9 || !items[5].disabled {
-					t.Fatal(items)
-				}
-				return 4
-			case 4:
-				if len(items) != 7 || !strings.Contains(items[6].title, "F8 #4") {
-					t.Fatal(items)
-				}
-				return 2
-			case 5:
-				if len(items) != 7 || !strings.Contains(items[6].title, "Free") {
-					t.Fatal(items)
-				}
-				return 3
-			case 6:
-				return 6
-			case 7:
-				valid = !stale
-				return 4
-			default:
-				t.Fatal(step)
-				return -1
-			}
-		}, func(string) string {
-			queries++
-			if queries == 1 {
-				return "Free"
-			}
-			return "#4"
-		}, nil)
-		if step != 7 || stale && use.kind != "" || !stale && (use.kind != "mapping" || use.owner != "b" || use.index != 0) {
-			t.Fatal(step, stale, use)
-		}
-	}
-}
-
 func TestCatalogCreateSourceWindows(t *testing.T) {
 	c := catalog{editorID: "remote", remoteEditor: true, sources: []sourceRow{{ID: "remote", Remote: true}}}
 	for _, mode := range []string{"save", "cancel", "invalid", "stale"} {
@@ -260,5 +113,44 @@ func TestCatalogCreateSourceWindows(t *testing.T) {
 		if forms == 0 || saves > 1 || (saves == 1) != (mode == "save" || mode == "invalid") || (reports == 1) != (mode == "invalid") {
 			t.Fatal(mode, saves, reports)
 		}
+	}
+}
+
+// The toolbar picker follows the Mac ProfileNavigation popover.
+func TestChooseProfileWindows(t *testing.T) {
+	c := catalog{editorID: "a", editor: "Local", sources: []sourceRow{{ID: "a", Name: "Local"}, {ID: "b", Name: "Sub", Remote: true}}}
+	live := true
+	current := func() bool { return live }
+	var saved []catalogEdit
+	save := func(e catalogEdit) { saved = append(saved, e) }
+	var shown []menuItem
+	choose := func(i int, fetching bool) string {
+		return chooseProfile(c, fetching, func(items []menuItem) int { shown = items; return i }, current, save)
+	}
+	if got := choose(2, false); got != "" || len(saved) != 1 || saved[0].op != "selectSource" || saved[0].id != "b" || saved[0].index != 1 {
+		t.Fatal(got, saved)
+	}
+	titles := []string{}
+	for _, it := range shown {
+		titles = append(titles, it.title)
+	}
+	want := []string{"选择配置", "Local", "Sub · 订阅", "修改「Local」…", "", "添加配置", "新建空白配置…", "从文件导入…", "从链接订阅…"}
+	if strings.Join(titles, "|") != strings.Join(want, "|") || !shown[1].checked || shown[2].checked || !shown[0].disabled || !shown[5].disabled {
+		t.Fatal(titles)
+	}
+	if choose(1, false) != "" || len(saved) != 1 {
+		t.Fatal("choosing the edited configuration changes nothing")
+	}
+	for i, want := range map[int]string{3: "edit", 6: "create", 7: "import", 8: "subscribe"} {
+		if got := choose(i, false); got != want {
+			t.Fatal(i, got)
+		}
+	}
+	if choose(8, true) != "" {
+		t.Fatal("subscribing waits for a running download")
+	}
+	live = false
+	if choose(2, false) != "" || len(saved) != 1 {
+		t.Fatal("a stale picker saves nothing")
 	}
 }

@@ -17,7 +17,16 @@ type uiPalette struct {
 	Frame, Separator, Divider, ToolRing, ToolInk           uint32 // tray outline, footer rules, toolbar buttons
 	Badge, BadgeInk, Knob, OnAccent                        uint32 // online badge, switch knob, text on Accent
 	AccentShade, AccentFocus                               uint32 // primary button gradient end and focus ring
+	Success, Warning                                       uint32 // Mac XDialBrandPalette status tints
 }
+
+// The dial header is dark in both sets, so it always takes the Mac dark
+// status values: connected, some lines failing, all lines failing.
+const (
+	heroSuccess = 0x91ad98
+	heroWarning = 0xd0a562
+	heroDanger  = 0xd98c7d
+)
 
 var lightPalette = uiPalette{
 	Paper: 0xf0f3f4, Rail: 0xe6ebed, Ink: 0x18252b, Muted: 0x536b76, Accent: 0x385e6d,
@@ -29,6 +38,7 @@ var lightPalette = uiPalette{
 	Frame: 0xcbd3d6, Separator: 0xdbe1e4, Divider: 0xc9d2d6, ToolRing: 0xdce2e3, ToolInk: 0x396369,
 	Badge: 0xdde7e2, BadgeInk: 0x37634d, Knob: 0xffffff, OnAccent: 0xffffff,
 	AccentShade: 0x304e57, AccentFocus: 0x1b2932,
+	Success: 0x3d5d46, Warning: 0x79551f,
 }
 
 // Mac dark values: canvas 1B1E20, surface 23272A, elevated 2B3033,
@@ -44,6 +54,7 @@ var darkPalette = uiPalette{
 	Frame: 0x3a4145, Separator: 0x30363a, Divider: 0x454c50, ToolRing: 0x3a4145, ToolInk: 0xa2b3bc,
 	Badge: 0x2b3a30, BadgeInk: 0x91ad98, Knob: 0xedf0f1, OnAccent: 0x15191b,
 	AccentShade: 0x8fa2ab, AccentFocus: 0xedf0f1,
+	Success: 0x91ad98, Warning: 0xd0a562,
 }
 
 // The drawing code reads these names directly. usePalette swaps them on the
@@ -81,6 +92,8 @@ var (
 	panelOnAccent      = lightPalette.OnAccent
 	panelAccentShade   = lightPalette.AccentShade
 	panelAccentFocus   = lightPalette.AccentFocus
+	panelSuccess       = lightPalette.Success
+	panelWarning       = lightPalette.Warning
 	panelDark          bool
 )
 
@@ -94,6 +107,7 @@ func usePalette(p uiPalette) {
 	panelFrame, panelSeparator, panelDivider, panelToolRing, panelToolInk = p.Frame, p.Separator, p.Divider, p.ToolRing, p.ToolInk
 	panelBadge, panelBadgeInk, panelKnob, panelOnAccent = p.Badge, p.BadgeInk, p.Knob, p.OnAccent
 	panelAccentShade, panelAccentFocus = p.AccentShade, p.AccentFocus
+	panelSuccess, panelWarning = p.Success, p.Warning
 	panelDark = p == darkPalette
 }
 
