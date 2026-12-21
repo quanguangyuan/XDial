@@ -4,6 +4,9 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 CRCCheck force
 !include "MUI2.nsh"
+; Relative to this script: makensis runs in its directory. The Mac app icon, also embedded in the tray executable as resource 1.
+!define MUI_ICON "xdial.ico"
+!define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
 !ifdef EDITION
 !define APP "XDial ${EDITION} ${REV}"

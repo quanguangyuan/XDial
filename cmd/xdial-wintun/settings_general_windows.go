@@ -49,21 +49,23 @@ func (s *settingsDialog) openGeneral(p generalPage) {
 func (s *settingsDialog) refreshGeneral() {
 	s.label(prefsHeading, generalTitles[s.general])
 	s.label(prefsStatus, "")
-	keep := s.send(prefsRows, 0x188, 0, 0)
 	s.generalRows = generalRows(s.general, generalSnapshot())
-	s.send(prefsRows, 0xb, 0, 0)
-	s.send(prefsRows, 0x184, 0, 0)
+	// The rows are painted by generalListMessage; the list box stays empty
+	// so it never scrolls by whole items.
+	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	s.rows = nil
 	s.cards = make([]settingsSummary, len(s.generalRows))
 	for i, r := range s.generalRows {
-		s.addString(prefsRows, r.name)
 		s.cards[i] = r.summary()
 	}
-	s.hoverRow, s.pressedRow = 0, 0
-	if keep >= 0 && keep < len(s.generalRows) {
-		s.send(prefsRows, 0x186, uintptr(keep), 0)
+	if s.genShown != s.general {
+		s.genShown = s.general
+		s.gs.jump(0)
+		s.genFocus = -1
+		s.generalFocusMove(1)
 	}
-	s.send(prefsRows, 0xb, 1, 0)
+	s.hoverRow, s.pressedRow = 0, 0
+	s.generalRelayout(s.ctrl(prefsRows))
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
 }
 

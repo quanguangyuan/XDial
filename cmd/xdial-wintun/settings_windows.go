@@ -83,8 +83,10 @@ func settingsTemplate() []uint16 {
 	for i, b := range generalButtons {
 		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, generalTitles[b.page])
 	}
-	d.item(0x82, prefsHeading, 0x80, 118, 11, 128, 20, "")
-	d.item(0x82, prefsStatus, 0x82, 250, 15, 92, 12, "")
+	d.item(0x82, prefsHeading, 0x80, 118, 11, 104, 20, "")
+	// One line, right-aligned beside the picker; SS_ENDELLIPSIS keeps a long
+	// translation from wrapping into the heading.
+	d.item(0x82, prefsStatus, 0x4082, 226, 15, 116, 12, "")
 	// The Mac toolbar: the configuration picker and 管理配置.
 	d.item(0x80, prefsProfile, tab|11, 346, 10, 96, 16, "配置")
 	d.item(0x80, prefsManage, tab|11, 446, 10, 21, 16, "管理配置")
@@ -136,7 +138,10 @@ type settingsDialog struct {
 	visit                *settingsLineVisit
 	general              generalPage // a 通用 page replaces the list page
 	generalRows          []generalRow
-	placed               int // 1 list layout, 2 general layout
+	gs                   smoothScroll // pixel scrolling of the 通用 page
+	genFocus             int          // keyboard row on the 通用 page
+	genShown             generalPage  // page the scroll position belongs to
+	placed               int          // 1 list layout, 2 general layout
 	dpi                  uintptr
 	lc                   lineCardsPage // 线路 cards
 }
@@ -512,7 +517,9 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
 				s.leaveCard(false)
-				s.general = generalNone
+				s.general, s.genShown = generalNone, generalNone
+				s.gs.drag = false
+				user32.NewProc("KillTimer").Call(s.ctrl(prefsRows), generalScrollTimer)
 				if settingsPage(n) != settingsLines {
 					s.restoreLineSearch()
 				}

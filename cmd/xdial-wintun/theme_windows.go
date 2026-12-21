@@ -96,6 +96,7 @@ var themeHook uintptr
 var themeHookCallback = windows.NewCallback(func(code, w, l uintptr) uintptr {
 	if int32(code) == 5 { // HCBT_ACTIVATE: the window exists and is about to show
 		styleTitleBar(w)
+		setAppIcon(w)
 	}
 	r, _, _ := user32.NewProc("CallNextHookEx").Call(themeHook, code, w, l)
 	return r

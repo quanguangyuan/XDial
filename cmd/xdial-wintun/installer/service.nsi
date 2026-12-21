@@ -4,6 +4,9 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 CRCCheck force
 !include "MUI2.nsh"
+; Relative to this script: makensis runs in its directory. The Mac app icon, also embedded in the tray executable as resource 1.
+!define MUI_ICON "xdial.ico"
+!define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
 !define APP "XDial ${EDITION} ${REV} 网卡服务版"
 !define GUI "xdial-wintun-tray.exe"
@@ -53,6 +56,7 @@ Section
  WriteRegStr HKLM "${KEY}" "DisplayName" "${APP}"
  WriteRegStr HKLM "${KEY}" "DisplayVersion" "${REV}"
  WriteRegStr HKLM "${KEY}" "InstallLocation" "$INSTDIR"
+ WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\${GUI}"
  WriteRegStr HKLM "${KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
  WriteRegDWORD HKLM "${KEY}" "NoModify" 1
  WriteRegDWORD HKLM "${KEY}" "NoRepair" 1
@@ -116,6 +120,7 @@ Section
  SetOutPath "$INSTDIR"
  WriteRegStr HKLM "${KEY}" "DisplayName" "${APP}"
  WriteRegStr HKLM "${KEY}" "DisplayVersion" "${REV}"
+ WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\${GUI}"
  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${GUI}"
  IfErrors upgrade_restore
  ; The service keeps its name, image path and bound desktop user.

@@ -110,6 +110,10 @@ The 通用 sidebar has the four Mac pages, in the Mac order and wording: 启动�
 
 外观与语言 adds 在任务栏显示网速, on by default: while connected the notification-area tooltip shows the download and upload rates.
 
+The executable, the installer, its uninstaller, Start menu shortcuts and the 已安装的应用 entry use the Mac app icon. cmd/xdial-wintun/installer/xdial.ico and the rsrc_windows_*.syso objects were made from macos/AppIcon.icns with its transparent macOS margin cropped, at 16 to 256 pixels, and the executable carries it as icon resource 1. Title bars and taskbar buttons of XDial windows use the same icon. To change it, regenerate the .ico and the three .syso files together, for example with github.com/tc-hib/winres.
+
+The 通用 pages scroll by pixels like the Mac form instead of by whole rows: a wheel notch moves about 56 pixels at 96 DPI with a short eased animation, touchpads scroll continuously, and a thin bar at the right edge can be dragged. Arrow keys move between options, Space toggles or opens the focused one, and Page Up, Page Down, Home and End scroll. The status beside the page title stays on one line.
+
 #### Appearance and language
 
 外观 offers 系统, 浅色 and 深色, like the Mac. 系统 follows the Windows app mode (AppsUseLightTheme under HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize) and switches live when Windows broadcasts ImmersiveColorSet. The choice is saved in startup.json with the other general preferences, using the Mac values system, light and dark. All custom drawing in the panel, the settings window and the editors reads one palette; the dark set takes the Mac XDialBrandPalette dark values. The dial header stays dark in both. Captioned windows, including message boxes, get the immersive dark title bar. Message box bodies, popup menus, combo box lists and scroll bars remain the Windows light controls.

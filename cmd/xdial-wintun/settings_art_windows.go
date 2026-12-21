@@ -155,6 +155,11 @@ var lineListCallback = windows.NewCallback(lineListProc)
 // same accessory so a drag across the row cannot open a dialog.
 func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	s := settingsWindow
+	if s != nil && s.general != generalNone {
+		if r, ok := s.generalListMessage(h, msg, w, l); ok {
+			return r
+		}
+	}
 	if s != nil && s.linesShown() {
 		if r, ok := s.cardListMessage(h, msg, w, l); ok {
 			return r
