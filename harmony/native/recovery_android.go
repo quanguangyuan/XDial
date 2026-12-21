@@ -8,6 +8,7 @@ import "C"
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -74,8 +75,11 @@ func (r *vpnRun) reconcile(link snapshot, now func() int64, stop func() error, s
 	retry := errors.Is(err, errExitNotReady) || recovery.IsTransient(err)
 	r.intent.CompleteAttempt(epoch, err == nil, retry, now())
 	if err != nil {
-		if stopErr := stop(); stopErr != nil || !retry {
-			return errors.New("VPN session failed")
+		if stopErr := stop(); stopErr != nil {
+			return errors.New("cannot retire VPN session")
+		}
+		if !retry {
+			return sessionFailure(err)
 		}
 	}
 	return nil
@@ -89,10 +93,10 @@ func (r *vpnRun) drive(core *libbox.Libbox, link snapshot, live func() bool) err
 		if s.compiled == "" {
 			prepared, device, err := prepare(core, p)
 			if err != nil {
-				return err
+				return fmt.Errorf("%w: %w", errPrepare, err)
 			}
 			if !r.device.matches(device) {
-				return errors.New("system TUN settings changed")
+				return errPrepare
 			}
 			s = prepared
 		}

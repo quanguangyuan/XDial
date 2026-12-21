@@ -44,7 +44,7 @@ type underlay int32
 
 func (n underlay) ProtectSocket(fd int) error {
 	if rc := C.bindSocket(C.int(fd), C.int(n)); rc != 0 {
-		return fmt.Errorf("underlay bind failed (%d): %w", int(rc), syscall.Errno(rc))
+		return fmt.Errorf("%w: %w", errBind, syscall.Errno(rc))
 	}
 	return nil
 }
@@ -357,17 +357,34 @@ func startSession(core *libbox.Libbox, s session, fd int, live func() bool) erro
 	}, core.AndroidSessionReady)
 }
 
-var errExitNotReady = errors.New("VPN exit not ready")
+var (
+	errExitNotReady = errors.New("VPN exit not ready")
+	errPrepare      = errors.New("VPN preparation failed")
+	errBind         = errors.New("underlay bind failed")
+	errReadiness    = errors.New("exit readiness failed")
+	errEngine       = errors.New("VPN session start failed")
+)
+
+// Only fixed categories may cross the worker boundary. Preserve typed causes
+// until the recovery controller has classified the failure.
+func sessionFailure(err error) error {
+	for _, category := range []error{errBind, errReadiness, errPrepare, errEngine} {
+		if errors.Is(err, category) {
+			return category
+		}
+	}
+	return errEngine
+}
 
 // A running engine may still have an unreachable exit. Only a verified
 // session may complete the connection lease, including on the first start.
 func startAndVerify(s session, start func() error, ready func(string, int) (bool, error)) error {
 	if err := start(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errEngine, err)
 	}
 	ok, err := ready(s.profile, 10000)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errReadiness, err)
 	}
 	if !ok {
 		return errExitNotReady
@@ -404,7 +421,7 @@ func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int, func(
 		return errors.New("VPN handle released")
 	}
 	if err != nil {
-		return errors.New("VPN session start failed")
+		return sessionFailure(err)
 	}
 	return nil
 }

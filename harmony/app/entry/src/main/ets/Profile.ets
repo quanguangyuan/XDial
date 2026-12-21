@@ -97,7 +97,12 @@ export async function loadSessionProfile(dir: string): Promise<SessionProfile> {
   if (fileIo.accessSync(dir + CHOICE)) {
     const record = await read(dir + CHOICE, NONCE + RECORD_SIZE + TAG);
     if (record.length !== NONCE + RECORD_SIZE + TAG) throw new Error('Invalid selection');
-    const choice = await crypt(record.slice(NONCE, -TAG), record.slice(0, NONCE), record.slice(-TAG));
+    let choice: Uint8Array;
+    try {
+      choice = await crypt(record.slice(NONCE, -TAG), record.slice(0, NONCE), record.slice(-TAG));
+    } catch {
+      throw new Error('selection decryption failed');
+    }
     if (session.version.every((value, index) => value === choice[index])) {
       session.selection = new DataView(choice.buffer).getUint32(VERSION_SIZE);
     }

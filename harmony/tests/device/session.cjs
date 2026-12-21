@@ -236,4 +236,43 @@ async function open() {
   assert.equal(calls, 2);
   assert.deepEqual(order, ['destroy']);
   console.log('Harmony extension queue and release passed');
+
+  const records = [];
+  kit.record = (_, message) => records.push(message);
+  kit.default.release = async () => {};
+  const instance = () => {
+    const v = new api.default();
+    v.context = { filesDir: '' };
+    v.session = 'active';
+    v.intent = { current: () => 'active', retire() {} };
+    return v;
+  };
+  for (const [stage, input, expected] of [
+    ['profile_read', '/private/profile password=secret', 'profile_read'],
+    ['profile_read', 'selection decryption failed', 'profile_read huks_decrypt'],
+    ['profile_prepare', 'underlay bind failed: secret', 'profile_prepare network_bind'],
+    ['engine_start', 'exit readiness failed', 'engine_start exit_readiness']
+  ]) {
+    await instance().fail(stage, new Error(input));
+    assert.equal(records.pop(), 'failed ' + expected);
+  }
+  for (const [input, expected] of [
+    ['underlay bind failed', 'network_bind'], ['VPN session start failed', 'engine_start'],
+    ['exit readiness failed', 'exit_readiness'], ['VPN preparation failed', 'profile_prepare']
+  ]) {
+    kit.default.recover = async () => { throw new Error(input); };
+    await instance().reconcile('retry');
+    assert.equal(records.pop(), 'failed recovery ' + expected);
+  }
+  let confirmations = 0;
+  const waiting = instance();
+  waiting.intent.confirm = () => confirmations++;
+  kit.default.recover = async () => JSON.stringify({ state: { phase: 'backoff', epoch: 1 },
+    scenarios: { labels: [], selected: 0 }, delay: -1 });
+  await waiting.reconcile('start');
+  assert.equal(confirmations, 0);
+  kit.default.recover = async () => status();
+  await waiting.reconcile('retry');
+  assert.equal(confirmations, 1);
+  console.log('Harmony failure redaction and readiness receipt passed');
 })().catch(err => { console.error(err); process.exitCode = 1; });

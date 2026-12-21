@@ -84,10 +84,12 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
   private scenes: ScenarioSession = new ScenarioSession();
   private confirmed: boolean = false;
 
+  private startupStage: string = 'session';
+
   onCreate(want: Want): void {
     if (this.want || this.closed) return;
     this.want = want;
-    this.open(want).catch(() => this.fail());
+    this.open(want).catch((error: Error) => this.fail(this.startupStage, error));
   }
 
   private async open(want: Want): Promise<void> {
@@ -130,9 +132,19 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     }
   }
 
-  private async fail(): Promise<void> {
+  private async fail(stage: string, error?: Error): Promise<void> {
     if (this.closed) return;
-    record(this.context.filesDir, 'failed');
+    // Only emit local labels. SDK exceptions can contain paths or credentials.
+    const message = error?.message ?? '';
+    let reason = stage;
+    if (message === 'selection decryption failed') reason = 'huks_decrypt';
+    if (message === 'session cancelled') reason = 'cancelled';
+    if (message.startsWith('underlay bind failed')) reason = 'network_bind';
+    if (message === 'VPN preparation failed') reason = 'profile_prepare';
+    if (message === 'exit readiness failed') reason = 'exit_readiness';
+    if (message === 'VPN session start failed') reason = 'engine_start';
+    if (message === 'cannot retire VPN session') reason = 'engine_stop';
+    record(this.context.filesDir, 'failed ' + stage + (reason === stage ? '' : ' ' + reason));
     await this.close().catch(() => hilog.error(0, 'XDialVPN', 'release failed'));
     try {
       if (this.want && (!this.session || this.intent?.current() === this.session)) {
@@ -186,7 +198,7 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     clearTimeout(this.timer);
     try {
       if (this.intent?.current() !== this.session) {
-        await this.fail();
+        await this.fail('cancelled');
         return;
       }
       const net = this.sample();
@@ -216,32 +228,39 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
           if (!this.closed && generation === this.generation) this.reconcile('retry');
         }, result.delay);
       }
-    } catch {
-      this.fail();
+    } catch (error) {
+      await this.fail('recovery', error as Error);
     }
   }
 
   private async connect(): Promise<void> {
+    this.startupStage = 'vpn_create';
     const vpn = vpnExtension.createVpnConnection(this.context);
     this.vpn = vpn;
+    this.startupStage = 'process_protection';
     await vpn.protectProcessNet();
     if (this.closed) return;
     if (this.intent?.current() !== this.session) throw new Error('session cancelled');
     const request = new Preparation();
     request.base = this.context.filesDir;
+    this.startupStage = 'profile_read';
     const stored = await loadSessionProfile(request.base);
     request.profile = stored.profile;
     request.selection = stored.selection;
     this.scenes.version = stored.version;
     if (this.closed || this.intent?.current() !== this.session) throw new Error('session cancelled');
+    this.startupStage = 'core_create';
     this.handle = bridge.create();
+    this.startupStage = 'network_snapshot';
     const net = refresh(this.handle);
     request.dns = net.dns;
     request.netId = net.netId;
+    this.startupStage = 'profile_prepare';
     const tunnel = JSON.parse(await bridge.prepare(this.handle, JSON.stringify(request))) as Tunnel;
     if (this.closed) return;
     if (this.intent?.current() !== this.session) throw new Error('session cancelled');
     const routes = tunnel.routes.map(route);
+    this.startupStage = 'tun_create';
     const fd = await vpn.create({
       addresses: tunnel.addresses.map(link), routes, dnsAddresses: tunnel.dns, mtu: tunnel.mtu,
       isIPv4Accepted: routes.some(r => r.destination.address.family === Family.IPv4),
@@ -254,10 +273,12 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     // Creation is asynchronous. Re-sample before handing the TUN to the core.
     if (this.intent?.current() !== this.session) throw new Error('session cancelled');
     this.sample();
+    this.startupStage = 'engine_start';
     await bridge.start(this.handle, fd);
     if (this.closed) return;
     if (this.intent?.current() !== this.session) throw new Error('session cancelled');
-    this.events.subscribe(event => this.reconcile(event), () => this.fail());
+    this.startupStage = 'network_listener';
+    this.events.subscribe(event => this.reconcile(event), () => this.fail('network_listener'));
     this.tick = setInterval(() => this.reconcile('check'), 30000);
     this.reconcile('start');
   }

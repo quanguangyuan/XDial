@@ -629,3 +629,18 @@ func TestExitReadinessErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionFailureRedactsCauses(t *testing.T) {
+	secret := errors.New("private profile: secret")
+	for _, category := range []error{errBind, errPrepare, errReadiness, errEngine} {
+		if got := sessionFailure(errors.Join(category, secret)); got != category {
+			t.Fatal(got)
+		}
+	}
+	if got := sessionFailure(errors.Join(errPrepare, errBind, secret)); got != errBind {
+		t.Fatal(got)
+	}
+	if got := sessionFailure(secret); got != errEngine {
+		t.Fatal(got)
+	}
+}
