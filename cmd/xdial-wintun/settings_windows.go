@@ -662,15 +662,19 @@ func (s *settingsDialog) run(id uintptr) {
 			return
 		}
 		locked := tray.catalog.remoteEditor
-		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从文件更新当前配置…", disabled: locked}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}}) {
+		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从文件更新当前配置…", disabled: locked}, {title: "导出配置…"}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}, {}, {title: "恢复默认配置…"}}) {
 		case 0:
 			importLocal(false)
 		case 1:
 			importLocal(true)
-		case 3:
-			removeCurrentSource()
+		case 2:
+			exportConfig()
 		case 4:
+			removeCurrentSource()
+		case 5:
 			setupTray()
+		case 7:
+			restoreDefaultConfig()
 		}
 	case prefsAutomatic:
 		if tray.canStart() {
