@@ -13,6 +13,7 @@ bash scripts/prepare-patched-go-mod.sh --harmony "$out"
 export GOWORK="$out/go.work"
 tags=harmony,with_gvisor,with_utls,mobile_no_tailscale,http2legacy,netgo,osusergo
 go test -count=1 -tags "$tags" ./harmony/tests/device
+go test -count=1 -tags "$tags" -run '^Test(HarmonySwitch|AndroidSwitch|PacketIngress|PacketSwitch)' ./core/libbox
 CGO_CFLAGS=-DSOCK_CLOEXEC=0 go test -count=1 -tags "$tags" harmony/native/*_android.go harmony/native/vpn_test.go
 mkdir "$out/napi"
 echo '#include <node_api.h>' > "$out/napi/native_api.h"
@@ -22,3 +23,4 @@ CGO_CFLAGS=-DSOCK_CLOEXEC=0 go build -tags "$tags" -buildmode=c-shared \
 clang++ -std=c++17 -DSOCK_CLOEXEC=0 -bundle -undefined dynamic_lookup -I"$out" -I"$node/include/node" \
     harmony/bridge/module.cpp "$out/libxdialcore.dylib" -o "$out/bridge.node"
 DYLD_LIBRARY_PATH="$out" "$node/bin/node" harmony/tests/device/bridge.cjs "$out/bridge.node"
+"$node/bin/node" harmony/tests/device/session.cjs "$studio/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript"

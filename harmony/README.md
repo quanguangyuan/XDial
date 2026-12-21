@@ -1,6 +1,6 @@
 # HarmonyOS 客户端
 
-用 OHOS Clang 和 Go 的 `android/arm64` 目标构建共享核心的动态库，经 Node-API 桥接到 ArkTS 主应用和 VPN 扩展。当前范围为[交付路线](../docs/plans/harmony-roadmap.md)的「鸿蒙构建工具链」和「原生桥接与系统 VPN」：最小 HAP、系统 VPN、受保护的 Direct 与外部 TUN，以及 Direct / Shadowsocks 双出口验收。会话恢复、场景切换和首页按路线后续接入。
+用 OHOS Clang 和 Go 的 `android/arm64` 目标构建共享核心的动态库，经 Node-API 桥接到 ArkTS 主应用和 VPN 扩展。已接入系统 VPN、Direct / Shadowsocks 双出口、会话恢复和手动场景切换。配置仍由验收环境提供，用户导入与完整首页见[交付路线](../docs/plans/harmony-roadmap.md)。
 
 ## 环境
 
@@ -19,21 +19,21 @@ macOS arm64，安装以下工具，可用 `OHOS_SDK`、`ANDROID_NDK_HOME` 和 `D
 | 路径 | 内容 |
 |---|---|
 | `native/` | Go 适配层：实例句柄、网络事实、VPN 准备与启动、系统 TUN 打开回调；Android log ABI 的静默 shim |
-| `bridge/` | Node-API 模块 `libxdialbridge.so`，只做参数校验和 C ABI 转发；`prepare`、`start` 和 `release` 在工作线程执行并返回 Promise |
+| `bridge/` | Node-API 模块 `libxdialbridge.so`，只做参数校验和 C ABI 转发；`prepare`、`start`、`recover`、`selectScenario` 和 `release` 在工作线程执行并返回 Promise |
 | `app/` | ArkTS 主应用与 `XDialVpnAbility` 扩展 |
 | `scripts/` | 动态库、HAP 构建和宿主 / 模拟器检查 |
 | `tests/` | 验收入口和测试服务，不进入普通包 |
 
 ## 构建与检查
 
-- `bash harmony/scripts/build-core.sh [check|app|device|egress]`：经 `prepare-patched-go-mod.sh --harmony` 在 `build/harmony/compat.XXXXXX` 临时工作区应用[鸿蒙依赖补丁](../patches/harmony/)。`check`（默认）生成 `build/harmony/libcheck.so`，其他模式生成对应 HAP 用的 `libxdialcore.so`。根模块依赖和其他平台的构建参数不变。
+- `bash harmony/scripts/build-core.sh [check|app|device|egress|recovery]`：经 `prepare-patched-go-mod.sh --harmony` 在 `build/harmony/compat.XXXXXX` 临时工作区应用[鸿蒙依赖补丁](../patches/harmony/)。`check`（默认）生成 `build/harmony/libcheck.so`，其他模式生成对应 HAP 用的 `libxdialcore.so`。根模块依赖和其他平台的构建参数不变。
 - `bash harmony/scripts/check-host.sh`：Apple Silicon 宿主检查，不需要设备、网络或签名。运行适配层和验收探针的单元测试，覆盖双出口编译和本机 DNS / HTTPS 的 Direct 回环；再用 DevEco 自带的 Node 加载桥接模块，检查句柄和错误返回。
 - `bash harmony/scripts/check-compat.sh <hdc 目标>`：在 arm64 模拟器上验证，不需要真机。依次执行以下步骤。
   1. 运行宿主上的 config、mobile、libbox 筛选测试。
   2. 按 `scripts/build-android-core.sh` 的 API 级别和构建标签，构建 Android arm64 的 libbox 测试程序作为对照。
   3. 构建鸿蒙动态库，推送到目标设备。加载器在 4 个原生线程中各执行 20 次实例创建、状态检查和停止，输出 `XDIAL_CHECK_OK`。
   4. 再次构建 Android 对照程序，要求与第 2 步逐字节一致。
-- `bash harmony/scripts/build-hap.sh [app|device|egress]`：构建 Debug HAP，包名 `com.xd.xdial.debug`，production 产品沿用 `com.xd.xdial`。脚本检查包名、桥接依赖和导出符号；只有 `device` 包含验收入口，只有 `egress` 包含 DNS 追踪。
+- `bash harmony/scripts/build-hap.sh [app|device|egress|recovery]`：构建 Debug HAP，包名 `com.xd.xdial.debug`，production 产品沿用 `com.xd.xdial`。脚本检查包名、桥接依赖和导出符号；只有 `device` 包含验收入口，只有 `egress` 包含 DNS 追踪。
 
 CI 的 `make test-harmony-core` 只检查共享核心，不编译本目录。修改共享编译器后需在本机运行 `check-host.sh`。
 
@@ -47,7 +47,7 @@ hdc -t "$target" install -r harmony/app/entry/build/default/outputs/default/entr
 hdc -t "$target" shell aa start -b com.xd.xdial.debug -a EntryAbility
 ```
 
-`device` 和 `egress` 包分别在 `build/harmony/device/app/` 和 `build/harmony/egress-test/app/` 下独立组装，输出相对目录同上。三种包使用同一包名，会相互覆盖；验收结束后覆盖安装普通包。
+`device` 和 `egress` 包分别在 `build/harmony/device/app/` 和 `build/harmony/egress-test/app/` 下独立组装，输出相对目录同上。`recovery` 包在 `build/harmony/recovery/app/` 下组装。四种包使用同一包名，会相互覆盖；验收结束后覆盖安装普通包。
 
 ## 原生桥接验收
 
@@ -76,7 +76,7 @@ hdc -t "$target" file send -b com.xd.xdial.debug "$profile" /data/storage/el2/ba
 
 ```sh
 GOTOOLCHAIN="go$(awk '$1 == "go" { print $2; exit }' go.mod)" GOWORK="$PWD/build/patched-go/xdial.work" \
-    go build -tags harmony -o build/harmony/egress ./harmony/tests/egress
+    go build -tags harmony,http2legacy -o build/harmony/egress ./harmony/tests/egress
 build/harmony/egress "$lan" build/harmony/split.json
 ```
 
@@ -90,5 +90,16 @@ hdc -t "$target" file recv -b com.xd.xdial.debug /data/storage/el2/base/haps/ent
 ```
 
 把临时副本中的 `ss_port` 改为未监听端口，重新下发并重连。更换编号，确认 net 失败且未改走 UDP，org 仍可解析。最后断开、停止服务、覆盖安装普通包，并用无密钥的 Direct Profile 覆盖设备上的配置。
+
+## 会话、恢复与手动场景
+
+主应用先写入连接意图，扩展确认连接后写入该次会话的回执。主应用回到前台时按会话和请求编号核对快照。只有已确认连接、仍有连接意图且进程查询确认扩展已退出时，才尝试重建一次。主动断开先移走连接意图，待系统确认扩展退出。查询超时保留待确认状态。
+
+扩展持有系统 TUN。网络事件触发重新采样，Go 的 `ConnectionController` 决定等待、重试或重启引擎。恢复时检查地址、路由、DNS 与 MTU，切换场景时复用共享核心对完整 TUN 模板的比较。候选就绪前原引擎继续转发。成功后只将配置摘要与场景序号经 HUKS 加密并原子写入，失败每 5 秒重试保存。更换配置后原选择不生效。验收用的 `vpn-profile.json` 仍为明文，请勿使用真实账号。
+
+1. 安装 `recovery` 包，用上面的双出口配置连接。依次切换 Wi-Fi、蜂窝、离线和重新联网，检查同一系统 TUN、页面状态及新请求。验收包额外写入 `files/recovery07.log`，只记录时间、事件、连接阶段、网络类型和流量计数。
+2. 回到前台并重开主应用，确认存活的扩展没有被重复启动。在专用测试机上模拟扩展异常退出，核对回前台重建。主动断开后再切网、重开应用，确认没有新隧道。
+3. 在同一 Wi-Fi 下从 `split` 切换到 `plain`，用新的探测请求确认测试中继不再接收目标流量。切回 `split` 后核对 TCP、UDP 与 DNS 出口。保存完成后断开重连，核对选择与出口。
+4. 对照 `check-host.sh` 中的故障测试，核对候选失败时原场景仍生效、保存重试不重复提交、断开后迟到的回调不再启动引擎。真实设备上的故障注入仅在独立验收副本中执行。
 
 结果见[验证摘要](../docs/verification/harmony-checkpoint.md)。
