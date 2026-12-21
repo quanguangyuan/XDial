@@ -121,6 +121,12 @@ func (s *settingsDialog) selectedLineCard() (lineCard, bool) {
 
 // rowIndex maps a list index to the visible row of its card, or -1.
 func (s *settingsDialog) rowIndex(i int) int {
+	if s.scenesShown() && s.sc.items != nil {
+		if i < 0 || i >= len(s.sc.items) {
+			return -1
+		}
+		return s.sc.items[i].row
+	}
 	if !s.linesShown() || s.lc.items == nil {
 		return i
 	}
@@ -132,6 +138,9 @@ func (s *settingsDialog) rowIndex(i int) int {
 func (s *settingsDialog) itemCount() int {
 	if s.linesShown() && s.lc.items != nil {
 		return len(s.lc.items)
+	}
+	if s.scenesShown() && s.sc.items != nil {
+		return len(s.sc.items)
 	}
 	return len(s.cards)
 }
@@ -1305,7 +1314,8 @@ func wrapLabel(dc uintptr, r paintRect, ink uint32, text string, pt int, u float
 	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(uiText(text)))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0xa810) // WORDBREAK|NOPREFIX|EDITCONTROL|END_ELLIPSIS
 }
 
-// measureItem sizes the list items: cards on 线路, uniform rows elsewhere.
+// measureItem sizes the list items: cards on 线路 and 场景, uniform rows
+// elsewhere.
 func (s *settingsDialog) measureItem(ptr uintptr) uintptr {
 	if ptr == 0 {
 		return 0
@@ -1321,6 +1331,9 @@ func (s *settingsDialog) measureItem(ptr uintptr) uintptr {
 	m.height = uint32(54 * s.dpiOr96() / 96)
 	if s.linesShown() && int(m.item) < len(s.lc.heights) {
 		m.height = uint32(s.lc.heights[m.item])
+	}
+	if s.scenesShown() && int(m.item) < len(s.sc.heights) {
+		m.height = uint32(s.sc.heights[m.item])
 	}
 	copyGatewayBytes.Call(ptr, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 	return 1

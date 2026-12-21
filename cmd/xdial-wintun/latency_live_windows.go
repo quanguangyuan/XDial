@@ -189,6 +189,11 @@ func alertText(failing []string) string {
 // expanded card keeps its edits.
 func refreshLatencyViews() {
 	s := settingsWindow
+	if s != nil && !tray.quitting && s.scenesShown() {
+		// The 场景 pickers show latency; nothing else on the page changes.
+		user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 0)
+		return
+	}
 	if s == nil || tray.quitting || s.page != settingsLines {
 		return
 	}

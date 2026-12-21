@@ -23,7 +23,7 @@ func TestPanelAccountFitsDialogUnits(t *testing.T) {
 }
 func TestPanelSymbolsAndSelection(t *testing.T) {
 	for _, u := range []float64{1, 1.25, 1.5, 2} {
-		for icon := symbolLine; icon <= symbolTrash; icon++ {
+		for icon := symbolLine; icon <= symbolUpDown; icon++ {
 			side := int(24 * u)
 			s := panelTile(side, side, panelPaper)
 			s.symbol(icon, 2*u, 2*u, 20*u, panelAccent, panelPaper)
