@@ -352,7 +352,27 @@ func startSession(core *libbox.Libbox, s session, fd int, live func() bool) erro
 	}
 	core.SetTunFD(fd)
 	core.SetTunOpener(systemTunnel(fd, live))
-	return core.StartAndroidSession(s.profile, s.compiled, nil)
+	return startAndVerify(s, func() error {
+		return core.StartAndroidSession(s.profile, s.compiled, nil)
+	}, core.AndroidSessionReady)
+}
+
+var errExitNotReady = errors.New("VPN exit not ready")
+
+// A running engine may still have an unreachable exit. Only a verified
+// session may complete the connection lease, including on the first start.
+func startAndVerify(s session, start func() error, ready func(string, int) (bool, error)) error {
+	if err := start(); err != nil {
+		return err
+	}
+	ok, err := ready(s.profile, 10000)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errExitNotReady
+	}
+	return nil
 }
 
 // startHandle starts the prepared session of a handle outside the registry

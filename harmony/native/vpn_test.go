@@ -573,3 +573,59 @@ func TestPrepareRestoresSelection(t *testing.T) {
 		t.Fatal("recovery lost restored selection", err)
 	}
 }
+
+func TestExitReadinessGatesConnectionAndRecovery(t *testing.T) {
+	link := testLink(1)
+	r := newRun(preparation{Profile: dualProfile}, session{profile: dualProfile, compiled: "initial"}, link)
+	var now int64
+	starts, stops := 0, 0
+	drive := func(ready bool) {
+		t.Helper()
+		err := r.reconcile(link, func() int64 { return now }, func() error { stops++; return nil }, func(p preparation, s session) error {
+			if s.compiled == "" {
+				s.profile = p.Profile
+			}
+			return startAndVerify(s, func() error { starts++; return nil }, func(profile string, timeout int) (bool, error) {
+				if profile != dualProfile || timeout != 10000 {
+					t.Fatal("wrong readiness request")
+				}
+				return ready, nil
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 2; i++ {
+		link = testLink(underlay(i))
+		drive(false)
+		delay := r.intent.RetryAfter(now)
+		if delay <= 0 || !strings.Contains(r.intent.Snapshot(), "backoff") || stops != 2*i-1 {
+			t.Fatal(r.intent.Snapshot(), stops)
+		}
+		now += delay - 1
+		drive(true)
+		if starts != 2*i-1 {
+			t.Fatal("early retry")
+		}
+		now++
+		drive(true)
+		if starts != 2*i || !strings.Contains(r.intent.Snapshot(), "connected") {
+			t.Fatal(r.intent.Snapshot(), starts)
+		}
+	}
+}
+
+func TestExitReadinessErrors(t *testing.T) {
+	err := startAndVerify(session{}, func() error { return syscall.EACCES }, func(string, int) (bool, error) {
+		t.Fatal("probed failed start")
+		return true, nil
+	})
+	if !errors.Is(err, syscall.EACCES) {
+		t.Fatal(err)
+	}
+	err = startAndVerify(session{}, func() error { return nil }, func(string, int) (bool, error) { return false, syscall.EACCES })
+	if !errors.Is(err, syscall.EACCES) {
+		t.Fatal(err)
+	}
+}

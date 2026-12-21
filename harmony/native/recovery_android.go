@@ -71,7 +71,7 @@ func (r *vpnRun) reconcile(link snapshot, now func() int64, stop func() error, s
 	prepared := r.initial
 	r.initial = session{}
 	err := start(r.request, prepared)
-	retry := recovery.IsTransient(err)
+	retry := errors.Is(err, errExitNotReady) || recovery.IsTransient(err)
 	r.intent.CompleteAttempt(epoch, err == nil, retry, now())
 	if err != nil {
 		if stopErr := stop(); stopErr != nil || !retry {

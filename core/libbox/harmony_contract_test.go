@@ -19,6 +19,7 @@ type harmonyCore interface {
 	SetTunOpener(TunOpener)
 	PrepareAndroidConfig(profile, dns, base string, resolver AndroidServerResolver) (string, error)
 	StartAndroidSession(profile, config string, resolver AndroidServerResolver) error
+	AndroidSessionReady(profile string, timeoutMS int) (bool, error)
 	PrepareAndroidSwitch(profile, dns, base, interfaces, name string, index int, resolver AndroidServerResolver) error
 	AndroidPreparedSwitchReady(profile string, timeoutMS int) (bool, error)
 	AbortPreparedSwitch() error
