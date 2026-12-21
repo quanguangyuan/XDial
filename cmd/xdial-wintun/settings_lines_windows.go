@@ -249,6 +249,12 @@ func (s *settingsDialog) buildLineCards(rows []memberChoice) {
 		if !ok {
 			continue
 		}
+		if t := latencyLabel(row.id); t != "" {
+			if v.info != "" {
+				t = v.info + " · " + t
+			}
+			v.info = t
+		}
 		lc.cards[i] = v
 		names[v.name]++
 	}

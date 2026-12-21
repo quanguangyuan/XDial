@@ -41,6 +41,10 @@ func trayLabels() (string, string) {
 		if tray.phase == trayStarting {
 			return "连接中", "正在建立 VPN 隧道"
 		}
+		if tray.phase == trayOnline && lineAlert != "" {
+			_, elapsed := tray.labels(time.Now())
+			return "已连接 · 线路异常", lineAlert + " · " + elapsed
+		}
 		return tray.labels(time.Now())
 	}
 	if previewOnly() {
@@ -427,6 +431,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		}
 		pollTray()
+		pollLatency()
 		pollWifi()
 		pollRecovery()
 		watchNetwork()

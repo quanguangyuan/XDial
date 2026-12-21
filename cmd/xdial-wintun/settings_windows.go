@@ -53,6 +53,8 @@ const (
 	prefsAbout
 	prefsProfile
 	prefsManage
+	prefsLatencyList
+	prefsLatencyOne
 )
 
 // The 通用 sidebar buttons, in the Mac order.
@@ -104,6 +106,7 @@ func settingsTemplate() []uint16 {
 		{prefsLineLogin, "按线路连接…"}, {prefsSceneLogin, "按场景连接…"},
 		{prefsConnect, "线路账号…"}, {prefsSceneCheck, "检查网段…"},
 		{prefsQuick, ""}, {prefsMore, ""}, {prefsRelated, ""},
+		{prefsLatencyList, "测速当前列表"}, {prefsLatencyOne, "测速所选线路"},
 		{prefsMappings, "场景规则映射…"}, {prefsAutomatic, "Wi-Fi 自动切换…"}, {prefsPlan, "分流预览…"},
 	} {
 		d.item(0x80, cmd.id, 0, 0, 0, 0, 0, cmd.label)
@@ -287,6 +290,7 @@ func (s *settingsDialog) buttons() {
 		s.label(prefsFindScenes, "全部线路")
 		s.enable(prefsFindScenes, true)
 	}
+	s.latencyButtons(sel.row, ok)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
 	canLogin := ok && s.canOpenSettingsLogin(sel)
 	if ok && sel.page == settingsScenes && sel.row.id != tray.catalog.active {
@@ -800,6 +804,9 @@ func (s *settingsDialog) actionIDs() []uintptr {
 		if s.visit != nil {
 			ids = append(ids, prefsLocateVPN)
 		}
+		ids = append(ids, prefsLatencyOne, prefsLatencyList)
+	case settingsGroups:
+		ids = append(ids, prefsLatencyOne, prefsLatencyList)
 	case settingsScenes:
 		ids = append(ids, prefsQuick, prefsSceneCheck, prefsSceneLogin, prefsLocateVPN)
 		if s.search.line.id != "" {
@@ -824,6 +831,12 @@ func (s *settingsDialog) actionMenu() {
 		return
 	}
 	switch id := ids[n]; id {
+	case prefsLatencyList:
+		toggleLatency(s.latencyKey(false), s.rows)
+	case prefsLatencyOne:
+		if sel, ok := s.selection(); ok {
+			toggleLatency(s.latencyKey(true), []memberChoice{sel.row})
+		}
 	case prefsFindScenes:
 		s.findLineScenes()
 	case prefsLocateVPN:
@@ -831,4 +844,35 @@ func (s *settingsDialog) actionMenu() {
 	default:
 		s.run(id)
 	}
+}
+
+// latencyKey identifies a settings test. The list control ignores the search
+// text; the row control follows the selected row.
+func (s *settingsDialog) latencyKey(row bool) latencyControl {
+	key := latencyControl{group: fmt.Sprint("settings-", s.page), filtered: !row}
+	if row {
+		key.line = s.selected[s.page]
+	}
+	return key
+}
+
+func (s *settingsDialog) latencyButtons(row memberChoice, ok bool) {
+	if s.page != settingsLines && s.page != settingsGroups {
+		return
+	}
+	unit, single := "条", "测速所选线路"
+	if s.page == settingsGroups {
+		unit, single = "组", "整组测速"
+	}
+	if d, t, running := latencyRunning(s.latencyKey(false)); running {
+		s.label(prefsLatencyList, fmt.Sprintf("停止测速 · 已完成 %d/%d", d, t))
+	} else {
+		s.label(prefsLatencyList, fmt.Sprintf("测速当前列表（%d %s）", len(s.rows), unit))
+	}
+	s.enable(prefsLatencyList, len(s.rows) > 0)
+	if d, t, running := latencyRunning(s.latencyKey(true)); ok && running {
+		single = fmt.Sprintf("停止测速 · 已完成 %d/%d", d, t)
+	}
+	s.label(prefsLatencyOne, single)
+	s.enable(prefsLatencyOne, ok && row.id != "")
 }
