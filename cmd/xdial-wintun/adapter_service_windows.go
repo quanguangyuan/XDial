@@ -84,18 +84,8 @@ func brokerInstall(remove bool) error {
 	defer m.Disconnect()
 	exe, _ := os.Executable()
 	if remove {
-		s, e := m.OpenService(brokerName())
-		if e == windows.ERROR_SERVICE_DOES_NOT_EXIST {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		defer s.Close()
-		if !ownBroker(s, exe) || !stopBroker(s) {
-			return errLease
-		}
-		return s.Delete()
+		_, e := removeBroker(m, exe)
+		return e
 	}
 	// Bind to the interactive desktop owner, including over-the-shoulder UAC.
 	shell, _, _ := user32.NewProc("GetShellWindow").Call()
@@ -122,19 +112,64 @@ func brokerInstall(remove bool) error {
 	return nil
 }
 
+// removeBroker stops and deletes this edition's service and returns the
+// desktop user it was bound to, or "" when no service is registered.
+func removeBroker(m *mgr.Mgr, exe string) (string, error) {
+	s, e := m.OpenService(brokerName())
+	if e == windows.ERROR_SERVICE_DOES_NOT_EXIST {
+		return "", nil
+	}
+	if e != nil {
+		return "", e
+	}
+	defer s.Close()
+	sid, ok := brokerUser(s, exe)
+	if !ok || !stopBroker(s) {
+		return "", errLease
+	}
+	return sid, s.Delete()
+}
+
+// brokerRemoveWithData is the uninstaller's -remove-adapter -delete-data.
+// A running tray refuses before anything changes. Data removal only starts
+// after the service is gone, so a failed uninstall never loses data.
+func brokerRemoveWithData() int {
+	if !installedHome() || !windows.GetCurrentProcessToken().IsElevated() {
+		return 1
+	}
+	if trayActive() {
+		return dataInUse
+	}
+	m, e := mgr.Connect()
+	if e != nil {
+		return 1
+	}
+	exe, _ := os.Executable()
+	sid, e := removeBroker(m, exe)
+	m.Disconnect()
+	if e != nil {
+		return 1
+	}
+	return removeDesktopData(sid)
+}
+
 // ownBroker accepts only the service registered for this image and one
 // well-formed desktop user.
 func ownBroker(s *mgr.Service, image string) bool {
+	_, ok := brokerUser(s, image)
+	return ok
+}
+func brokerUser(s *mgr.Service, image string) (string, bool) {
 	cfg, e := s.Config()
 	if e != nil {
-		return false
+		return "", false
 	}
 	sid, ok := boundSID(cfg.BinaryPathName, brokerCommand(image))
 	if !ok {
-		return false
+		return "", false
 	}
 	parsed, e := windows.StringToSid(sid)
-	return e == nil && parsed.String() == sid
+	return sid, e == nil && parsed.String() == sid
 }
 
 // stopBroker is shared by uninstallation and in-place upgrade. Stopping

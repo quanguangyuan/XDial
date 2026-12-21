@@ -18,6 +18,7 @@ OutFile "${SETUP}"
 !define MUI_FINISHPAGE_TEXT "从开始菜单打开「${APP}」。确认账号后，点击拨盘连接。请勿以管理员身份运行托盘。"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -169,15 +170,36 @@ Section
  done:
 SectionEnd
 
-Section "Uninstall"
+; Off by default, and silent uninstalls keep the data. The section itself
+; is empty; the main section below reads its state.
+Section /o "un.删除所有数据（配置和已保存的账号）" SecData
+SectionEnd
+
+Section "-Uninstall"
  SetShellVarContext all
  SetRegView 64
  StrCmp $INSTDIR "${ROOT}" 0 failed
  ReadRegStr $0 HKLM "${KEY}" "DisplayVersion"
  StrCmp $0 "${REV}" 0 failed
+ ; $2 is 1 when the data was to be deleted but stays in place.
+ StrCpy $2 0
+ SectionGetFlags ${SecData} $1
+ IntOp $1 $1 & ${SF_SELECTED}
  ClearErrors
+ StrCmp $1 0 keep_data
+ ; 46: a tray is running, nothing changed. 45: the service is removed but
+ ; the data is kept or only partly deleted.
+ ExecWait '"$INSTDIR\${GUI}" -remove-adapter -delete-data' $0
+ IfErrors failed
+ StrCmp $0 46 tray_running
+ StrCmp $0 45 0 +3
+ StrCpy $2 1
+ StrCpy $0 0
+ Goto removed
+ keep_data:
  ExecWait '"$INSTDIR\${GUI}" -remove-adapter' $0
  IfErrors failed
+ removed:
  StrCmp $0 0 0 failed
  Delete "$INSTDIR\${GUI}"
  IfErrors failed
@@ -188,10 +210,20 @@ Section "Uninstall"
  Delete "$INSTDIR\${GUI}.upgrade-old"
  Delete "$INSTDIR\Uninstall.exe.upgrade-old"
  RMDir "$INSTDIR"
+ StrCmp $2 0 done
+ MessageBox MB_ICONEXCLAMATION "程序已卸载，但配置和账号未能全部删除。只有服务绑定的桌面用户登录时才能删除。可在该用户的 %LOCALAPPDATA%\XDial-Wintun 中手动删除此版别的文件夹。" /SD IDOK
  Goto done
+ tray_running:
+ MessageBox MB_ICONSTOP "XDial 托盘仍在运行，未做任何更改。请先从托盘菜单退出，再卸载。" /SD IDOK
+ SetErrorLevel 1
+ Abort
  failed:
  MessageBox MB_ICONSTOP "请先断开连接并正常退出此版本的托盘，再从系统设置卸载。" /SD IDOK
  SetErrorLevel 1
  Abort
  done:
 SectionEnd
+
+!insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
+ !insertmacro MUI_DESCRIPTION_TEXT ${SecData} "删除服务绑定的桌面用户在本机保存的此版别配置库、启动设置和加密账号。便携版的同版别也使用这些数据。不勾选则保留，重新安装后可继续使用。"
+!insertmacro MUI_UNFUNCTION_DESCRIPTION_END

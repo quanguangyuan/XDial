@@ -621,7 +621,7 @@ func runTray(o trayOptions, selfCheck bool) error {
 	defer runtime.UnlockOSThread()
 	// Self-check never enters the message loop or registers a tray icon.
 	// Keep its hidden window independent of an existing interactive instance.
-	mutex := "Local\\XDialWintunTray-v1"
+	mutex := trayMutexName
 	if selfCheck {
 		mutex += "-self-check"
 	}

@@ -15,11 +15,7 @@ func editionDir() (string, error) {
 	if e != nil {
 		return "", errLibrary
 	}
-	folder := "public"
-	if employeeProfile != "" {
-		folder = "employee"
-	}
-	return filepath.Join(base, "XDial-Wintun", folder), nil
+	return filepath.Join(base, dataFolder, editionFolder()), nil
 }
 func prepareHome() (string, error) {
 	dir, e := editionDir()
