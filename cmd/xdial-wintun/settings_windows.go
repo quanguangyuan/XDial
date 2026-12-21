@@ -662,18 +662,32 @@ func (s *settingsDialog) run(id uintptr) {
 			return
 		}
 		locked := tray.catalog.remoteEditor
-		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从文件更新当前配置…", disabled: locked}, {title: "导出配置…"}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}, {}, {title: "恢复默认配置…"}}) {
+		link, linked := currentSubscription()
+		refresh, schedule := "立即更新当前订阅", "订阅自动更新…"
+		if linked {
+			schedule = "订阅自动更新 · " + refreshLabel(link.RefreshInterval) + "…"
+		}
+		if subs.running {
+			refresh = "订阅更新中…"
+		}
+		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从链接添加订阅…", disabled: subs.running}, {title: "从文件更新当前配置…", disabled: locked}, {title: refresh, disabled: !linked || subs.running}, {title: schedule, disabled: !linked}, {title: "导出配置…"}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}, {}, {title: "恢复默认配置…"}}) {
 		case 0:
 			importLocal(false)
 		case 1:
-			importLocal(true)
+			addSubscription()
 		case 2:
-			exportConfig()
+			importLocal(true)
+		case 3:
+			refreshCurrentSubscription()
 		case 4:
-			removeCurrentSource()
+			subscriptionSchedule()
 		case 5:
-			setupTray()
+			exportConfig()
 		case 7:
+			removeCurrentSource()
+		case 8:
+			setupTray()
+		case 10:
 			restoreDefaultConfig()
 		}
 	case prefsAutomatic:

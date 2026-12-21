@@ -432,6 +432,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		pollTray()
 		pollLatency()
+		pollSubscriptions()
 		pollWifi()
 		pollRecovery()
 		watchNetwork()
