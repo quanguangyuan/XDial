@@ -13,6 +13,8 @@ type homePanel struct {
 	alias                               string
 	lastSample                          time.Time
 	offset                              int
+	// facts is the reviewed selection of the running dial, for 连接详情.
+	facts connectionFacts
 }
 
 func (p homePanel) rows(c catalog) int {
@@ -25,10 +27,20 @@ func (p homePanel) accountY(c catalog) int { return 346 + p.rows(c)*55 }
 func (p homePanel) height(c catalog) int {
 	h := p.accountY(c) + 112
 	if p.details {
-		h += 96
+		h += detailsHeight
 	}
 	return h
 }
+
+// The expanded footer: reach, totals, scene summary and the 连接详情 link.
+const detailsHeight = 124
+
+// detailsLink is the footer row that opens 连接详情 while connected.
+func (p homePanel) detailsLink(c catalog, y int) bool {
+	top := p.accountY(c) + 68 + 122
+	return p.details && y >= top && y < p.height(c)
+}
+
 func (c catalog) homeSummary(sc sceneRow) string {
 	if !sc.routed {
 		return "全部直连，无需连接"
@@ -121,7 +133,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 		s.line(x-4, y-d/2, x, y+d/2, 1.6, soft)
 		s.line(x, y+d/2, x+4, y-d/2, 1.6, soft)
 	}
-	card := func(y, height int, name, detail string, active, user bool) {
+	card := func(y, height int, name, detail string, active, user bool, glyph rune) {
 		yy := float64(y)
 		hh := float64(height)
 		border := panelEdge
@@ -136,6 +148,9 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 			s.circle(44, cy, 10, accent)
 			s.circle(44, cy-3, 3.3, panelOnAccent)
 			s.round(38, cy+2, 12, 5, 2.5, solid(panelOnAccent))
+		} else if glyph != 0 {
+			// The scene's Mac catalog icon, drawn with the icon font.
+			text(28, int(cy)-16, 32, 32, 16, 400, accent, string(glyph))
 		} else {
 			for _, x := range []float64{37, 45} {
 				for _, d := range []float64{-7, 1} {
@@ -155,15 +170,15 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	if status == "" {
 		status = c.homeSummary(sc)
 	}
-	card(249, 60, sc.name, status, false, false)
+	card(249, 60, sc.name, status, false, false, sc.sceneIcon().glyph)
 	arrow(321, 279, p.expanded)
 	for i := 0; i < p.rows(c); i++ {
 		row := c.scenes[(i+p.offset)%len(c.scenes)]
-		card(317+i*55, 51, row.name, c.homeSummary(row), row.id == sc.id, false)
+		card(317+i*55, 51, row.name, c.homeSummary(row), row.id == sc.id, false, row.sceneIcon().glyph)
 	}
 	y := p.accountY(c)
 	text(17, y-35, 118, 34, 15, 700, ink, "账号")
-	card(y, 58, account, sub, false, true)
+	card(y, 58, account, sub, false, true, 0)
 	s.line(319, float64(y+25), 323, float64(y+29), 1.6, soft)
 	s.line(323, float64(y+29), 319, float64(y+33), 1.6, soft)
 	y += 68
@@ -181,6 +196,9 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 		text(20, y+47, 320, 26, 13, 650, accent, p.reach(v.phase))
 		text(20, y+75, 320, 24, 12, 400, soft, m.totals())
 		text(20, y+102, 320, 22, 12, 500, soft, "场景配置  ·  "+c.homeSummary(sc))
+		if v.phase == trayOnline {
+			text(20, y+128, 320, 22, 12, 650, accent, "连接详情 ›")
+		}
 	}
 	return labels
 }

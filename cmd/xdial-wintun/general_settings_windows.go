@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -11,7 +12,7 @@ import (
 )
 
 func generalSnapshot() generalState {
-	return generalState{
+	st := generalState{
 		managed:      installedHome(),
 		serviceReady: brokerPID() != 0,
 		login:        loginEnabled(),
@@ -22,6 +23,12 @@ func generalSnapshot() generalState {
 		version:      panelVersion(),
 		edition:      editionName(),
 	}
+	if tray.homeSession && tray.phase == trayOnline {
+		st.connected = true
+		st.sessionSOCKS = home.facts.socksPort
+		st.socksListening, st.socksKnown = socksShareListening(st.sessionSOCKS)
+	}
+	return st
 }
 
 // generalAct runs one click on a 通用 row. Toggles save at once, like the
@@ -53,6 +60,11 @@ func generalAct(r generalRow) {
 	case keyNotifyNetwork:
 		prefs.NotifyNetwork = !r.on
 		save()
+	case keySOCKSShare:
+		prefs.SOCKSShare = !r.on
+		save()
+	case keySOCKSPort:
+		editSOCKSPort(prefs)
 	case keyTraffic:
 		prefs.HideTraffic = r.on
 		save()
@@ -68,10 +80,28 @@ func generalAct(r generalRow) {
 	case keyInstall:
 		showInstallStatus()
 	case keyUninstall:
-		if message("卸载 XDial", tr("将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" … 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件，保留配置库和已保存的账号。",
-			"Windows Installed apps will open. Find “XDial "+editionName()+" … 网卡服务版” in the list and choose Uninstall; Windows asks for administrator approval.\n\nUninstalling removes the adapter service and program files and keeps the configuration library and saved accounts."), 0x124) {
+		if message("卸载 XDial", tr("将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" … 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件。配置库和已保存的账号默认保留；如需一并删除，请先退出托盘，再在卸载向导中勾选「删除所有数据（配置和已保存的账号）」。",
+			"Windows Installed apps will open. Find “XDial "+editionName()+" … 网卡服务版” in the list and choose Uninstall; Windows asks for administrator approval.\n\nUninstalling removes the adapter service and program files. The configuration library and saved accounts are kept by default; to delete them too, quit the tray first, then select “删除所有数据（配置和已保存的账号）” in the uninstall wizard."), 0x124) {
 			shell32.NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide("ms-settings:appsfeatures"))), 0, 0, 1)
 		}
+	}
+}
+
+// editSOCKSPort asks for a new local SOCKS5 port. Like the Mac it accepts
+// 1024–65535; the running session keeps its port until the next connection.
+func editSOCKSPort(prefs startupPrefs) {
+	fields := []formField{{Label: "SOCKS5 端口（1024–65535）", Value: strconv.Itoa(prefs.socksPort())}}
+	for editForm(dialogOwner(), "本机 SOCKS5 端口", "只监听 127.0.0.1，下次连接时生效。", fields) {
+		port, ok := parseSOCKSPort(fields[0].Value)
+		if !ok {
+			showError(errors.New("端口需在 1024–65535 之间"))
+			continue
+		}
+		prefs.SOCKSPort = port
+		if saveStartup(prefs) != nil {
+			showError(errChanged)
+		}
+		return
 	}
 }
 

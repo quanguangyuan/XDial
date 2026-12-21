@@ -90,6 +90,11 @@ func homeClick(x, y int) {
 	case y >= a && y < a+58:
 		showAccount()
 		return
+	case home.detailsLink(c, y):
+		if tray.phase == trayOnline {
+			showConnectionDetails()
+		}
+		return
 	case y >= a+68:
 		home.details = !home.details
 		home.expanded = false

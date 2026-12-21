@@ -134,7 +134,7 @@ func TestUpgradeInstallerContract(t *testing.T) {
 		}
 	}
 	// The service is never deleted or recreated during an upgrade.
-	upgrade := nsi[strings.Index(nsi, " upgrade:"):strings.Index(nsi, "Section \"Uninstall\"")]
+	upgrade := nsi[strings.Index(nsi, " upgrade:"):strings.Index(nsi, "Section \"-Uninstall\"")]
 	if strings.Contains(upgrade, "-remove-adapter") || strings.Contains(upgrade, "-install-adapter") || strings.Contains(upgrade, "DeleteRegKey") {
 		t.Fatal("upgrade path re-registers the service or drops the registration")
 	}

@@ -477,3 +477,31 @@ func TestProxyStatusRetry(t *testing.T) {
 		t.Fatal("status mapping")
 	}
 }
+
+// A proxy-only request carries the reviewed SOCKS5 port the same way a VPN
+// request does, and a malformed port still rejects the whole request.
+func TestProxySceneSOCKSShare(t *testing.T) {
+	lib, c := proxyLibrary(t, proxyFixture(), "proxy")
+	sel := c.proxySelection()
+	slot := proxySlot(sel)
+	body := withShare(proxyRequest(sel), 5181)
+	if _, port, e := splitPacketShare(body); e != nil || port != 5181 {
+		t.Fatal("split", port, e)
+	}
+	if host, _, internet, e := dialGateway(slot, body); e != nil || host != "" || !internet {
+		t.Fatal("gateway", host, e)
+	}
+	if _, e := reviewedPacket(lib, slot, body); e != nil {
+		t.Fatal("review", e)
+	}
+	bad := proxyRequest(sel) + socksShareMarker + "80"
+	if _, _, _, e := dialGateway(slot, bad); e == nil {
+		t.Fatal("privileged port accepted")
+	}
+	if _, e := reviewedPacket(lib, slot, bad); e != errChanged {
+		t.Fatal("bad port reviewed", e)
+	}
+	if withShare(proxyRequest(sel), 0) != proxyRequest(sel) {
+		t.Fatal("share off changed the request")
+	}
+}

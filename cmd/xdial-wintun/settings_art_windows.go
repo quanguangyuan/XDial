@@ -119,6 +119,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	tile.cardArt(s.page, v, selected, it.keyboardFocus(), s.hoverRow == n+1, u)
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
+	if v.glyph != 0 {
+		paintIconGlyph(dc, paintRect{r.left + int32(10*u), r.top, r.left + int32(38*u), r.bottom}, panelAccent, v.glyph, u)
+	}
 	w := r.right - r.left
 	right := r.right - int32(36*u)
 	if v.canToggle {
@@ -259,6 +262,16 @@ func panelLabel(dc uintptr, r paintRect, ink uint32, label string, align uintptr
 	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
 	defer gdi.NewProc("SelectObject").Call(dc, old)
 	settingsText(dc, r, colorRef(ink), label, align)
+}
+
+// paintIconGlyph centers one scene icon glyph from the icon font.
+func paintIconGlyph(dc uintptr, r paintRect, ink uint32, glyph rune, u float64) {
+	face := cachedFace([3]int{int(16*u + .5), 400, 2}, sceneIconFont)
+	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
+	defer gdi.NewProc("SelectObject").Call(dc, old)
+	gdi.NewProc("SetBkMode").Call(dc, 1)
+	gdi.NewProc("SetTextColor").Call(dc, colorRef(ink))
+	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(string(glyph)))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x20|4|1|0x800) // SINGLELINE|VCENTER|CENTER|NOPREFIX
 }
 
 // The non-themed dialog does not reliably support EM_SETCUEBANNER. Paint

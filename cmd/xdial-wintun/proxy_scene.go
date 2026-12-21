@@ -75,6 +75,10 @@ func proxySlot(sel systemSelection) string {
 }
 
 func proxyPayload(slot, body string) error {
+	body, _, err := splitPacketShare(body)
+	if err != nil {
+		return errChanged
+	}
 	digest := strings.TrimPrefix(body, proxyMarker)
 	if !validSlot(slot) || !validSlot(digest) || strings.ToLower(digest) != digest {
 		return errChanged

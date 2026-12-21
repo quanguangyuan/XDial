@@ -1,5 +1,7 @@
 package main
 
+import "strconv"
+
 // The four 通用 pages follow the Mac settings window: 启动与连接,
 // 外观与语言, 系统与权限 and 关于与更新, in the same order and with the
 // same wording. Options that only exist on Apple platforms (iCloud sync,
@@ -37,7 +39,6 @@ const (
 	keyUninstall     generalKey = "uninstall"
 	keyVersion       generalKey = "version"
 	keyUpdates       generalKey = "updates"
-	socksDefaultPort            = "5181"
 )
 
 // Everything the pages show, gathered by the Windows host. No account,
@@ -52,6 +53,11 @@ type generalState struct {
 	wifiChecking bool
 	version      string
 	edition      string
+	// The running home dial, for the SOCKS5 status line.
+	connected      bool
+	sessionSOCKS   int // the port the running session was reviewed with, 0 if none
+	socksListening bool
+	socksKnown     bool
 }
 
 // Launch and notification preferences live beside the protected library,
@@ -63,6 +69,10 @@ type startupPrefs struct {
 	NotifyNetwork    bool `json:"notify_network,omitempty"`
 	HideTraffic      bool `json:"hide_traffic,omitempty"` // the Mac default shows it
 	uiPrefs
+	// Local SOCKS5 sharing, off by default like the Mac. A zero or invalid
+	// port means the Mac default 5181. Both apply on the next connection.
+	SOCKSShare bool `json:"socks_share,omitempty"`
+	SOCKSPort  int  `json:"socks_port,omitempty"`
 }
 
 type generalRow struct {
@@ -104,8 +114,9 @@ func generalRows(page generalPage, st generalState) []generalRow {
 		return []generalRow{
 			login, auto, drop, scene, network,
 			{key: keyIngress, name: "连接方式", state: "接管系统", detail: "系统流量按当前场景分流。", act: true},
-			{key: keySOCKSShare, name: "同时开放本机 SOCKS5", toggle: true, disabled: true, detail: "Windows 版暂未提供本机 SOCKS5"},
-			{key: keySOCKSPort, name: "SOCKS5 端口", state: socksDefaultPort, disabled: true, detail: "端口只接受本机连接，无需认证，支持 TCP 与 UDP。"},
+			{key: keySOCKSShare, name: "同时开放本机 SOCKS5", toggle: true, on: st.prefs.SOCKSShare, detail: socksShareStatus(st)},
+			{key: keySOCKSPort, name: "SOCKS5 端口", state: strconv.Itoa(st.prefs.socksPort()), act: true, detail: "端口只接受本机连接，无需认证，支持 TCP 与 UDP。"},
+			{note: true, name: "本机 SOCKS5 的开关和端口在下次连接时生效，当前连接保持原设置。"},
 			{note: true, name: recovery},
 		}
 	case generalAppearance:

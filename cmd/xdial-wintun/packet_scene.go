@@ -34,6 +34,10 @@ func packetRequest(sel systemSelection) string {
 	return fmt.Sprintf("%s%x:%s", packetMarker, sel.revision, sel.server)
 }
 func packetServer(slot, body string) (string, error) {
+	body, _, err := splitPacketShare(body)
+	if err != nil {
+		return "", errChanged
+	}
 	digest, host, ok := strings.Cut(strings.TrimPrefix(body, packetMarker), ":")
 	if !ok || !validSlot(slot) || !validSlot(digest) || !validVPNServer(host) {
 		return "", errChanged
@@ -194,20 +198,26 @@ func validatePacket(raw string) error {
 	return nil
 }
 
+// reviewedPacket also accepts the optional local SOCKS5 port the tray
+// reviewed with the request; the worker reads it with splitPacketShare.
 func reviewedPacket(lib, slot, payload string) (string, error) {
 	c, err := projectLibrary(lib)
 	if err != nil {
 		return "", errChanged
 	}
-	if strings.HasPrefix(payload, proxyMarker) {
+	base, _, err := splitPacketShare(payload)
+	if err != nil {
+		return "", errChanged
+	}
+	if strings.HasPrefix(base, proxyMarker) {
 		sel := c.proxySelection()
-		if sel.scene == "" || slot != proxySlot(sel) || payload != proxyRequest(sel) {
+		if sel.scene == "" || slot != proxySlot(sel) || base != proxyRequest(sel) {
 			return "", errChanged
 		}
 		return packetProfile(lib, sel)
 	}
 	sel := c.systemSelection(false)
-	if slot != accountSlot(editionName(), sel) || payload != packetRequest(sel) {
+	if slot != accountSlot(editionName(), sel) || base != packetRequest(sel) {
 		return "", errChanged
 	}
 	return packetProfile(lib, sel)

@@ -29,6 +29,9 @@ type sceneRow struct {
 	// routed is set when any traffic can leave through a line other than
 	// direct. A scene without it needs no connection at all.
 	routed bool
+	// icon is the saved Mac icon key ("" is automatic); autoIcon is the
+	// automatic match for the name and saved Wi-Fi names.
+	icon, autoIcon string
 }
 type sourceRow struct {
 	ID, Name     string
@@ -139,7 +142,7 @@ func projectLibrary(lib string) (catalog, error) {
 	c.autoConsent = src.RuntimeMetadata.AutoConsent
 	summaries := activationSummaries(p.Scenarios, src.RuntimeMetadata.Regions)
 	for _, sc := range p.Scenarios {
-		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
+		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings), icon: sc.Icon, autoIcon: automaticSceneIcon(sc.Name, sc.MatchSSIDs).id}
 		// Match the same selection order as the worker, including VPN bindings.
 		single := *p
 		single.Scenarios = []config.Scenario{sc}
