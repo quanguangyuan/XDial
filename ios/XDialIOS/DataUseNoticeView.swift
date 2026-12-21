@@ -152,8 +152,8 @@ enum DataUseNotice {
                   "A company VPN line needs your own company account; the app ships with no employee account or password. Once connected, the company's VPN gateway authenticates you and forwards the traffic sent through it; what the gateway records, for how long and who can see it are governed by your company's policies and are outside this notice."),
                 t("其他线路的服务器由你或你的服务提供方运营，如何处理数据以他们的政策为准。",
                   "Servers of other lines are run by you or your provider, whose own policies govern how they handle data."),
-                t("连接 AnyConnect 线路时，按该协议向你的 VPN 服务器发送设备名、网卡地址和由它们生成的设备标识；使用 Tailscale 线路时，设备名会发给 Tailscale 的服务器。",
-                  "With an AnyConnect line, XDial sends your VPN server the device name, network interface address and a device identifier derived from them, as that protocol requires; with a Tailscale line, the device name is sent to Tailscale's servers."),
+                t("连接 AnyConnect 线路时，按该协议向你的 VPN 服务器发送系统名称、设备类别、设备名、网卡地址和由设备名与网卡地址生成的设备标识；使用 Tailscale 线路时，设备名会发给 Tailscale 的服务器。",
+                  "With an AnyConnect line, XDial sends your VPN server the OS name, device category, device name, network interface address and an identifier derived from the name and address, as that protocol requires; with a Tailscale line, the device name is sent to Tailscale's servers."),
             ]),
             Section(title: t("自动访问的公共服务", "Public services XDial contacts"), symbol: "network", points: services),
             Section(title: t("数据存储与同步", "Storage and sync"), symbol: MobileDeviceCopy.storageSectionSymbol(isPad: isPad), points: [

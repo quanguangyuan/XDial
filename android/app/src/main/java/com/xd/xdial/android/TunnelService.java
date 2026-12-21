@@ -2,6 +2,7 @@ package com.xd.xdial.android;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.Configuration;
 import android.net.*;
 import android.os.*;
 import java.net.NetworkInterface;
@@ -374,7 +375,10 @@ public final class TunnelService extends VpnService {
      :getPackageManager().getPackageInfo(getPackageName(),0);
     if(info.versionName!=null)clientVersion=info.versionName;
    }catch(Exception ignored){}
-   Libbox.setClientVersion(clientVersion);
+   Configuration resources=getResources().getConfiguration();
+   String deviceType=resources.smallestScreenWidthDp>=600?"tablet":"phone";
+   if((resources.uiMode & Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION)deviceType="tv";
+   Libbox.setClientIdentity(clientVersion,"Android",Build.VERSION.RELEASE,deviceType);
    core=Libbox.new_(new Callback(){
     public void onStatusChanged(String json){}
     public void onError(long code,String message){enqueue(()->{

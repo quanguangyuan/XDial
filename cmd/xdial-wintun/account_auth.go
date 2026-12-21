@@ -68,7 +68,8 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		return loginResult{status: loginUnavailable}
 	}
 	accountInit.Do(func() {
-		base.Cfg = &base.ClientConfig{NoTUN: true, NoDTLS: true, CiscoCompat: true, AgentVersion: "4.10.07062", LogLevel: "Fatal"}
+		base.Cfg = &base.ClientConfig{NoTUN: true, NoDTLS: true, LogLevel: "Fatal"}
+		engine.ApplyAnyConnectCompatibility(base.Cfg)
 		base.Cfg.SetXDialForceDPD(5)
 		base.InitLog()
 	})

@@ -25,8 +25,8 @@
   <item>"Traffic goes straight to its destination or to the server of the line you use, according to your configuration."</item>
   <item>"A company VPN line needs your own company account; the app ships with no employee account or password. Once connected, the company's VPN gateway authenticates you and forwards the traffic sent through it; what the gateway records, for how long and who can see it are governed by your company's policies and are outside this notice."</item>
   <item>"Servers of other lines are run by you or your provider, whose own policies govern how they handle data."</item>
-  <item>"iOS: With an AnyConnect line, XDial sends your VPN server the device name, network interface address and a device identifier derived from them, as that protocol requires; with a Tailscale line, the device name is sent to Tailscale's servers."</item>
-  <item>"Android: When you connect with AnyConnect, the VPN gateway receives your sign-in information. The handshake also includes the device type and, when available, the device name, platform version, device identifier and network interface address. With Tailscale, the configured device name is sent to its control service to register this device."</item>
+  <item>"iOS: With an AnyConnect line, XDial sends your VPN server the OS name, device category, device name, network interface address and an identifier derived from the name and address, as that protocol requires; with a Tailscale line, the device name is sent to Tailscale's servers."</item>
+  <item>"Android: When you connect with AnyConnect, the VPN gateway receives your sign-in information. The handshake also includes the OS name, device type and, when available, the device name, platform version, device identifier and network interface address. With Tailscale, the configured device name is sent to its control service to register this device."</item>
  </string-array>
  <string-array name="notice_services">
   <item>"Public services XDial contacts"</item>

@@ -35,6 +35,7 @@ targets:
     type: application
     platform: macOS
     sources:
+      - ../apple/ClientIdentity.swift
       - Sources/XDial
       - Shared
       - ../apple/Home
@@ -112,6 +113,7 @@ targets:
     type: app-extension
     platform: macOS
     sources:
+      - ../apple/ClientIdentity.swift
       - path: TransparentProxyExtension
         excludes:
           - main.swift

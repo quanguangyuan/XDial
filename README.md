@@ -11,6 +11,25 @@ AnyConnect、Tailscale 及 sing-box 代理协议。iOS / tvOS 共用 Go 核心�
 macOS 使用 Transparent Proxy 接入 TCP、UDP 和 DNS，叠加在系统现有网络之上。
 ICMP 不在其接管范围内，`ping` 不经过 XDial 的规则裁决。
 
+## AnyConnect 网关兼容性
+
+XDial 已使用精简 User-Agent（如 `AnyConnect XDial/1.2.3 (Android)`）在
+**ocserv 1.1.3 和 1.3.0** 上验证账号认证和隧道建立。Android 真机拨入 ocserv 1.1.3
+生产网关后，已核对网关日志，确认 UA 完整、DeviceType 为 `Phone`。
+**Cisco ASA / ASAv 尚未实测**，暂不承诺兼容。
+具体 UA 格式、测试条件和限制见[网关验证记录](docs/verification/ocserv-mobile-policy.md#gateway-compatibility)。
+
+### 平台请求头
+
+图形客户端默认省略 `X-AnyConnect-Identifier-Platform`，不提供用户设置项，也不读取旧版开关偏好。
+设备类别通过 DeviceType 发送，UA 附带已识别的运行系统名称。只有网关需要按平台下发策略时，集成方才需要在
+拨号前显式调用 `SetAnyConnectPlatformHeader(true)`。Linux 和 macOS 命令行可在启动连接进程时
+设置 `XDIAL_ANYCONNECT_PLATFORM_HEADER=1`，未设置或其他值均为关闭。
+
+开启后，ocserv 可能对 iPhone、iPad 和 Android 设备改用移动端心跳和空闲超时策略。
+关闭只省略该请求头，Android 与 OpenHarmony 仍可通过 UA 区分。
+网关管理员可按 [ocserv 移动端策略检查](docs/verification/ocserv-mobile-policy.md) 核对配置与实际下发的参数。
+
 ## 项目
 
 - [架构与边界](ARCHITECTURE.md)

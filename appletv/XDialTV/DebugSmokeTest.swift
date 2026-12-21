@@ -35,6 +35,7 @@ enum DebugSmokeTest {
         NSLog("[libbox smoke test] starting, server=\(server)")
         report("开始拨号 server=\(server)…")
 
+        VPNClientIdentity.configure()
         let cb = TestCallback()
         guard let lb = LibboxNew(cb) else {
             NSLog("[libbox smoke test] LibboxNew returned nil")
