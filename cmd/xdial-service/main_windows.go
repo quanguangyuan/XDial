@@ -13,11 +13,13 @@ import (
 	"time"
 
 	"github.com/kafeifei/xdial/core/controlpipe"
+	"github.com/kafeifei/xdial/core/engine"
 	"github.com/kafeifei/xdial/core/windowsservice"
 	"golang.org/x/sys/windows/svc"
 )
 
 func main() {
+	engine.SetClientIdentity(engine.ClientVersion(), "Windows", "", engine.DeviceDesktop)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -317,21 +317,7 @@ func configureAnyConnectClient(allowInsecure, sendPlatform bool) error {
 		)
 	}
 	dpdConfig.SetXDialForceDPD(forcedAnyConnectDPDSeconds())
-	identityConfig, ok := any(base.Cfg).(interface {
-		SetXDialIdentity(version, system, platform, device string)
-	})
-	if !ok {
-		return fmt.Errorf(
-			"AnyConnect runtime does not support the required client identity headers",
-		)
-	}
-	id := CurrentClientIdentity()
-	system, platform, device := anyConnectLabels(id)
-	if !sendPlatform {
-		platform = ""
-	}
-	identityConfig.SetXDialIdentity(id.AppVersion, system, platform, device)
-	return nil
+	return ApplyAnyConnectIdentity(base.Cfg, sendPlatform)
 }
 
 func (c *VPNClient) Session() *session.ConnSession {

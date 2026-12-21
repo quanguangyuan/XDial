@@ -3,6 +3,7 @@ package engine
 import (
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,12 +56,18 @@ func TestClientIdentityHeaders(t *testing.T) {
 		clientVersionMu.Unlock()
 	}()
 	prefix := "AnyConnect XDial"
+	linuxPlatform := "linux"
+	if strconv.IntSize == 64 {
+		linuxPlatform = "linux-64"
+	}
 	for _, tc := range []struct {
 		os               string
 		kind             DeviceType
 		platform, device string
 	}{
 		{"macOS", DeviceDesktop, "mac-intel", "Mac"},
+		{"Windows", DeviceDesktop, "win", "PC"},
+		{"Linux", DeviceDesktop, linuxPlatform, "PC"},
 		{"iOS", DevicePhone, "apple-ios", "iPhone"},
 		{"iPadOS", DeviceTablet, "apple-ios", "iPad"},
 		{"tvOS", DeviceTV, "apple-tvos", "AppleTV"},

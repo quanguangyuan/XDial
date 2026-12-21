@@ -133,6 +133,9 @@ XDial 默认省略 `X-AnyConnect-Identifier-Platform`。UA 和 DeviceType 仍可
 | ocserv 1.1.3 生产网关 | UA 和 DeviceType 已验证 | Android 真机拨号、出口就绪、UDP DNS 和 HTTPS 检查均通过，网关日志中的两个字段与预期一致 |
 | Cisco ASA / ASAv | 尚未实测 | 未确认 XDial 的认证、隧道建立及访问策略匹配情况 |
 
+后续验证项包括 macOS、iOS、iPadOS、tvOS 真机使用精简 UA 拨号，以及在 Cisco ASA / ASAv
+上核对认证和隧道建立。完成后按客户端和网关版本分别记录结果。
+
 ### Android 真机与生产网关日志对照
 
 同一台 Android 手机使用相同的 Debug 版本号，分别在精简 UA 前后拨号。生产网关登录日志的

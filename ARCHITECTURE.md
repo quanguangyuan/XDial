@@ -157,6 +157,8 @@ Home DERP 重选是显式维护能力，不是连接准备条件。
 构建目标和架构。公共 `DeviceType` 使用 `desktop`、`phone`、`tablet`、`tv`、`watch`、`car`、
 `xr` 和 `unknown`。例如 Mac 与 PC 都是 `desktop`，Apple TV 与 Android TV 都是 `tv`。
 AnyConnect 单独映射网关标签（如 Apple TV 为 `AppleTV`，Android TV 为 `TV`）。
+Linux、Windows 后台服务和 Windows Wintun 独立认证入口均上报桌面身份，设备类别映射为 `PC`。
+沿用构建时注入的应用版本，未注入时省略版本号，不用提交哈希代替。
 共享核心和 Windows 实验端从 `core/engine/anyconnect_identity.go` 取兼容客户端名与默认版本，
 与 XDial 应用版本分开。AnyConnect 认证与 CONNECT 共用同一份身份：
 UA 采用 `AnyConnect XDial/<应用版本> (<运行系统>)`，未知系统省略括号。构建目标和架构保留在

@@ -68,11 +68,15 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		return loginResult{status: loginUnavailable}
 	}
 	accountInit.Do(func() {
+		engine.SetClientIdentity(engine.ClientVersion(), "Windows", "", engine.DeviceDesktop)
 		base.Cfg = &base.ClientConfig{NoTUN: true, NoDTLS: true, LogLevel: "Fatal"}
 		engine.ApplyAnyConnectCompatibility(base.Cfg)
 		base.Cfg.SetXDialForceDPD(5)
 		base.InitLog()
 	})
+	if err := engine.ApplyAnyConnectIdentity(base.Cfg, false); err != nil {
+		return loginResult{status: loginUnavailable}
+	}
 	original := auth.Prof
 	p := &auth.Profile{StrictLogin: true, Scheme: "https://", Host: server, HostWithPort: addr, DialHostWithPort: addr, TLSServerName: host, ComputerName: original.ComputerName, DeviceType: original.DeviceType, PlatformVersion: original.PlatformVersion, UniqueId: original.UniqueId}
 	auth.Prof = p

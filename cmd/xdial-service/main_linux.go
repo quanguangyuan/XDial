@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/kafeifei/xdial/core/controlpipe"
+	"github.com/kafeifei/xdial/core/engine"
 	"github.com/kafeifei/xdial/core/linuxcapture"
 	"github.com/kafeifei/xdial/core/linuxinstall"
 	"github.com/kafeifei/xdial/core/linuxservice"
@@ -20,6 +21,7 @@ import (
 )
 
 func main() {
+	engine.SetClientIdentity(engine.ClientVersion(), "Linux", "", engine.DeviceDesktop)
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)

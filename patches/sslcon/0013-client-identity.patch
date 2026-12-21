@@ -119,7 +119,7 @@ index d5081cda..701257a8 100644
  			if err := PasswordAuth(); err != nil {
  				t.Fatalf("PasswordAuth() error = %v", err)
 diff --git a/base/config.go b/base/config.go
-index 5eb99401..9a073c27 100644
+index 5eb99401..86b2e692 100644
 --- a/base/config.go
 +++ b/base/config.go
 @@ -16,6 +16,7 @@ type ClientConfig struct {
@@ -130,7 +130,7 @@ index 5eb99401..9a073c27 100644
  }
  
  // SetXDialForceDPD sets the client-owned upper bound for the dead-peer
-@@ -74,3 +75,23 @@ func initCfg() {
+@@ -74,3 +75,29 @@ func initCfg() {
  	Cfg.AgentName = ""
  	Cfg.AgentVersion = "4.10.07062"
  }
@@ -141,6 +141,9 @@ index 5eb99401..9a073c27 100644
 +}
 +
 +func (c *ClientConfig) SetXDialIdentity(version, system, platform, device string) {
++	if c == nil {
++		return
++	}
 +	xdialClientVersionMu.Lock()
 +	defer xdialClientVersionMu.Unlock()
 +	c.xdialClientVersion = SanitizeXDialClientVersion(version)
@@ -148,6 +151,9 @@ index 5eb99401..9a073c27 100644
 +}
 +
 +func (c *ClientConfig) XDialIdentity() XDialIdentity {
++	if c == nil {
++		return XDialIdentity{}
++	}
 +	xdialClientVersionMu.RLock()
 +	defer xdialClientVersionMu.RUnlock()
 +	id := c.xdialIdentity
@@ -207,6 +213,27 @@ index 981e2a95..d2d09813 100644
  }
  
  func IpMask2CIDR(ip, mask string) string {
+diff --git a/utils/xdial_identity_test.go b/utils/xdial_identity_test.go
+new file mode 100644
+index 00000000..57137688
+--- /dev/null
++++ b/utils/xdial_identity_test.go
+@@ -0,0 +1,15 @@
++package utils
++
++import (
++	"testing"
++
++	"sslcon/base"
++)
++
++func TestNilClientIdentity(t *testing.T) {
++	var cfg *base.ClientConfig
++	cfg.SetXDialIdentity("1.2.3", "Windows", "win", "PC")
++	if got := cfg.XDialIdentity(); got != (base.XDialIdentity{}) {
++		t.Fatalf("nil config returned %+v", got)
++	}
++}
 diff --git a/utils/xdial_user_agent_test.go b/utils/xdial_user_agent_test.go
 index b8895297..8947155d 100644
 --- a/utils/xdial_user_agent_test.go

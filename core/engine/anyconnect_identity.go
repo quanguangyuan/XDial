@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"sync/atomic"
 
 	"sslcon/base"
@@ -24,6 +25,7 @@ const (
 	anyConnectAndroid              = "android"
 	anyConnectLinux                = "linux"
 	anyConnectLinux64              = "linux-64"
+	anyConnectWindows              = "win"
 	// XDial extensions. Neither should select ocserv's mobile policy.
 	anyConnectTVOS        = "apple-tvos"
 	anyConnectOpenHarmony = "openharmony"
@@ -37,6 +39,24 @@ func ApplyAnyConnectCompatibility(cfg *base.ClientConfig) {
 	if cfg.AgentVersion == "" {
 		cfg.AgentVersion = anyConnectCompatibilityVersion
 	}
+}
+
+// ApplyAnyConnectIdentity sets the same wire labels for the shared client and
+// standalone Wintun authentication without changing their transport settings.
+func ApplyAnyConnectIdentity(cfg *base.ClientConfig, sendPlatform bool) error {
+	identityConfig, ok := any(cfg).(interface {
+		SetXDialIdentity(version, system, platform, device string)
+	})
+	if !ok {
+		return errors.New("AnyConnect runtime does not support the required client identity headers")
+	}
+	id := CurrentClientIdentity()
+	system, platform, device := anyConnectLabels(id)
+	if !sendPlatform {
+		platform = ""
+	}
+	identityConfig.SetXDialIdentity(id.AppVersion, system, platform, device)
+	return nil
 }
 
 // The runtime platform determines the gateway policy, even when the Go
@@ -55,6 +75,8 @@ func anyConnectLabels(id ClientIdentity) (system, platform, device string) {
 		return id.Platform, anyConnectAndroid, anyConnectDeviceLabel(id.DeviceType)
 	case "OpenHarmony":
 		return id.Platform, anyConnectOpenHarmony, anyConnectDeviceLabel(id.DeviceType)
+	case "Windows":
+		return id.Platform, anyConnectWindows, "PC"
 	case "Linux":
 		platform = anyConnectLinux
 		switch id.Architecture {
