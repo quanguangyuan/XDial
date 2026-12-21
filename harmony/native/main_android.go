@@ -66,7 +66,7 @@ func result(err error) *C.char {
 }
 
 // releaseHandle removes a handle and stops its core. It returns only after an
-// in-flight prepare or start on the handle has finished with the core, so the
+// in-flight transaction on the handle has finished with the core, so the
 // caller may then destroy the system TUN.
 func releaseHandle(id uint32) error {
 	registry.Lock()
@@ -74,7 +74,13 @@ func releaseHandle(id uint32) error {
 	done := inflight[id]
 	delete(registry.cores, id)
 	delete(pending, id)
+	delete(links, id)
+	r := runs[id]
+	delete(runs, id)
 	registry.Unlock()
+	if r != nil {
+		r.intent.RequestConnection(false)
+	}
 	if core == nil {
 		return errors.New("invalid core handle")
 	}
@@ -96,10 +102,13 @@ func XDialRelease(handle C.uint) *C.char {
 }
 
 type snapshot struct {
-	Name  string `json:"name"`
-	Index uint32 `json:"index"`
-	Type  string `json:"type"`
-	Facts struct {
+	NetID     underlay `json:"netId"`
+	DNS       []string `json:"dns"`
+	Validated bool     `json:"validated"`
+	Name      string   `json:"name"`
+	Index     uint32   `json:"index"`
+	Type      string   `json:"type"`
+	Facts     struct {
 		MTU       int      `json:"mtu"`
 		Addresses []string `json:"addresses"`
 		Flags     uint32   `json:"flags"`
@@ -117,8 +126,12 @@ func XDialNetwork(handle C.uint, raw *C.char, index *C.uint) *C.char {
 	if raw == nil || index == nil {
 		return result(errors.New("missing network snapshot"))
 	}
+	if inflight[uint32(handle)] != nil {
+		return result(errors.New("VPN handle busy"))
+	}
 	*index = 0
 	if *raw == 0 {
+		delete(links, uint32(handle))
 		core.SetDefaultInterface("", 0)
 		return result(core.SetNetworkInterfaces("[]"))
 	}
@@ -153,6 +166,7 @@ func XDialNetwork(handle C.uint, raw *C.char, index *C.uint) *C.char {
 	if s.Index == 0 || C.GoString(name) != s.Name {
 		return result(errors.New("cannot read local interface index or flags"))
 	}
+	s.DNS = systemDNS(s.DNS)
 	data, err := json.Marshal([]snapshot{s})
 	if err != nil {
 		return result(err)
@@ -161,6 +175,7 @@ func XDialNetwork(handle C.uint, raw *C.char, index *C.uint) *C.char {
 		return result(err)
 	}
 	core.SetDefaultInterface(s.Name, int(s.Index))
+	links[uint32(handle)] = s
 	*index = C.uint(s.Index)
 	return nil
 }

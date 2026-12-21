@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -63,6 +64,8 @@ func register(t *testing.T, id uint32) {
 		registry.Lock()
 		delete(registry.cores, id)
 		delete(pending, id)
+		delete(runs, id)
+		delete(links, id)
 		delete(inflight, id)
 		registry.Unlock()
 		core.Stop()
@@ -246,7 +249,7 @@ const dualProfile = `{
  "scenarios":[{"id":"split","default_line_id":"direct","bindings":[{"rule_set_id":"host","line_id":"ss"},{"rule_set_id":"ip","line_id":"ss"}]},
  {"id":"plain","default_line_id":"direct"}],"active_scenario_id":"split"}`
 
-func TestAcceptanceProfile(t *testing.T) {
+func TestProfile(t *testing.T) {
 	for _, raw := range []string{dualProfile, `{"lines":[{"id":"direct","type":"direct","enabled":true}],"scenarios":[{"id":"d","default_line_id":"direct"}],"active_scenario_id":"d"}`} {
 		if err := validateAcceptanceProfile(raw); err != nil {
 			t.Fatal(err)
@@ -339,5 +342,305 @@ func TestDualEgressCompilation(t *testing.T) {
 		if doc.Route.Final != "direct" || !direct || proxy != split || rule != split || domain != split || ip != split {
 			t.Fatalf("%s final=%q DNS direct=%v proxy=%v bound=%v route domain=%v ip=%v", active, doc.Route.Final, direct, proxy, rule, domain, ip)
 		}
+	}
+}
+
+func testLink(id underlay) snapshot {
+	s := snapshot{NetID: id, Name: "test", Index: 7, DNS: []string{"192.0.2.53"}}
+	s.Facts.Addresses = []string{"192.0.2.1/24"}
+	s.Facts.MTU = 1500
+	return s
+}
+
+func TestRecoverySwitchAndLoss(t *testing.T) {
+	wifi, cell := testLink(1), testLink(2)
+	r := newRun(preparation{}, session{compiled: "initial"}, wifi)
+	var starts []underlay
+	stops := 0
+	apply := func(s snapshot) {
+		t.Helper()
+		err := r.reconcile(s, func() int64 { return 100 }, func() error { stops++; return nil }, func(p preparation, ready session) error {
+			if (len(starts) == 0) != (ready.compiled == "initial") || p.NetID != s.NetID || p.DNS[0] != s.DNS[0] {
+				t.Fatal("stale preparation")
+			}
+			starts = append(starts, p.NetID)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(wifi)
+	wifi.Validated = true
+	apply(wifi)
+	apply(cell)
+	apply(snapshot{})
+	apply(snapshot{})
+	if !strings.Contains(r.intent.Snapshot(), "waiting_network") {
+		t.Fatal(r.intent.Snapshot())
+	}
+	apply(wifi)
+	wifi.DNS = []string{"192.0.2.54"}
+	apply(wifi)
+	if !slices.Equal(starts, []underlay{1, 2, 1, 1}) || stops != 4 {
+		t.Fatalf("starts=%v stops=%d", starts, stops)
+	}
+}
+
+func TestRecoveryBackoffAndManualStop(t *testing.T) {
+	for _, cancel := range []bool{true, false} {
+		link := testLink(1)
+		r := newRun(preparation{}, session{}, link)
+		var now int64
+		attempts := 0
+		drive := func() {
+			t.Helper()
+			err := r.reconcile(link, func() int64 { return now }, func() error { return nil }, func(preparation, session) error {
+				attempts++
+				if attempts == 1 {
+					return syscall.ENETUNREACH
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		drive()
+		delay := r.intent.RetryAfter(now)
+		if delay <= 0 {
+			t.Fatal("missing retry")
+		}
+		now += delay - 1
+		drive()
+		if attempts != 1 {
+			t.Fatal("early retry")
+		}
+		now++
+		if cancel {
+			r.intent.RequestConnection(false)
+			drive()
+			link = testLink(2)
+			drive()
+			if attempts != 1 || r.intent.RetryAfter(now) != -1 {
+				t.Fatal("late callback restarted VPN")
+			}
+		} else {
+			drive()
+			if attempts != 2 || !strings.Contains(r.intent.Snapshot(), "connected") {
+				t.Fatal(r.intent.Snapshot())
+			}
+		}
+	}
+}
+
+func TestRecoveryRejectsStaleHandoffAndTerminalError(t *testing.T) {
+	r := newRun(preparation{}, session{compiled: "obsolete"}, testLink(1))
+	err := r.reconcile(testLink(2), monotonicMS, func() error { return nil }, func(_ preparation, s session) error {
+		if s.compiled != "" {
+			t.Fatal("reused configuration after TUN handoff race")
+		}
+		return syscall.EACCES
+	})
+	if err == nil || !strings.Contains(r.intent.Snapshot(), "failed") {
+		t.Fatal(r.intent.Snapshot())
+	}
+}
+
+type scenarioEngine struct {
+	fail  string
+	calls []string
+}
+
+func (e *scenarioEngine) step(name string) error {
+	e.calls = append(e.calls, name)
+	if e.fail == name {
+		return errors.New("injected failure")
+	}
+	return nil
+}
+func (e *scenarioEngine) PrepareAndroidSwitch(raw, dns, base, interfaces, name string, index int, resolver libbox.AndroidServerResolver) error {
+	if scenarioSummary(raw).Selected != 2 || resolver != nil || name != "test" || index != 7 || dns != `["192.0.2.53"]` {
+		return errors.New("wrong candidate")
+	}
+	return e.step("prepare")
+}
+func (e *scenarioEngine) AndroidPreparedSwitchReady(string, int) (bool, error) {
+	return e.fail != "ready", e.step("ready")
+}
+func (e *scenarioEngine) AbortPreparedSwitch() error   { return e.step("abort") }
+func (e *scenarioEngine) CommitPreparedSwitch() error  { return e.step("commit") }
+func (e *scenarioEngine) RetireCommittedSwitch() error { return e.step("retire") }
+
+func TestScenarioTransactionAndNetworkRecovery(t *testing.T) {
+	for _, fail := range []string{"prepare", "ready", "commit", "retire", ""} {
+		t.Run("failure-"+fail, func(t *testing.T) {
+			link := testLink(1)
+			r := newRun(preparation{Profile: dualProfile}, session{}, link)
+			engine := &scenarioEngine{fail: fail}
+			if r.selectScenario(engine, testLink(2), 2) == nil || r.selectScenario(engine, link, 3) == nil || len(engine.calls) != 0 {
+				t.Fatal("invalid command reached engine")
+			}
+			err := r.selectScenario(engine, link, 2)
+			committed := fail == "" || fail == "retire"
+			if committed != (err == nil) || slices.Contains(engine.calls, "abort") != (fail == "ready" || fail == "commit") {
+				t.Fatal(engine.calls, err)
+			}
+			want := 1
+			if committed {
+				want = 2
+			}
+			before := len(engine.calls)
+			if err = r.selectScenario(engine, link, want); err != nil || len(engine.calls) != before {
+				t.Fatal("duplicate commit")
+			}
+			var restored int
+			err = r.reconcile(testLink(2), monotonicMS, func() error { return nil }, func(p preparation, _ session) error {
+				restored = scenarioSummary(p.Profile).Selected
+				return nil
+			})
+			if err != nil || restored != want {
+				t.Fatalf("recovered %d want %d: %v", restored, want, err)
+			}
+		})
+	}
+}
+
+func TestReleaseDuringActiveCall(t *testing.T) {
+	const id = 1<<31 + 5
+	register(t, id)
+	link := testLink(7)
+	r := newRun(preparation{}, session{}, link)
+	r.fd = 42
+	registry.Lock()
+	runs[id], links[id] = r, link
+	registry.Unlock()
+	g := newGate()
+	done := make(chan error, 1)
+	go func() {
+		done <- activeCall(id, func(run *vpnRun, _ *libbox.Libbox, s snapshot, live func() bool) error {
+			if run != r || s.identity() != link.identity() {
+				t.Error("wrong run")
+			}
+			g.hold()
+			if live() || run.intent.NextAttempt(100) != 0 {
+				t.Error("release left a runnable session")
+			}
+			return nil
+		})
+	}()
+	<-g.entered
+	if activeCall(id, nil) == nil {
+		t.Fatal("overlapping transaction accepted")
+	}
+	releaseWhileHeld(t, id, g)
+	if err := <-done; err == nil || err.Error() != "VPN handle released" {
+		t.Fatal(err)
+	}
+	if runs[id] != nil || links[id].NetID != 0 {
+		t.Fatal("released run retained")
+	}
+}
+
+func TestRecoveryRequiresSameSystemTunnel(t *testing.T) {
+	original := tunnel{MTU: 4064, Addresses: []string{"198.18.0.1/15"}, Routes: []string{"0.0.0.0/0"}, DNS: []string{"198.18.0.2"}}
+	if !original.matches(original) {
+		t.Fatal("identical settings rejected")
+	}
+	for _, change := range []func(*tunnel){
+		func(v *tunnel) { v.MTU++ }, func(v *tunnel) { v.Addresses = nil },
+		func(v *tunnel) { v.Routes = nil }, func(v *tunnel) { v.DNS = nil },
+	} {
+		other := original
+		change(&other)
+		if original.matches(other) {
+			t.Fatal("different settings accepted")
+		}
+	}
+}
+
+func TestPrepareRestoresSelection(t *testing.T) {
+	const id = 1<<31 + 6
+	register(t, id)
+	raw, _ := json.Marshal(preparation{Profile: dualProfile, Selection: 2})
+	_, err := prepareHandle(id, string(raw), func(_ *libbox.Libbox, p preparation) (session, tunnel, error) {
+		if scenarioSummary(p.Profile).Selected != 2 {
+			t.Fatal("stale initial selection")
+		}
+		return session{profile: p.Profile}, tunnel{MTU: 4064}, nil
+	})
+	if err != nil || scenarioSummary(runs[id].request.Profile).Selected != 2 {
+		t.Fatal("recovery lost restored selection", err)
+	}
+}
+
+func TestExitReadinessGatesConnectionAndRecovery(t *testing.T) {
+	link := testLink(1)
+	r := newRun(preparation{Profile: dualProfile}, session{profile: dualProfile, compiled: "initial"}, link)
+	var now int64
+	starts, stops := 0, 0
+	drive := func(ready bool) {
+		t.Helper()
+		err := r.reconcile(link, func() int64 { return now }, func() error { stops++; return nil }, func(p preparation, s session) error {
+			if s.compiled == "" {
+				s.profile = p.Profile
+			}
+			return startAndVerify(s, func() error { starts++; return nil }, func(profile string, timeout int) (bool, error) {
+				if profile != dualProfile || timeout != 10000 {
+					t.Fatal("wrong readiness request")
+				}
+				return ready, nil
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 2; i++ {
+		link = testLink(underlay(i))
+		drive(false)
+		delay := r.intent.RetryAfter(now)
+		if delay <= 0 || !strings.Contains(r.intent.Snapshot(), "backoff") || stops != 2*i-1 {
+			t.Fatal(r.intent.Snapshot(), stops)
+		}
+		now += delay - 1
+		drive(true)
+		if starts != 2*i-1 {
+			t.Fatal("early retry")
+		}
+		now++
+		drive(true)
+		if starts != 2*i || !strings.Contains(r.intent.Snapshot(), "connected") {
+			t.Fatal(r.intent.Snapshot(), starts)
+		}
+	}
+}
+
+func TestExitReadinessErrors(t *testing.T) {
+	err := startAndVerify(session{}, func() error { return syscall.EACCES }, func(string, int) (bool, error) {
+		t.Fatal("probed failed start")
+		return true, nil
+	})
+	if !errors.Is(err, syscall.EACCES) {
+		t.Fatal(err)
+	}
+	err = startAndVerify(session{}, func() error { return nil }, func(string, int) (bool, error) { return false, syscall.EACCES })
+	if !errors.Is(err, syscall.EACCES) {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionFailureRedactsCauses(t *testing.T) {
+	secret := errors.New("private profile: secret")
+	for _, category := range []error{errBind, errPrepare, errReadiness, errEngine} {
+		if got := sessionFailure(errors.Join(category, secret)); got != category {
+			t.Fatal(got)
+		}
+	}
+	if got := sessionFailure(errors.Join(errPrepare, errBind, secret)); got != errBind {
+		t.Fatal(got)
+	}
+	if got := sessionFailure(secret); got != errEngine {
+		t.Fatal(got)
 	}
 }

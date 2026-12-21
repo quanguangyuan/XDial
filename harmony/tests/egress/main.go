@@ -98,7 +98,7 @@ func main() {
 	defer os.Remove(os.Args[2])
 	profile := fmt.Sprintf(`{"lines":[{"id":"direct","type":"direct","enabled":true},{"id":"ss","type":"shadowsocks","enabled":true,"ss_server":"%s","ss_port":18085,"ss_password":"%s","ss_method":"aes-128-gcm"}],
  "rule_sets":[{"id":"host","type":"manual","enabled":true,"domains":["example.net"]},{"id":"ip","type":"manual","enabled":true,"cidrs":["192.0.2.6/32"]}],
- "scenarios":[{"id":"split","default_line_id":"direct","bindings":[{"rule_set_id":"host","line_id":"ss"},{"rule_set_id":"ip","line_id":"ss"}]}],"active_scenario_id":"split"}`, host, password)
+ "scenarios":[{"id":"split","default_line_id":"direct","bindings":[{"rule_set_id":"host","line_id":"ss"},{"rule_set_id":"ip","line_id":"ss"}]},{"id":"plain","default_line_id":"direct"}],"active_scenario_id":"split"}`, host, password)
 	check(json.NewEncoder(f).Encode(json.RawMessage(profile)))
 	check(f.Close())
 	log.Print("ready; expires in 15 minutes")
