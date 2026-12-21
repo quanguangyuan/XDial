@@ -8,7 +8,7 @@ function verify(snapshot: string): string {
   return 'Direct · DNS/UDP · TCP/HTTPS 200';
 }
 
-function lifecycle(): void {
+async function lifecycle(): Promise<void> {
   for (let i = 0; i < 80; ++i) {
     const handle = bridge.create();
     let invalid = false;
@@ -17,11 +17,11 @@ function lifecycle(): void {
     } catch {
       invalid = true;
     } finally {
-      bridge.release(handle);
+      await bridge.release(handle);
     }
     let stale = false;
     try {
-      bridge.release(handle);
+      await bridge.release(handle);
     } catch {
       stale = true;
     }
@@ -48,7 +48,8 @@ class Tunnel {
 
 // Exercise the asynchronous prepare used by the VPN extension, without
 // creating a tunnel: TUN parameters, one prepare per handle, and release
-// while the worker is still running.
+// racing a prepare on the real worker pool. Which side wins depends on
+// scheduling; the native unit tests pin release during prepare and start.
 async function preparation(base: string): Promise<string> {
   const request = new Preparation();
   request.base = base;
@@ -70,12 +71,19 @@ async function preparation(base: string): Promise<string> {
     }
     if (!repeated) throw new Error('prepared twice');
   } finally {
-    bridge.release(id);
+    await bridge.release(id);
   }
   const raced = bridge.create();
   refresh(raced);
   const pending = bridge.prepare(raced, JSON.stringify(request));
-  bridge.release(raced);
+  await bridge.release(raced);
+  let gone = false;
+  try {
+    bridge.traffic(raced);
+  } catch {
+    gone = true;
+  }
+  if (!gone) throw new Error('released handle kept its core');
   // Three valid outcomes depending on when the worker runs: not started
   // (invalid handle), running (released), or already finished.
   let race = '释放前已完成';
@@ -99,6 +107,7 @@ async function preparation(base: string): Promise<string> {
 @Component
 struct Index {
   private monitor: Monitor = new Monitor();
+  private visible: boolean = true;
   private generation: number = 0;
   @State net: Network = new Network();
   @State history: string = '';
@@ -109,10 +118,9 @@ struct Index {
   }
 
   aboutToAppear(): void {
-    try {
-      lifecycle();
+    lifecycle().then(() => {
       this.record('80 次创建、异常返回和释放通过');
-      this.monitor = new Monitor();
+      if (!this.visible) return;
       this.monitor.start((event, net) => {
         if (JSON.stringify(this.net) !== JSON.stringify(net)) this.generation++;
         this.net = net;
@@ -122,12 +130,11 @@ struct Index {
         this.net = new Network();
         this.record(message);
       });
-    } catch (e) {
-      this.record(String(e));
-    }
+    }).catch((e: Error) => this.record(String(e)));
   }
 
   aboutToDisappear(): void {
+    this.visible = false;
     this.monitor.stop();
   }
 
@@ -147,7 +154,7 @@ struct Index {
           this.record(await preparation(this.getUIContext().getHostContext()!.filesDir));
         }
       } finally {
-        bridge.release(id);
+        await bridge.release(id);
       }
     } catch (e) {
       this.record(String(e));

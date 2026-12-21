@@ -19,7 +19,7 @@ macOS arm64，安装以下工具，可用 `OHOS_SDK`、`ANDROID_NDK_HOME` 和 `D
 | 路径 | 内容 |
 |---|---|
 | `native/` | Go 适配层：实例句柄、网络事实、VPN 准备与启动、系统 TUN 打开回调；Android log ABI 的静默 shim |
-| `bridge/` | Node-API 模块 `libxdialbridge.so`，只做参数校验和 C ABI 转发；`prepare` 和 `start` 在工作线程执行并返回 Promise |
+| `bridge/` | Node-API 模块 `libxdialbridge.so`，只做参数校验和 C ABI 转发；`prepare`、`start` 和 `release` 在工作线程执行并返回 Promise |
 | `app/` | ArkTS 主应用与 `XDialVpnAbility` 扩展 |
 | `scripts/` | 动态库、HAP 构建和宿主 / 模拟器检查 |
 | `tests/` | 验收入口和测试服务，不进入普通包 |
@@ -57,7 +57,7 @@ hdc -t "$target" shell aa start -b com.xd.xdial.debug -a EntryAbility
 
 ## 系统 VPN 与 Direct
 
-需要真机：模拟器没有系统 VPN 授权组件，`startVpnExtensionAbility` 不会弹出授权。扩展需要 API 22 起提供的进程保护能力。包内无默认配置，验收 Profile 由测试环境提供。
+需要真机：模拟器没有系统 VPN 授权组件，`startVpnExtensionAbility` 不会弹出授权。应用最低系统版本为 API 22，扩展用到该版本起提供的进程保护能力。包内无默认配置，验收 Profile 由测试环境提供。
 
 ```sh
 hdc -t "$target" file send -b com.xd.xdial.debug "$profile" /data/storage/el2/base/haps/entry/files/vpn-profile.json
@@ -68,7 +68,7 @@ hdc -t "$target" file send -b com.xd.xdial.debug "$profile" /data/storage/el2/ba
 3. 在其他应用打开新网址，对照收发计数。断开后检查核心流量增量、接口消失、另一个新网址可用。重复连接与断开。
 4. 仅在独立验收副本中把准备参数 `netId` 改成与实际网络不同的正数，确认绑定报错且未创建隧道，再覆盖安装原始包。不要在业务设备上注入故障。
 
-扩展先保护进程并采集默认网络，再经共享核心准备配置（系统 DNS 中不是地址的项由适配层滤掉，例如模拟器上报的 `*`）并验证套接字绑定，最后才创建隧道。系统隧道的参数全部由适配层从编译出的 TUN 入站推导，宿主不写任何地址或 MTU：地址和 MTU 原样使用，每个地址族一条默认路由，DNS 取 IPv4 隧道地址的下一个地址（与引擎 DNS 接管和 sing-box libbox 的约定相同），由引擎按协议接管。MTU 与 Android 一样跟随编译器，同一 Profile 后续编译的候选设置不变。TLS 使用 Go 默认查找到的系统根证书，不指定证书目录。准备和启动在 Node-API 工作线程上运行，扩展的 ArkTS 线程仍能处理销毁；启动途中释放句柄时，适配层会再次停止引擎。系统保留原始描述符，适配层为 sing-tun 复制一份。仅系统 VPN 提供的设备允许读取接口名返回 `EACCES`，gVisor 只对标记明确且 `Fstat` 返回 `EACCES` 的描述符按非套接字处理。
+扩展先保护进程并采集默认网络，再经共享核心准备配置（系统 DNS 中不是地址的项由适配层滤掉，例如模拟器上报的 `*`）并验证套接字绑定，最后才创建隧道。系统隧道的参数全部由适配层从编译出的 TUN 入站推导，宿主不写任何地址或 MTU：地址和 MTU 原样使用，每个地址族一条默认路由，DNS 取 IPv4 隧道地址的下一个地址（与引擎 DNS 接管和 sing-box libbox 的约定相同），由引擎按协议接管。MTU 与 Android 一样跟随编译器，同一 Profile 后续编译的候选设置不变。TLS 使用 Go 默认查找到的系统根证书，不指定证书目录。准备、启动和释放在 Node-API 工作线程上运行，扩展的 ArkTS 线程仍能处理销毁。断开时先等核心停止，再销毁系统隧道；准备或启动途中释放句柄时，该调用以「已释放」返回，已启动的引擎会再次停止。系统保留原始描述符，适配层为 sing-tun 复制一份。仅系统 VPN 提供的设备允许读取接口名返回 `EACCES`，gVisor 只对标记明确且 `Fstat` 返回 `EACCES` 的描述符按非套接字处理。
 
 ## Direct 与 Shadowsocks 双出口
 

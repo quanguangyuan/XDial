@@ -63,14 +63,6 @@ napi_value Create(napi_env env, napi_callback_info) {
     return Number(env, XDialCreate());
 }
 
-napi_value Release(napi_env env, napi_callback_info info) {
-    napi_value args[1];
-    uint32_t id;
-    if (!Arguments(env, info, 1, args, &id)) return Fail(env, "invalid core arguments");
-    if (char *error = XDialRelease(id)) return Throw(env, error);
-    return Number(env, 0);
-}
-
 napi_value Network(napi_env env, napi_callback_info info) {
     napi_value args[2];
     uint32_t id, index = 0;
@@ -92,13 +84,15 @@ napi_value Traffic(napi_env env, napi_callback_info info) {
     return out;
 }
 
-// Prepare and start can block for seconds while the engine compiles and
-// starts. Run them on a Node-API worker so the extension's ArkTS thread
-// keeps handling lifecycle callbacks such as onDestroy.
+// Prepare, start and release can block for seconds while the engine compiles,
+// starts or stops. Run them on a Node-API worker so the extension's ArkTS
+// thread keeps handling lifecycle callbacks such as onDestroy.
+enum class Kind { Prepare, Start, Release };
+
 struct Task {
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
-    bool start = false;
+    Kind kind = Kind::Prepare;
     uint32_t id = 0;
     int fd = 0;
     std::string request;
@@ -108,8 +102,12 @@ struct Task {
 
 void Execute(napi_env, void *data) {
     auto task = static_cast<Task *>(data);
-    if (task->start) {
+    if (task->kind == Kind::Start) {
         task->failed = Take(XDialStart(task->id, task->fd), &task->error);
+        return;
+    }
+    if (task->kind == Kind::Release) {
+        task->failed = Take(XDialRelease(task->id), &task->error);
         return;
     }
     char *spec = nullptr;
@@ -140,7 +138,7 @@ void Complete(napi_env env, napi_status status, void *data) {
         Settle(env, task->deferred, false, "core call cancelled");
     } else if (task->failed) {
         Settle(env, task->deferred, false, task->error);
-    } else if (task->start) {
+    } else if (task->kind != Kind::Prepare) {
         napi_value done;
         napi_get_undefined(env, &done);
         napi_resolve_deferred(env, task->deferred, done);
@@ -184,9 +182,18 @@ napi_value Start(napi_env env, napi_callback_info info) {
     if (!Arguments(env, info, 2, args, &task->id)) return Fail(env, "invalid core arguments");
     if (napi_get_value_double(env, args[1], &fd) != napi_ok || !(fd > 0 && fd <= INT32_MAX && fd == std::floor(fd)))
         return Fail(env, "invalid TUN fd");
-    task->start = true;
+    task->kind = Kind::Start;
     task->fd = static_cast<int>(fd);
     return Queue(env, std::move(task), "XDialStart");
+}
+
+// Resolves once the core has stopped, so the caller may then destroy the TUN.
+napi_value Release(napi_env env, napi_callback_info info) {
+    napi_value args[1];
+    auto task = std::make_unique<Task>();
+    if (!Arguments(env, info, 1, args, &task->id)) return Fail(env, "invalid core arguments");
+    task->kind = Kind::Release;
+    return Queue(env, std::move(task), "XDialRelease");
 }
 
 #ifdef XDIAL_DEVICE_TEST

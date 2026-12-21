@@ -67,11 +67,7 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
   private async connect(): Promise<void> {
     const vpn = vpnExtension.createVpnConnection(this.context);
     this.vpn = vpn;
-    if (canIUse('SystemCapability.Communication.NetManager.Vpn') && typeof vpn.protectProcessNet === 'function') {
-      await vpn.protectProcessNet();
-    } else {
-      throw new Error('VPN process protection unavailable');
-    }
+    await vpn.protectProcessNet();
     if (this.closed) return;
     const request = new Preparation();
     request.base = this.context.filesDir;
@@ -106,7 +102,8 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
         try {
           hilog.info(LOG_DOMAIN, LOG_TAG, 'traffic %{public}s', bridge.traffic(id));
         } finally {
-          bridge.release(id);
+          // The core must stop reading the TUN before the system destroys it.
+          await bridge.release(id);
         }
       }
     } finally {

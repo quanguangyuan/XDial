@@ -229,6 +229,43 @@ func finish(id uint32, core *libbox.Libbox) bool {
 	return registry.cores[id] == core
 }
 
+// prepareHandle runs one preparation for a handle outside the registry lock.
+// run is the preparation step; it receives the claimed core.
+func prepareHandle(id uint32, raw string, run func(*libbox.Libbox, preparation) (session, tunnel, error)) (string, error) {
+	registry.Lock()
+	if _, ok := pending[id]; ok {
+		registry.Unlock()
+		return "", errors.New("already prepared")
+	}
+	core, err := claim(id)
+	registry.Unlock()
+	if err != nil {
+		return "", err
+	}
+	var p preparation
+	var s session
+	var device tunnel
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		err = errors.New("invalid VPN request")
+	} else {
+		s, device, err = run(core, p)
+	}
+	registry.Lock()
+	defer registry.Unlock()
+	if !finish(id, core) {
+		return "", errors.New("VPN handle released")
+	}
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(device)
+	if err != nil {
+		return "", err
+	}
+	pending[id] = s
+	return string(data), nil
+}
+
 // XDialPrepare compiles and checks the session without touching system
 // traffic. Called from a Node-API worker thread; spec receives the TUN
 // parameters for VpnConnection.create and must be freed by the caller.
@@ -239,39 +276,11 @@ func XDialPrepare(handle C.uint, raw *C.char, spec **C.char) *C.char {
 		return result(errors.New("invalid VPN request"))
 	}
 	*spec = nil
-	id := uint32(handle)
-	registry.Lock()
-	if _, ok := pending[id]; ok {
-		registry.Unlock()
-		return result(errors.New("already prepared"))
-	}
-	core, err := claim(id)
-	registry.Unlock()
+	data, err := prepareHandle(uint32(handle), C.GoString(raw), prepare)
 	if err != nil {
 		return result(err)
 	}
-	var p preparation
-	var s session
-	var device tunnel
-	if err = json.Unmarshal([]byte(C.GoString(raw)), &p); err != nil {
-		err = errors.New("invalid VPN request")
-	} else {
-		s, device, err = prepare(core, p)
-	}
-	registry.Lock()
-	defer registry.Unlock()
-	if !finish(id, core) {
-		return result(errors.New("VPN handle released"))
-	}
-	if err != nil {
-		return result(err)
-	}
-	data, err := json.Marshal(device)
-	if err != nil {
-		return result(err)
-	}
-	pending[id] = s
-	*spec = C.CString(string(data))
+	*spec = C.CString(data)
 	return nil
 }
 
@@ -307,17 +316,21 @@ func systemTunnel(fd int) libbox.TunOpener {
 	}
 }
 
-// XDialStart starts the prepared session on the system TUN. Called from a
-// Node-API worker thread.
-//
-//export XDialStart
-func XDialStart(handle C.uint, fd C.int) *C.char {
-	id := uint32(handle)
+func startSession(core *libbox.Libbox, s session, fd int) error {
+	// Libbox duplicates this borrowed fd. The VPN extension owns the original.
+	core.SetTunFD(fd)
+	core.SetTunOpener(systemTunnel(fd))
+	return core.StartAndroidSession(s.profile, s.compiled, nil)
+}
+
+// startHandle starts the prepared session of a handle outside the registry
+// lock. run is the start step; it receives the claimed core.
+func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int) error) error {
 	registry.Lock()
 	s, ok := pending[id]
 	if !ok || fd <= 0 {
 		registry.Unlock()
-		return result(errors.New("invalid prepared session or TUN"))
+		return errors.New("invalid prepared session or TUN")
 	}
 	core, err := claim(id)
 	if err == nil {
@@ -325,24 +338,29 @@ func XDialStart(handle C.uint, fd C.int) *C.char {
 	}
 	registry.Unlock()
 	if err != nil {
-		return result(err)
+		return err
 	}
-	// Libbox duplicates this borrowed fd. The VPN extension owns the original.
-	core.SetTunFD(int(fd))
-	core.SetTunOpener(systemTunnel(int(fd)))
-	err = core.StartAndroidSession(s.profile, s.compiled, nil)
+	err = run(core, s, fd)
 	registry.Lock()
 	alive := finish(id, core)
 	registry.Unlock()
 	if !alive {
 		// Released while starting: never leave an engine reading the TUN.
 		core.Stop()
-		return result(errors.New("VPN handle released"))
+		return errors.New("VPN handle released")
 	}
 	if err != nil {
-		return result(errors.New("VPN session start failed"))
+		return errors.New("VPN session start failed")
 	}
 	return nil
+}
+
+// XDialStart starts the prepared session on the system TUN. Called from a
+// Node-API worker thread.
+//
+//export XDialStart
+func XDialStart(handle C.uint, fd C.int) *C.char {
+	return result(startHandle(uint32(handle), int(fd), startSession))
 }
 
 //export XDialTraffic

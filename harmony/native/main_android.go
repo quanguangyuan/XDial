@@ -65,9 +65,10 @@ func result(err error) *C.char {
 	return nil
 }
 
-//export XDialRelease
-func XDialRelease(handle C.uint) *C.char {
-	id := uint32(handle)
+// releaseHandle removes a handle and stops its core. The stop runs outside the
+// registry lock; an in-flight prepare or start on this core finds its handle
+// gone when it returns and stops the core again.
+func releaseHandle(id uint32) error {
 	registry.Lock()
 	core := registry.cores[id]
 	delete(registry.cores, id)
@@ -75,11 +76,17 @@ func XDialRelease(handle C.uint) *C.char {
 	delete(busy, id)
 	registry.Unlock()
 	if core == nil {
-		return result(errors.New("invalid core handle"))
+		return errors.New("invalid core handle")
 	}
-	// Stop outside the registry lock. An in-flight prepare or start on this
-	// core finds its handle gone when it returns and stops the core again.
-	return result(core.Stop())
+	return core.Stop()
+}
+
+// XDialRelease releases a handle. Stop can wait for an in-flight start, so it
+// is called from a Node-API worker thread.
+//
+//export XDialRelease
+func XDialRelease(handle C.uint) *C.char {
+	return result(releaseHandle(uint32(handle)))
 }
 
 type snapshot struct {

@@ -1,5 +1,6 @@
 export const create: () => number;
-export const release: (handle: number) => void;
+// Resolves once the core has stopped; only then destroy the system TUN.
+export const release: (handle: number) => Promise<void>;
 export const network: (handle: number, snapshot: string) => number;
 // Resolves with the system TUN parameters derived from the compiled TUN inbound, as JSON:
 // {"mtu":number,"addresses":string[],"routes":string[],"dns":string[]}.

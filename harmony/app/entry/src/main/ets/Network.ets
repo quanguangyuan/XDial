@@ -1,5 +1,9 @@
 import { connection } from '@kit.NetworkKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libxdialbridge.so';
+
+const LOG_DOMAIN = 0x0000;
+const LOG_TAG = 'XDialNetwork';
 
 class Link {
   mtu: number = 0;
@@ -97,7 +101,7 @@ export class Monitor {
     try {
       if (this.registered) this.unregister();
     } finally {
-      if (id) bridge.release(id);
+      if (id) bridge.release(id).catch(() => hilog.error(LOG_DOMAIN, LOG_TAG, 'release failed'));
     }
   }
 }

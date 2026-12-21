@@ -3,19 +3,19 @@ const assert = require('node:assert/strict');
 const snapshot = JSON.stringify({
   name: 'lo0', type: 'other', facts: { mtu: 16384, addresses: ['127.0.0.1/8'] }
 });
-for (let i = 0; i < 80; i++) {
-  const id = native.create();
-  assert(native.network(id, snapshot) > 0);
-  assert.throws(() => native.network(id, '{'));
-  assert.throws(() => native.network(id, snapshot + '\0'));
-  assert.throws(() => native.network(id + 0.5, snapshot));
-  assert.equal(native.network(id, ''), 0);
-  native.release(id);
-  assert.throws(() => native.release(id));
-  assert.throws(() => native.network(id, snapshot));
-}
-console.log('NODE_ABI_OK 80');
 (async () => {
+  for (let i = 0; i < 80; i++) {
+    const id = native.create();
+    assert(native.network(id, snapshot) > 0);
+    assert.throws(() => native.network(id, '{'));
+    assert.throws(() => native.network(id, snapshot + '\0'));
+    assert.throws(() => native.network(id + 0.5, snapshot));
+    assert.equal(native.network(id, ''), 0);
+    await native.release(id);
+    await assert.rejects(native.release(id), /invalid core handle/);
+    assert.throws(() => native.network(id, snapshot));
+  }
+  console.log('NODE_ABI_OK 80');
   const id = native.create();
   assert.deepEqual(JSON.parse(native.traffic(id)), {upload_bytes: 0, download_bytes: 0});
   // Argument errors throw synchronously; core errors reject the returned promise.
@@ -29,7 +29,7 @@ console.log('NODE_ABI_OK 80');
   await assert.rejects(native.prepare(id, '{'), /invalid VPN request/);
   // The handle is free again after each completed call.
   await assert.rejects(native.prepare(id, '{}'), /invalid VPN parameters/);
-  native.release(id);
+  await native.release(id);
   assert.throws(() => native.traffic(id));
   await assert.rejects(native.prepare(id, '{}'), /invalid VPN handle/);
   await assert.rejects(native.start(id, 1), /invalid prepared/);

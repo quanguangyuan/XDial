@@ -52,34 +52,133 @@ func TestTunnelConfig(t *testing.T) {
 	}
 }
 
-func TestHandleClaim(t *testing.T) {
+// register installs a fresh core under a test handle and clears it afterwards.
+func register(t *testing.T, id uint32) {
 	core := libbox.New(nil)
-	defer core.Stop()
-	const id = 1 << 31
+	registry.Lock()
+	registry.cores[id] = core
+	registry.Unlock()
+	t.Cleanup(func() {
+		registry.Lock()
+		delete(registry.cores, id)
+		delete(pending, id)
+		delete(busy, id)
+		registry.Unlock()
+		core.Stop()
+	})
+}
+
+// residue reports what a handle still holds in the registry.
+func residue(id uint32) (live, prepared, claimed bool) {
 	registry.Lock()
 	defer registry.Unlock()
-	registry.cores[id] = core
-	defer delete(registry.cores, id)
-	if got, err := claim(id); err != nil || got != core {
-		t.Fatal("first claim failed")
+	_, live = registry.cores[id]
+	_, prepared = pending[id]
+	return live, prepared, busy[id]
+}
+
+// gate blocks a step until the test has acted while the call is in progress.
+type gate struct{ entered, resume chan struct{} }
+
+func newGate() gate { return gate{make(chan struct{}), make(chan struct{})} }
+
+func (g gate) hold() {
+	close(g.entered)
+	<-g.resume
+}
+
+func TestOneCallPerHandle(t *testing.T) {
+	const id = 1<<31 + 1
+	register(t, id)
+	g := newGate()
+	done := make(chan error, 1)
+	go func() {
+		_, err := prepareHandle(id, "{}", func(*libbox.Libbox, preparation) (session, tunnel, error) {
+			g.hold()
+			return session{}, tunnel{}, errors.New("step failed")
+		})
+		done <- err
+	}()
+	<-g.entered
+	if _, err := prepareHandle(id, "{}", prepare); err == nil || err.Error() != "VPN handle busy" {
+		t.Fatalf("concurrent prepare = %v, want busy", err)
 	}
-	if _, err := claim(id); err == nil {
-		t.Fatal("concurrent call on one handle")
+	close(g.resume)
+	if err := <-done; err == nil || err.Error() != "step failed" {
+		t.Fatalf("prepare = %v, want step error", err)
 	}
-	if !finish(id, core) {
-		t.Fatal("live handle reported released")
+	if live, prepared, claimed := residue(id); !live || prepared || claimed {
+		t.Fatal("failed prepare must leave the handle free and unprepared")
 	}
-	if _, err := claim(id); err != nil {
-		t.Fatal("handle not reusable after finish")
+}
+
+func TestReleaseDuringPrepare(t *testing.T) {
+	const id = 1<<31 + 2
+	register(t, id)
+	g := newGate()
+	done := make(chan error, 1)
+	go func() {
+		_, err := prepareHandle(id, "{}", func(*libbox.Libbox, preparation) (session, tunnel, error) {
+			g.hold()
+			return session{}, tunnel{MTU: 1}, nil
+		})
+		done <- err
+	}()
+	<-g.entered
+	if err := releaseHandle(id); err != nil {
+		t.Fatalf("release during prepare: %v", err)
 	}
-	// Release during the call: the caller must learn the core is no longer owned.
-	delete(registry.cores, id)
-	delete(busy, id)
-	if finish(id, core) || busy[id] {
-		t.Fatal("released handle reported live")
+	close(g.resume)
+	if err := <-done; err == nil || err.Error() != "VPN handle released" {
+		t.Fatalf("prepare = %v, want released", err)
 	}
-	if _, err := claim(id); err == nil {
-		t.Fatal("claimed a released handle")
+	if live, prepared, claimed := residue(id); live || prepared || claimed {
+		t.Fatal("released handle kept a core or session")
+	}
+}
+
+func TestReleaseDuringStart(t *testing.T) {
+	const id = 1<<31 + 3
+	register(t, id)
+	registry.Lock()
+	pending[id] = session{}
+	registry.Unlock()
+	g := newGate()
+	done := make(chan error, 1)
+	go func() {
+		done <- startHandle(id, 1, func(*libbox.Libbox, session, int) error {
+			g.hold()
+			return nil
+		})
+	}()
+	<-g.entered
+	if err := releaseHandle(id); err != nil {
+		t.Fatalf("release during start: %v", err)
+	}
+	close(g.resume)
+	if err := <-done; err == nil || err.Error() != "VPN handle released" {
+		t.Fatalf("start = %v, want released", err)
+	}
+	if live, prepared, claimed := residue(id); live || prepared || claimed {
+		t.Fatal("released handle kept a core or session")
+	}
+	if err := startHandle(id, 1, startSession); err == nil {
+		t.Fatal("started a released handle")
+	}
+}
+
+func TestFailedStartConsumesSession(t *testing.T) {
+	const id = 1<<31 + 4
+	register(t, id)
+	registry.Lock()
+	pending[id] = session{}
+	registry.Unlock()
+	err := startHandle(id, 1, func(*libbox.Libbox, session, int) error { return errors.New("step failed") })
+	if err == nil || err.Error() != "VPN session start failed" {
+		t.Fatalf("start = %v, want start failure", err)
+	}
+	if live, prepared, claimed := residue(id); !live || prepared || claimed {
+		t.Fatal("failed start must consume the session and free the handle")
 	}
 }
 
