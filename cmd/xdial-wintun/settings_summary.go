@@ -13,6 +13,8 @@ type settingsSummary struct {
 	// General settings rows: no leading icon, a dimmed switch when the
 	// option is unavailable, and a chevron only on rows that open something.
 	plain, dim, action, note bool
+	// glyph is the scene's catalog icon, drawn in place of the page symbol.
+	glyph rune
 }
 
 func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) (settingsSummary, bool) {
@@ -63,6 +65,7 @@ func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) 
 	case settingsScenes:
 		sc := c.scenes[i]
 		v.name = sc.name
+		v.glyph = sc.sceneIcon().glyph
 		v.detail = fmt.Sprintf("%d 条规则", sc.bindings)
 		v.state = c.line(sc.defaultID).name
 		v.active = sc.id == c.active

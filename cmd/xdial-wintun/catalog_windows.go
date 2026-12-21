@@ -262,7 +262,7 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 	fields := []formField{{Label: "场景名称", Value: sc.name}}
 	rows := c.outletChoices(sc.defaultID)
 	if sc.subscriptionDefault {
-		hint = "沿用订阅默认出口，仅修改场景名称。"
+		hint = "沿用订阅默认出口，仅修改场景名称和图标。"
 	} else {
 		if len(rows) == 0 {
 			return
@@ -276,11 +276,17 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 			fields = append(fields, formField{Label: "保存后", Selected: choice, Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})
 		}
 	}
+	// The icon picker uses the Mac catalog and is the last field, so the
+	// positions of the name, outlet and 保存后 fields stay unchanged.
+	iconChoices, iconKeys, iconSelected := sceneIconChoices(sc)
+	fields = append(fields, formField{Label: "图标", Selected: iconSelected, Choices: iconChoices})
+	iconField := len(fields) - 1
 	for current() && form(tray.hwnd, title, hint, fields) {
 		if !current() {
 			return
 		}
 		edit := catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, previousLineID: sc.defaultID, lineID: sc.defaultID}
+		edit.icon, edit.iconSet = sceneIconEdit(sc, iconKeys, fields[iconField].Selected)
 		if sc.id == "" {
 			edit.previousLineID = ""
 		}
@@ -290,7 +296,7 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 				return
 			}
 			edit.lineID = rows[j].id
-			if sc.id == "" && len(fields) == 4 {
+			if sc.id == "" && iconField == 4 {
 				if fields[3].Selected < 0 || fields[3].Selected > 1 {
 					return
 				}

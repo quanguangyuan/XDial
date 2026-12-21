@@ -281,7 +281,9 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 	y := float64(s.h) / 2
 	if !v.plain {
 		s.circle(24*u, y, 14*u, chip)
-		s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+		if v.glyph == 0 {
+			s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+		}
 	}
 	if v.canToggle {
 		h := float64(s.h)

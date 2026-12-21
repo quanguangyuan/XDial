@@ -34,9 +34,15 @@ func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string)
 	height := int(math.Round(float64(size) * s.scale))
 	family := "Microsoft YaHei UI"
 	key := [3]int{height, weight, 0}
+	var align uintptr
 	if strings.HasSuffix(label, "B/s") {
 		family = "Consolas"
 		key[2] = 1
+	} else if iconGlyph(label) {
+		// A scene icon: one Segoe MDL2 Assets glyph, centered in its box.
+		family = sceneIconFont
+		key[2] = 2
+		align = 1 // DT_CENTER
 	}
 	face := cachedFace(key, family)
 	old, _, _ := gdi.NewProc("SelectObject").Call(s.dc, face)
@@ -47,7 +53,7 @@ func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string)
 	r := paintRect{v(float64(x) - s.ox), v(float64(y) - s.oy), v(float64(x+w) - s.ox), v(float64(y+h) - s.oy)}
 	p, err := windows.UTF16PtrFromString(label)
 	if err == nil {
-		user32.NewProc("DrawTextW").Call(s.dc, uintptr(unsafe.Pointer(p)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x20|4|0x800|0x8000)
+		user32.NewProc("DrawTextW").Call(s.dc, uintptr(unsafe.Pointer(p)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x20|4|0x800|0x8000|align)
 	}
 }
 
