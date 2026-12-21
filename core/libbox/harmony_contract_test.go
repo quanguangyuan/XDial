@@ -9,9 +9,7 @@ import (
 	tun "github.com/sagernet/sing-tun"
 )
 
-// Shared APIs used by Jchen-oss/XDial@2a8a304 under harmony/native.
-// Pin main's readiness timeout. PrepareHarmonySwitch is branch-only and
-// belongs with the future system MTU and switch integration.
+// Shared APIs used by harmony/native. The stable ingress compares the entire TUN template.
 type harmonyCore interface {
 	SetNetworkInterfaces(string) error
 	SetDefaultInterface(string, int)
@@ -21,6 +19,7 @@ type harmonyCore interface {
 	SetTunOpener(TunOpener)
 	PrepareAndroidConfig(profile, dns, base string, resolver AndroidServerResolver) (string, error)
 	StartAndroidSession(profile, config string, resolver AndroidServerResolver) error
+	PrepareAndroidSwitch(profile, dns, base, interfaces, name string, index int, resolver AndroidServerResolver) error
 	AndroidPreparedSwitchReady(profile string, timeoutMS int) (bool, error)
 	AbortPreparedSwitch() error
 	CommitPreparedSwitch() error

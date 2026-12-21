@@ -17,6 +17,11 @@ const snapshot = JSON.stringify({
   }
   console.log('NODE_ABI_OK 80');
   const id = native.create();
+  await assert.rejects(native.recover(id), /invalid active/);
+  await assert.rejects(native.selectScenario(id, 1), /scenario switch failed/);
+  for (const bad of [0, -1, 1.5, Infinity, NaN, '2', 2147483648]) {
+    assert.throws(() => native.selectScenario(id, bad), /invalid scenario/);
+  }
   assert.deepEqual(JSON.parse(native.traffic(id)), {upload_bytes: 0, download_bytes: 0});
   // Argument errors throw synchronously; core errors reject the returned promise.
   for (const bad of [-1, 0, 0.5, NaN, Infinity, 2147483648, '1']) {

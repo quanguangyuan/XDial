@@ -44,22 +44,23 @@ type underlay int32
 
 func (n underlay) ProtectSocket(fd int) error {
 	if rc := C.bindSocket(C.int(fd), C.int(n)); rc != 0 {
-		return fmt.Errorf("underlay bind failed (%d)", int(rc))
+		return fmt.Errorf("underlay bind failed (%d): %w", int(rc), syscall.Errno(rc))
 	}
 	return nil
 }
 
 type preparation struct {
-	Profile string   `json:"profile"`
-	DNS     []string `json:"dns"`
-	NetID   underlay `json:"netId"`
-	Base    string   `json:"base"`
+	Selection int      `json:"selection"`
+	Profile   string   `json:"profile"`
+	DNS       []string `json:"dns"`
+	NetID     underlay `json:"netId"`
+	Base      string   `json:"base"`
 }
 
 type session struct{ profile, compiled string }
 
 // Guarded by registry. Only the handle that prepared a session can start it,
-// and each handle runs at most one prepare or start at a time. inflight holds
+// and each handle runs at most one transaction at a time. inflight holds
 // that call's done channel, closed once the call no longer touches the core
 // or the borrowed TUN fd.
 var (
@@ -247,7 +248,7 @@ func alive(id uint32, core *libbox.Libbox) func() bool {
 // run is the preparation step; it receives the claimed core.
 func prepareHandle(id uint32, raw string, run func(*libbox.Libbox, preparation) (session, tunnel, error)) (string, error) {
 	registry.Lock()
-	if _, ok := pending[id]; ok {
+	if _, ok := pending[id]; ok || runs[id] != nil {
 		registry.Unlock()
 		return "", errors.New("already prepared")
 	}
@@ -263,7 +264,12 @@ func prepareHandle(id uint32, raw string, run func(*libbox.Libbox, preparation) 
 	if err = json.Unmarshal([]byte(raw), &p); err != nil {
 		err = errors.New("invalid VPN request")
 	} else {
-		s, device, err = run(core, p)
+		if p.Selection != 0 {
+			p.Profile, err = scenarioProfile(p.Profile, p.Selection)
+		}
+		if err == nil {
+			s, device, err = run(core, p)
+		}
 	}
 	registry.Lock()
 	defer registry.Unlock()
@@ -278,6 +284,9 @@ func prepareHandle(id uint32, raw string, run func(*libbox.Libbox, preparation) 
 		return "", err
 	}
 	pending[id] = s
+	r := newRun(p, s, links[id])
+	r.device = device
+	runs[id] = r
 	return string(data), nil
 }
 
@@ -338,6 +347,9 @@ func systemTunnel(fd int, live func() bool) libbox.TunOpener {
 
 func startSession(core *libbox.Libbox, s session, fd int, live func() bool) error {
 	// Libbox duplicates this borrowed fd. The VPN extension owns the original.
+	if err := core.SetStablePacketIngress(true); err != nil {
+		return err
+	}
 	core.SetTunFD(fd)
 	core.SetTunOpener(systemTunnel(fd, live))
 	return core.StartAndroidSession(s.profile, s.compiled, nil)
@@ -382,7 +394,17 @@ func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int, func(
 //
 //export XDialStart
 func XDialStart(handle C.uint, fd C.int) *C.char {
-	return result(startHandle(uint32(handle), int(fd), startSession))
+	id := uint32(handle)
+	return result(startHandle(id, int(fd), func(core *libbox.Libbox, _ session, fd int, live func() bool) error {
+		registry.Lock()
+		r, link := runs[id], links[id]
+		registry.Unlock()
+		if r == nil {
+			return errors.New("VPN handle released")
+		}
+		r.fd = fd
+		return r.drive(core, link, live)
+	}))
 }
 
 //export XDialTraffic

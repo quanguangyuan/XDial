@@ -84,10 +84,10 @@ napi_value Traffic(napi_env env, napi_callback_info info) {
     return out;
 }
 
-// Prepare, start and release can block for seconds while the engine compiles,
+// Core transactions can block for seconds while the engine compiles,
 // starts or stops. Run them on a Node-API worker so the extension's ArkTS
 // thread keeps handling lifecycle callbacks such as onDestroy.
-enum class Kind { Prepare, Start, Release };
+enum class Kind { Prepare, Start, Release, Recover, Select };
 
 struct Task {
     napi_async_work work = nullptr;
@@ -95,6 +95,7 @@ struct Task {
     Kind kind = Kind::Prepare;
     uint32_t id = 0;
     int fd = 0;
+    int selection = 0;
     std::string request;
     bool failed = false;
     std::string error, result;
@@ -110,7 +111,16 @@ void Execute(napi_env, void *data) {
         task->failed = Take(XDialRelease(task->id), &task->error);
         return;
     }
+    if (task->kind == Kind::Select) {
+        task->failed = Take(XDialSelectScenario(task->id, task->selection), &task->error);
+        return;
+    }
     char *spec = nullptr;
+    if (task->kind == Kind::Recover) {
+        task->failed = Take(XDialRecover(task->id, &spec), &task->error);
+        Take(spec, &task->result);
+        return;
+    }
     task->failed = Take(XDialPrepare(task->id, task->request.data(), &spec), &task->error);
     Take(spec, &task->result);
 }
@@ -138,7 +148,7 @@ void Complete(napi_env env, napi_status status, void *data) {
         Settle(env, task->deferred, false, "core call cancelled");
     } else if (task->failed) {
         Settle(env, task->deferred, false, task->error);
-    } else if (task->kind != Kind::Prepare) {
+    } else if (task->kind != Kind::Prepare && task->kind != Kind::Recover) {
         napi_value done;
         napi_get_undefined(env, &done);
         napi_resolve_deferred(env, task->deferred, done);
@@ -187,6 +197,27 @@ napi_value Start(napi_env env, napi_callback_info info) {
     return Queue(env, std::move(task), "XDialStart");
 }
 
+napi_value Recover(napi_env env, napi_callback_info info) {
+    napi_value args[1];
+    auto task = std::make_unique<Task>();
+    if (!Arguments(env, info, 1, args, &task->id)) return Fail(env, "invalid core arguments");
+    task->kind = Kind::Recover;
+    return Queue(env, std::move(task), "XDialRecover");
+}
+
+napi_value SelectScenario(napi_env env, napi_callback_info info) {
+    napi_value args[2];
+    double index;
+    auto task = std::make_unique<Task>();
+    if (!Arguments(env, info, 2, args, &task->id)) return Fail(env, "invalid core arguments");
+    if (napi_get_value_double(env, args[1], &index) != napi_ok ||
+        !(index >= 1 && index <= INT32_MAX && index == std::floor(index)))
+        return Fail(env, "invalid scenario");
+    task->kind = Kind::Select;
+    task->selection = static_cast<int>(index);
+    return Queue(env, std::move(task), "XDialSelectScenario");
+}
+
 // Resolves once the core has stopped, so the caller may then destroy the TUN.
 napi_value Release(napi_env env, napi_callback_info info) {
     napi_value args[1];
@@ -218,6 +249,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"release", nullptr, Release, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"prepare", nullptr, Prepare, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"recover", nullptr, Recover, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"selectScenario", nullptr, SelectScenario, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"traffic", nullptr, Traffic, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"network", nullptr, Network, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
