@@ -30,6 +30,7 @@ const (
 	partSwitch
 	partCopy
 	partTrash
+	partRetest
 )
 
 type lineDraftCard struct {
@@ -249,12 +250,18 @@ func (s *settingsDialog) buildLineCards(rows []memberChoice) {
 		if !ok {
 			continue
 		}
-		if t := latencyLabel(row.id); t != "" {
-			if v.info != "" {
-				t = v.info + " · " + t
+		// The Mac row: 运行中, the exit address while connected, the
+		// latency and ↻.
+		if _, on := connectedLine(row.id); on {
+			v.running = true
+			if a := connectedAddress(row.id); a != "" {
+				v.info = a
 			}
-			v.info = t
 		}
+		v.latency = lineLatencyText(row.id)
+		v.latencyBad = latencyBad(v.latency)
+		_, viaEngine := engineTestable(row.id)
+		v.canRetest = tray.catalog.line(row.id).standalone || viaEngine
 		lc.cards[i] = v
 		names[v.name]++
 	}
@@ -871,6 +878,8 @@ func (s *settingsDialog) headerPart(i int, x int32) cardPart {
 		return partCopy
 	case v.showSwitch && in(lay.toggle):
 		return partSwitch
+	case !v.draft && in(lay.retest):
+		return partRetest
 	}
 	return partBody
 }
@@ -897,6 +906,10 @@ func (s *settingsDialog) cardAction(i int, part cardPart) {
 	case partTrash:
 		if v.canTrash {
 			s.trashLineCard(it)
+		}
+	case partRetest:
+		if v.canRetest && it.row >= 0 {
+			s.retestLineCard(s.rows[it.row])
 		}
 	}
 	if settingsWindow == s && !tray.quitting {
@@ -1257,8 +1270,24 @@ func (s *settingsDialog) paintLineHeader(dc uintptr, r paintRect, n int, v lineC
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
 	col := func(c [2]int32) paintRect { return paintRect{r.left + c[0], r.top, r.left + c[1], r.bottom} }
+	if v.running {
+		lay = lay.withStatus(u)
+		st := col(lay.status)
+		paintIconGlyph(dc, paintRect{st.left, st.top, st.left + int32(18*u+.5), st.bottom}, panelSuccess, '\ue930', u) // CompletedSolid
+		panelLabel(dc, paintRect{st.left + int32(20*u+.5), st.top, st.right, st.bottom}, panelSuccess, "运行中", 0, 11, 500, u)
+	}
 	panelLabel(dc, col(lay.name), ink, v.name, 0, 14, 500, u)
 	panelLabel(dc, col(lay.info), muted, v.info, 0, 12, 400, u)
+	if v.latency != "" {
+		lat := muted
+		if v.latencyBad {
+			lat = panelDanger
+		}
+		panelLabel(dc, col(lay.latency), lat, v.latency, 2, 12, 400, u)
+	}
+	if !v.draft {
+		paintIconGlyph(dc, col(lay.retest), dim(panelMuted, v.canRetest), '\ue72c', u) // Refresh
+	}
 	panelLabel(dc, col(lay.protocol), muted, v.protocol, 2, 12, 400, u)
 	panelLabel(dc, col(lay.source), muted, v.source, 2, 12, 400, u)
 	return 1
@@ -1295,4 +1324,17 @@ func (s *settingsDialog) measureItem(ptr uintptr) uintptr {
 	}
 	copyGatewayBytes.Call(ptr, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 	return 1
+}
+
+// retestLineCard is ↻ on one card: the standalone test, or a test through
+// the running connection for a line only it can reach.
+func (s *settingsDialog) retestLineCard(row memberChoice) {
+	if testThroughEngine([]memberChoice{row}) > 0 {
+		return
+	}
+	key := latencyControl{group: "settings-retest", line: row.id}
+	if _, _, running := latencyRunning(key); running {
+		return
+	}
+	toggleLatency(key, []memberChoice{row})
 }

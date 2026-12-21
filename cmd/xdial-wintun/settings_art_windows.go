@@ -24,7 +24,7 @@ func (s *settingsDialog) paintBackground(dc uintptr) uintptr {
 		var list paintRect
 		if user32Rect(s.ctrl(prefsRows), s.hwnd, &list) {
 			pad := (r.bottom - r.top) * 3 / 10
-			box := paintRect{list.left, r.top - pad, list.right, r.bottom + pad}
+			box := paintRect{list.left, r.top - pad, list.right - s.searchShift, r.bottom + pad}
 			edge := uint32(panelEdge)
 			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == s.ctrl(prefsSearch) {
 				edge = panelAccent
@@ -64,6 +64,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	}
 	if it.id == prefsClear {
 		return it.button(settingsCard, false, true)
+	}
+	if it.id == prefsLatencyList {
+		return s.paintLatencyButton(it)
 	}
 	if it.id != prefsNav && it.id != prefsRows {
 		switch it.id {
@@ -305,4 +308,27 @@ func searchProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	}
 	panelLabel(dc, r, panelMuted, hint, 0, 13, 400, float64(r.bottom)/23)
 	return result
+}
+
+// paintLatencyButton draws the borderless Mac 测当前列表: ↻ and the label.
+func (s *settingsDialog) paintLatencyButton(it settingsDrawItem) uintptr {
+	dc, r := it.dc, it.r
+	settingsFill(dc, r, settingsCanvas)
+	u := s.scale()
+	ink := uint32(panelAccent)
+	if it.state&4 != 0 { // ODS_DISABLED
+		ink = panelDisabled
+	}
+	if it.keyboardFocus() || it.state&1 != 0 {
+		panelRect(dc, r, panelPaper, panelHover, panelHoverEdge, 6*u, 1)
+	}
+	glyph := '\ue72c' // Refresh
+	label, _ := formText(s.ctrl(prefsLatencyList))
+	if _, _, running := latencyRunning(s.latencyKey(false)); running {
+		glyph = '\ue71a' // Stop
+	}
+	g := int32(20*u + .5)
+	paintIconGlyph(dc, paintRect{r.left + int32(4*u+.5), r.top, r.left + int32(4*u+.5) + g, r.bottom}, ink, glyph, u)
+	panelLabel(dc, paintRect{r.left + int32(6*u+.5) + g, r.top, r.right - int32(2*u+.5), r.bottom}, ink, label, 0, 12, 400, u)
+	return 1
 }

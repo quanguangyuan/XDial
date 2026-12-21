@@ -92,6 +92,9 @@ func settingsTemplate() []uint16 {
 	d.item(0x80, prefsManage, tab|11, 446, 10, 21, 16, "管理配置")
 	d.item(0x81, prefsSearch, tab|0x80, 136, 38, 310, 11, "")
 	d.item(0x80, prefsClear, tab|11, 447, 37, 15, 13, "清除")
+	// The Mac 测当前列表 beside the search on 线路 and 线路组; placed by
+	// placeLatencyButton, hidden elsewhere.
+	d.item(0x80, prefsLatencyList, tab|11, 0, 0, 0, 0, "测当前列表")
 	// Variable item heights let a 线路 card span several items. The
 	// expanded card's controls are children of the list, which clips them.
 	d.item(0x83, prefsRows, tab|0x161|0x200000|0x02000000, 116, 58, 352, 168, "")
@@ -108,7 +111,7 @@ func settingsTemplate() []uint16 {
 		{prefsLineLogin, "按线路连接…"}, {prefsSceneLogin, "按场景连接…"},
 		{prefsConnect, "线路账号…"}, {prefsSceneCheck, "检查网段…"},
 		{prefsQuick, ""}, {prefsMore, ""}, {prefsRelated, ""},
-		{prefsLatencyList, "测速当前列表"}, {prefsLatencyOne, "测速所选线路"},
+		{prefsLatencyOne, "测速所选线路"},
 		{prefsMappings, "场景规则映射…"}, {prefsAutomatic, "Wi-Fi 自动切换…"}, {prefsPlan, "分流预览…"},
 	} {
 		d.item(0x80, cmd.id, 0, 0, 0, 0, 0, cmd.label)
@@ -123,6 +126,7 @@ var settingsCallback = windows.NewCallback(settingsProc)
 
 type settingsDialog struct {
 	hwnd, headingFont    uintptr
+	searchShift          int32 // the search box gives this width to 测当前列表
 	page                 settingsPage
 	hoverRow, pressedRow int // one-based, zero when idle
 	rows                 []memberChoice
@@ -836,7 +840,7 @@ func (s *settingsDialog) actionMenu() {
 	}
 	switch id := ids[n]; id {
 	case prefsLatencyList:
-		toggleLatency(s.latencyKey(false), s.rows)
+		s.testCurrentList()
 	case prefsLatencyOne:
 		if sel, ok := s.selection(); ok {
 			toggleLatency(s.latencyKey(true), []memberChoice{sel.row})
@@ -861,22 +865,87 @@ func (s *settingsDialog) latencyKey(row bool) latencyControl {
 }
 
 func (s *settingsDialog) latencyButtons(row memberChoice, ok bool) {
+	s.placeLatencyButton()
 	if s.page != settingsLines && s.page != settingsGroups {
 		return
 	}
-	unit, single := "条", "测速所选线路"
+	single := "测速所选线路"
 	if s.page == settingsGroups {
-		unit, single = "组", "整组测速"
+		single = "整组测速"
 	}
+	// The Mac LineLatencyBatchButton: the count of testable lines, or 停止本次.
 	if d, t, running := latencyRunning(s.latencyKey(false)); running {
-		s.label(prefsLatencyList, latencyProgress(d, t))
+		s.label(prefsLatencyList, tr(fmt.Sprintf("停止本次（%d）", t-d), fmt.Sprintf("Stop This Run (%d)", t-d)))
+		s.enable(prefsLatencyList, true)
 	} else {
-		s.label(prefsLatencyList, tr(fmt.Sprintf("测速当前列表（%d %s）", len(s.rows), unit), fmt.Sprintf("Test Current List (%d)", len(s.rows))))
+		n := s.testableCount()
+		s.label(prefsLatencyList, tr(fmt.Sprintf("测当前列表（%d）", n), fmt.Sprintf("Test Current List (%d)", n)))
+		s.enable(prefsLatencyList, n > 0)
 	}
-	s.enable(prefsLatencyList, len(s.rows) > 0)
+	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsLatencyList), 0, 0)
 	if d, t, running := latencyRunning(s.latencyKey(true)); ok && running {
 		single = latencyProgress(d, t)
 	}
 	s.label(prefsLatencyOne, single)
 	s.enable(prefsLatencyOne, ok && row.id != "")
+}
+
+// testableCount counts the listed lines a test can reach now: standalone
+// candidates, plus lines only the running connection can test.
+func (s *settingsDialog) testableCount() int {
+	n := len(tray.catalog.latencyScope(s.rows).targets)
+	for _, row := range s.rows {
+		if tray.catalog.line(row.id).standalone {
+			continue
+		}
+		if _, ok := engineTestable(row.id); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// testCurrentList starts or stops the list test, like the Mac button.
+func (s *settingsDialog) testCurrentList() {
+	key := s.latencyKey(false)
+	if _, _, running := latencyRunning(key); running {
+		toggleLatency(key, s.rows)
+		return
+	}
+	engine := testThroughEngine(s.rows)
+	if len(tray.catalog.latencyScope(s.rows).targets) > 0 || engine == 0 {
+		toggleLatency(key, s.rows)
+	}
+}
+
+// placeLatencyButton puts 测当前列表 at the right end of the search row on
+// 线路 and 线路组 and shortens the search box to make room.
+func (s *settingsDialog) placeLatencyButton() {
+	button := s.ctrl(prefsLatencyList)
+	show := s.general == generalNone && (s.page == settingsLines || s.page == settingsGroups)
+	search := paintRect{136, 38, 136 + 310, 38 + 11}
+	clearBox := paintRect{447, 37, 447 + 15, 37 + 13}
+	mapDialog := user32.NewProc("MapDialogRect")
+	mapDialog.Call(s.hwnd, uintptr(unsafe.Pointer(&search)))
+	mapDialog.Call(s.hwnd, uintptr(unsafe.Pointer(&clearBox)))
+	var list paintRect
+	if !user32Rect(s.ctrl(prefsRows), s.hwnd, &list) {
+		return
+	}
+	shift := int32(0)
+	if show {
+		u := s.scale()
+		w := int32(150*u + .5)
+		pad := (search.bottom - search.top) * 3 / 10
+		user32.NewProc("SetWindowPos").Call(button, 0, uintptr(list.right-w), uintptr(search.top-pad), uintptr(w), uintptr(search.bottom-search.top+2*pad), 0x54)
+		shift = w + int32(8*u+.5)
+	} else {
+		user32.NewProc("ShowWindow").Call(button, 0)
+	}
+	user32.NewProc("SetWindowPos").Call(s.ctrl(prefsSearch), 0, uintptr(search.left), uintptr(search.top), uintptr(search.right-search.left-shift), uintptr(search.bottom-search.top), 0x14)
+	user32.NewProc("SetWindowPos").Call(s.ctrl(prefsClear), 0, uintptr(clearBox.left-shift), uintptr(clearBox.top), 0, 0, 0x15)
+	if shift != s.searchShift {
+		s.searchShift = shift
+		user32.NewProc("InvalidateRect").Call(s.hwnd, 0, 1)
+	}
 }

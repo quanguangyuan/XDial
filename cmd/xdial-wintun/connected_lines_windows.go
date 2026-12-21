@@ -78,12 +78,19 @@ func probeLineNet(l shownLine, address, latency bool, target string) {
 
 func drainLineNet() {
 	lineNetReady()
+	changed := false
+	defer func() {
+		if changed {
+			refreshLatencyViews()
+		}
+	}()
 	for {
 		select {
 		case d := <-lineNet.done:
 			if d.gen != lineNet.gen {
 				continue
 			}
+			changed = true
 			delete(lineNet.busy, d.id)
 			if d.addrDone {
 				lineNet.addr[d.id] = d.addr
@@ -227,4 +234,73 @@ func retestLine(id string) {
 		}
 	}
 	pollLatency()
+}
+
+// connectedLine returns the overview entry of a line the connection uses.
+func connectedLine(id string) (shownLine, bool) {
+	if tray.phase != trayOnline || latencyCache.revision != tray.catalog.revision {
+		return shownLine{}, false
+	}
+	for _, l := range latencyCache.shown {
+		if l.id == id {
+			return l, true
+		}
+	}
+	return shownLine{}, false
+}
+
+// lineLatencyText is the latency label of one line for the settings cards:
+// the standalone test result, else the result through the running engine.
+func lineLatencyText(id string) string {
+	if t := latencyLabel(id); t != "" {
+		return t
+	}
+	if _, ok := connectedLine(id); !ok || lineNet.ms == nil {
+		return ""
+	}
+	if lineNet.busy[id] {
+		return "测速中…"
+	}
+	switch ms, known := lineNet.ms[id]; {
+	case !known:
+		return ""
+	case ms > 0:
+		return fmt.Sprintf("%d ms", ms)
+	}
+	return "失败"
+}
+
+// connectedAddress is the public exit address the running engine reported.
+func connectedAddress(id string) string {
+	if _, ok := connectedLine(id); !ok || lineNet.addr == nil {
+		return ""
+	}
+	return lineNet.addr[id]
+}
+
+// engineTestable reports a line only the running connection can test.
+func engineTestable(id string) (shownLine, bool) {
+	l, ok := connectedLine(id)
+	return l, ok && l.tag != "" && packetEngine.Load() != nil
+}
+
+// testThroughEngine tests the listed lines that the standalone probe cannot
+// reach, through the running connection. It returns how many started.
+func testThroughEngine(rows []memberChoice) int {
+	_, urls, _, _ := latencyLines()
+	n := 0
+	for _, row := range rows {
+		c := tray.catalog.line(row.id)
+		if c.id == "" || c.standalone {
+			continue
+		}
+		if l, ok := engineTestable(row.id); ok && !lineNet.busy[row.id] {
+			probeLineNet(l, lineNet.addrFailed[row.id] || lineNet.addr[row.id] == "", true, urls[row.id])
+			n++
+		}
+	}
+	if n > 0 {
+		refreshLatencyViews()
+	}
+	return n
 }

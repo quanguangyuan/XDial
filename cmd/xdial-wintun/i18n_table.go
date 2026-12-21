@@ -151,6 +151,8 @@ var enText = map[string]string{
 	"重命名…":       "Rename…",
 	"从文件更新…":     "Update from File…",
 	"查看线路和规则…":   "View Lines and Rules…",
+	"运行中":        "Running",
+	"测当前列表":      "Test Current List",
 	"部分线路测速连续失败": "Latency tests keep failing on some lines",
 	"所有使用中的线路测速连续失败": "Latency tests keep failing on all active lines",
 	"重新测速":    "Retest",
