@@ -28,6 +28,10 @@ func packetRequest(sel systemSelection) string {
 	return fmt.Sprintf("%s%x:%s", packetMarker, sel.revision, sel.server)
 }
 func packetServer(slot, body string) (string, error) {
+	body, _, err := splitPacketShare(body)
+	if err != nil {
+		return "", errChanged
+	}
 	digest, host, ok := strings.Cut(strings.TrimPrefix(body, packetMarker), ":")
 	if !ok || !validSlot(slot) || !validSlot(digest) || !validVPNServer(host) {
 		return "", errChanged
@@ -157,10 +161,13 @@ func validatePacket(raw string) error {
 	return nil
 }
 
+// reviewedPacket also accepts the optional local SOCKS5 port the tray
+// reviewed with the request; the worker reads it with splitPacketShare.
 func reviewedPacket(lib, slot, payload string) (string, error) {
 	c, err := projectLibrary(lib)
 	sel := c.systemSelection(false)
-	if err != nil || slot != accountSlot(editionName(), sel) || payload != packetRequest(sel) {
+	base, _, shareErr := splitPacketShare(payload)
+	if err != nil || shareErr != nil || slot != accountSlot(editionName(), sel) || base != packetRequest(sel) {
 		return "", errChanged
 	}
 	return packetProfile(lib, sel)

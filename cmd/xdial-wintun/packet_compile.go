@@ -23,6 +23,10 @@ const packetCompiler = true
 // worker cancels ctx and any download in progress.
 var packetFetch func(string, int64) ([]byte, error)
 
+// packetShare is the reviewed local SOCKS5 port of this worker's dial, or 0.
+// Only the home worker sets it, after the request passed review.
+var packetShare int
+
 func downloadPacketRules(ctx context.Context) {
 	dial := (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	var mu sync.Mutex
@@ -54,6 +58,11 @@ func compilePacket(raw, dir, name string, dns []string, mtu int, resources map[s
 	generated, e := libbox.CompileWintunPacket(raw, dir, name, mtu, dns, data, packetFetch)
 	if e != nil {
 		return "", errPacketRules
+	}
+	if packetShare != 0 {
+		if generated, e = shareSOCKS(generated, packetShare); e != nil {
+			return "", errPacketRules
+		}
 	}
 	return generated, nil
 }

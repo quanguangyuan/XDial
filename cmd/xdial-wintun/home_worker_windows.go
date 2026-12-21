@@ -52,6 +52,9 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		downloadPacketRules(ctx)
 	}
 	raw, err := workerPacket(slot, payload)
+	if err == nil {
+		packetShare = workerShare(payload)
+	}
 	if err != nil || s.stopped() {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
@@ -161,6 +164,24 @@ func workerPacket(slot, payload string) (string, error) {
 		return "", errPacketRules
 	}
 	return raw, nil
+}
+
+// workerShare returns the reviewed SOCKS5 port when it is free. The worker
+// runs as the desktop user (elevated only in the portable build) and owns
+// the listener; the service never opens a socket for it. A port that is
+// already taken is skipped so the connection itself still starts, as a
+// failed optional listener does on the Mac. The panel reports it.
+func workerShare(payload string) int {
+	_, port, err := splitPacketShare(payload)
+	if err != nil || port == 0 {
+		return 0
+	}
+	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return 0
+	}
+	l.Close()
+	return port
 }
 
 func sampleHome(now time.Time) {

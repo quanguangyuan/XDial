@@ -101,7 +101,10 @@ func dialHome(auto bool) error {
 	if err != nil {
 		return skip("场景规则无法加载", func() { showError(err) })
 	}
-	payload := packetRequest(sel)
+	// Local SOCKS5 sharing is part of the reviewed request, so a running
+	// session never picks up a later change of the switch or port.
+	share := loadStartup().sharePort()
+	payload := packetShareRequest(sel, share)
 	internet := true
 	scopeText := "按当前场景的域名、IP 和随包规则分流，默认走直连。"
 	if employeeProfile == "" {
@@ -111,6 +114,9 @@ func dialHome(auto bool) error {
 		scopeText = strings.Replace(scopeText, "默认走直连", "默认走 VPN", 1)
 	}
 	scopeText += "接管网关允许的 IPv4 和本机 IPv6。已有本地路由和范围外流量沿用系统网络。"
+	if share != 0 {
+		scopeText += fmt.Sprintf("同时开放本机 SOCKS5 127.0.0.1:%d，仅本机程序可用。", share)
+	}
 	tray.menu = true
 	defer func() { tray.menu = false }()
 	managed := installedHome()
@@ -155,7 +161,7 @@ func dialHome(auto bool) error {
 	home.lastSample = time.Time{}
 	home.expanded = false
 	home.details = false
-	home.facts = tray.catalog.connectionFacts(sel, 0)
+	home.facts = tray.catalog.connectionFacts(sel, share)
 	layoutPanel()
 	refreshTray()
 	key := systemSignalID(id, payload)
