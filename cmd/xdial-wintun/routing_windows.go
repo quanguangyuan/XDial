@@ -13,7 +13,7 @@ func routingMenu(groups bool) {
 	defer func() { tray.menu = false; refreshTray() }()
 	c := tray.catalog
 	hint := "仅保存配置 · 按网段连接仅支持普通 IPv4 网段，不测速"
-	if !tray.canStart() {
+	if !tray.canEdit() {
 		hint = "连接期间只读 · 按网段连接仅支持普通 IPv4 网段，不测速"
 	} else if previewOnly() {
 		hint = "临时示例 · 退出即丢弃，不执行分流或测速"
@@ -53,7 +53,7 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 	current := func() bool {
 		return !tray.quitting && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
-	locked := !tray.canStart()
+	locked := !tray.canEdit()
 	fixed := locked || g.followed
 	choices := c.memberChoices(g)
 	autoTitle := "自动选择…"
@@ -245,12 +245,12 @@ func browseGroup(c catalog, g groupRow, focus int, pick func([]menuItem) int, co
 				return
 			}
 		}
-		if !current() || !tray.canStart() {
+		if !current() || !tray.canEdit() {
 			return
 		}
 		if e.op == "chooseMember" {
 			edit, body, ok := c.groupOutletDraft(e.id, e.lineID)
-			if !ok || !confirmOutlet(body) || !current() || !tray.canStart() {
+			if !ok || !confirmOutlet(body) || !current() || !tray.canEdit() {
 				return
 			}
 			e = edit
@@ -443,7 +443,7 @@ func mappingMenu(c catalog, sc sceneRow) {
 
 func mappingStep(c catalog, sc sceneRow, focus int) (next lineUse) {
 	m := c.mappings[sc.id]
-	locked := m.remote || !tray.canStart()
+	locked := m.remote || !tray.canEdit()
 	fixed := locked || m.interleaved
 	scene := c.sceneLabel(sc)
 	title := scene + " · 默认出口 · " + c.line(sc.defaultID).label()

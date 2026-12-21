@@ -15,7 +15,13 @@ const packetMarker = "+scene:"
 
 // errPacketScene names what the packet engine still cannot route. The legacy
 // single-target mode keeps errSceneUnsupported.
-var errPacketScene = errors.New("当前场景用到了 Windows 版暂不支持的线路或规则（Tailscale、跳过证书验证的线路或应用规则）。请在设置里调整场景后再连接。")
+var errPacketScene = errors.New("当前场景用到了 Windows 版暂不支持的线路或规则（跳过证书验证的线路或应用规则）。请在设置里调整场景后再连接。")
+
+// errPacketTailscale names the Tailscale gap precisely. The engine already
+// links the sing-box endpoint, but Windows has no setup session for the
+// browser login, the shared generator accepts only a slash-rooted state
+// directory and every Windows session still rides an AnyConnect login.
+var errPacketTailscale = errors.New("当前场景使用了 Tailscale 线路。Windows 版暂不支持 Tailscale 登录和接入，使用它的场景无法连接。请在设置里把场景的默认线路和规则映射改用其他线路后再连接。")
 
 var errPacketRules = func() error {
 	if employeeProfile == "" {
@@ -67,6 +73,13 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 	if !proxy {
 		lines[sel.line] = true
 	}
+	tailscale := false
+	refused := func() error {
+		if tailscale {
+			return errPacketTailscale
+		}
+		return errPacketScene
+	}
 	var allowed func(id string, depth int) bool
 	allowed = func(id string, depth int) bool {
 		if id == "direct" || (!proxy && id == sel.line) {
@@ -90,15 +103,19 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 			return len(l.GroupMembers) > 0
 		}
 		lines[id] = true
-		return editableEndpoint(l.Type) && l.Type != config.LineTypeTailscale && !l.AllowInsecure && config.LineHasUsableOutbound(l)
+		if l.Type == config.LineTypeTailscale {
+			tailscale = true
+			return false
+		}
+		return editableEndpoint(l.Type) && !l.AllowInsecure && config.LineHasUsableOutbound(l)
 	}
 	if !allowed(sc.DefaultLineID, 0) {
-		return "", errPacketScene
+		return "", refused()
 	}
 	rules := map[string]bool{}
 	for _, b := range sc.Bindings {
 		if !allowed(b.LineID, 0) || b.SubscriptionID != "" {
-			return "", errPacketScene
+			return "", refused()
 		}
 		rules[b.RuleSetID] = true
 	}

@@ -200,7 +200,11 @@ func TestProxySceneKinds(t *testing.T) {
 		if sel.scene == "" {
 			t.Fatal(name, "lost the proxy-only selection")
 		}
-		if _, err = packetProfile(lib, sel); err != errPacketScene {
+		want := errPacketScene
+		if name == "tailscale" {
+			want = errPacketTailscale
+		}
+		if _, err = packetProfile(lib, sel); err != want {
 			t.Fatal(name, "accepted", err)
 		}
 	}

@@ -6,7 +6,7 @@ import "errors"
 func resourceForm(e catalogEdit, title, hint string, fields []formField, read func(*catalogEdit, []formField) bool, form func(uintptr, string, string, []formField) bool, save func(catalogEdit) error, report func(error)) {
 	c, dir, phase := tray.catalog, tray.options.dir, tray.phase
 	current := func() bool {
-		return !tray.quitting && (!tray.previewLocked || dir == "") && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && (!tray.previewLocked || dir == "") && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	var choices []memberChoice
 	if e.id == "" {

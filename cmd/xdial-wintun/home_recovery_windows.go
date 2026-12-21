@@ -131,6 +131,9 @@ func launchWaiting() bool {
 }
 
 func pollRecovery() {
+	if pollLiveRedial() {
+		return
+	}
 	if !recoveryEnabled() || tray.homeSession || tray.menu || tray.quitting || loginWindow != nil || settingsWindow != nil || formDraft != nil {
 		return
 	}

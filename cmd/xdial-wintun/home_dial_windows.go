@@ -204,6 +204,7 @@ func dialHome(auto bool) error {
 		return e
 	}
 	tray.diagnostic.record(workerStarted, time.Now())
+	live.start(raw, sel)
 	if tray.quitting {
 		stopTray()
 	}
@@ -234,6 +235,7 @@ func pollHome() {
 		}
 		s.close()
 		tray.homeSession = false
+		live.end()
 		switch {
 		case e != nil || cleaned != windows.WAIT_OBJECT_0:
 			tray.diagnostic.finish(exitCleanup, time.Now())
@@ -275,6 +277,8 @@ func pollHome() {
 			recoveryOnline()
 		}
 		tray.ready(time.Now())
+		// The worker reads the library before it reports ready.
+		tray.live = tray.phase == trayOnline
 		if on, e := windows.WaitForSingleObject(s.checking, 0); e == nil {
 			home.routed = on == windows.WAIT_OBJECT_0
 		}

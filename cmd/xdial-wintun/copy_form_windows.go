@@ -7,7 +7,7 @@ import "errors"
 func showCopyForm(c catalog, change catalogEdit, title, hint string, duplicate error, form func(uintptr, string, string, []formField, string) bool, save func(catalogEdit) error, report func(error)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && c.revision == tray.catalog.revision && dir == tray.options.dir
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && c.revision == tray.catalog.revision && dir == tray.options.dir
 	}
 	fields := []formField{{Label: "副本名称", Value: change.name}}
 	var targets []memberChoice

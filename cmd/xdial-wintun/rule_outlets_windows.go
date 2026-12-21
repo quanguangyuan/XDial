@@ -20,7 +20,7 @@ func changeRuleOutlets(c catalog, r ruleRow, menu func([]menuItem) int, search f
 func changeMappingOutlets(c catalog, r ruleRow, source memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	var uses []lineUse
 	first := formField{Label: "规则", Value: r.label, ReadOnly: true}
@@ -72,7 +72,7 @@ func changeMappingOutlets(c catalog, r ruleRow, source memberChoice, menu func([
 func changeSceneDefaults(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	if !current() || !c.line(target.id).canStartScene() {
 		return
