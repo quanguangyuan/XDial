@@ -89,7 +89,7 @@ func (s *settingsDialog) paintGeneralRow(dc uintptr, r paintRect, v settingsSumm
 		box := paintRect{r.left + int32(14*u), r.top + int32(10*u), r.right - int32(14*u), r.bottom - int32(4*u)}
 		gdi.NewProc("SetBkMode").Call(dc, 1)
 		gdi.NewProc("SetTextColor").Call(dc, colorRef(panelMuted))
-		user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(v.name))), ^uintptr(0), uintptr(unsafe.Pointer(&box)), 0x2810) // WORDBREAK|NOPREFIX|EDITCONTROL
+		user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(uiText(v.name)))), ^uintptr(0), uintptr(unsafe.Pointer(&box)), 0x2810) // WORDBREAK|NOPREFIX|EDITCONTROL
 		return 1
 	}
 	r.top += h / 16

@@ -211,7 +211,7 @@ func (s surface) cardSegment(radius, stroke float64, fill, edge uint32, top, bot
 
 // toggleArt paints a compact 36×20 switch with its left edge at x.
 func (s *surface) toggleArt(x, cy, u float64, on, enabled bool, fill uint32) {
-	track := uint32(panelSwitchOff)
+	track := panelSwitchOff
 	if on {
 		track = panelAccent
 	}
@@ -223,9 +223,11 @@ func (s *surface) toggleArt(x, cy, u float64, on, enabled bool, fill uint32) {
 	if on {
 		knob += 16 * u
 	}
-	s.circle(knob, cy, 8*u, 0xffffff)
+	s.circle(knob, cy, 8*u, knobColor(on))
 }
 
+// accountMark is the app mark on its own dark tile, so it keeps the light
+// palette's slate accent in both appearances.
 func (s surface) accountMark() {
 	size := float64(min(s.w, s.h))
 	s.scale = size / 40
@@ -233,21 +235,21 @@ func (s surface) accountMark() {
 	s.oy = (size - float64(s.h)) / (2 * s.scale)
 	s.round(0, 0, 40, 40, 11, func(x, y float64) uint32 { return headerSurface((x + y) / 80) })
 	s.circle(20, 20, 13, 0xc5d9d9)
-	s.circle(20, 20, 11.7, panelAccent)
+	s.circle(20, 20, 11.7, lightPalette.Accent)
 	for i := 0; i < 6; i++ {
 		x, y := holePoint(i, 0)
 		s.circle(20+(x-264)*.215, 20+(y-129)*.215, 1.95, 0xffffff)
 	}
 	s.circle(20, 20, 3.7, 0xffffff)
-	s.circle(20, 20, 2.4, panelAccent)
+	s.circle(20, 20, 2.4, lightPalette.Accent)
 	s.line(26, 26, 28, 28, 2.4, 0xffffff)
 }
 
 func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, hover bool, u float64) {
-	fill, edge, stroke := uint32(0xffffff), uint32(panelEdge), 1.
+	fill, edge, stroke := panelCard, panelEdge, 1.
 	if hover {
-		fill = 0xf2f6f7
-		edge = 0xc5d3d8
+		fill = panelHover
+		edge = panelHoverEdge
 	}
 	if selected {
 		fill = panelSelection
@@ -262,7 +264,7 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		s.panelBox(9*u, stroke, fill, edge)
 	}
 	symbol := prefsSymbol(page)
-	tint := uint32(panelAccent)
+	tint := panelAccent
 	if page == settingsLines {
 		if v.detail == "直连" {
 			symbol = symbolDirect
@@ -274,9 +276,9 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 	if page == settingsScenes && v.active {
 		symbol = symbolCheck
 	}
-	chip := uint32(panelChip)
+	chip := panelChip
 	if selected {
-		chip = 0xffffff
+		chip = panelCard
 	}
 	y := float64(s.h) / 2
 	if !v.plain {
@@ -286,7 +288,7 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 	if v.canToggle {
 		h := float64(s.h)
 		w := float64(s.w)
-		track := uint32(panelSwitchOff)
+		track := panelSwitchOff
 		if v.active {
 			track = panelAccent
 		}
@@ -299,7 +301,7 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		if v.active {
 			knob += 16 * u
 		}
-		s.circle(knob, h/2, 8*u, 0xffffff)
+		s.circle(knob, h/2, 8*u, knobColor(v.active))
 	} else if !v.plain || v.action {
 		s.symbol(symbolNext, float64(s.w)-26*u, y-7*u, 14*u, panelMuted, fill)
 	}

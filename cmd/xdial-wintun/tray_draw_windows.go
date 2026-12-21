@@ -31,6 +31,7 @@ func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string)
 	if label == "" {
 		return
 	}
+	label = uiText(label)
 	height := int(math.Round(float64(size) * s.scale))
 	family := "Microsoft YaHei UI"
 	key := [3]int{height, weight, 0}
@@ -38,13 +39,13 @@ func (s *surface) text(x, y, w, h, size, weight int, color uint32, label string)
 		family = "Consolas"
 		key[2] = 1
 	}
-	face := cachedFace(key, family)
+	v := func(a float64) int32 { return int32(math.Round(a * s.scale)) }
+	r := paintRect{v(float64(x) - s.ox), v(float64(y) - s.oy), v(float64(x+w) - s.ox), v(float64(y+h) - s.oy)}
+	face := fitFace(s.dc, key, family, label, r.right-r.left)
 	old, _, _ := gdi.NewProc("SelectObject").Call(s.dc, face)
 	defer gdi.NewProc("SelectObject").Call(s.dc, old)
 	gdi.NewProc("SetBkMode").Call(s.dc, 1)
 	gdi.NewProc("SetTextColor").Call(s.dc, uintptr((color&255)<<16|color&0xff00|color>>16))
-	v := func(a float64) int32 { return int32(math.Round(a * s.scale)) }
-	r := paintRect{v(float64(x) - s.ox), v(float64(y) - s.oy), v(float64(x+w) - s.ox), v(float64(y+h) - s.oy)}
 	p, err := windows.UTF16PtrFromString(label)
 	if err == nil {
 		user32.NewProc("DrawTextW").Call(s.dc, uintptr(unsafe.Pointer(p)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x20|4|0x800|0x8000)

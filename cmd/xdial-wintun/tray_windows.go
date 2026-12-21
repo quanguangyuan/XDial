@@ -87,6 +87,7 @@ func trayNotification() notifyIcon {
 	if online {
 		n.Icon = windows.Handle(tray.onlineIcon)
 	}
+	status = uiText(status)
 	text := "XDial " + panelVersion() + " · " + status
 	if online && !loadStartup().HideTraffic {
 		down, up := tray.traffic.rates(time.Now())
@@ -303,7 +304,7 @@ func quitMenu() {
 		return
 	}
 	defer user32.NewProc("DestroyMenu").Call(menu)
-	user32.NewProc("AppendMenuW").Call(menu, 0, 5, uintptr(unsafe.Pointer(wide("退出 XDial"))))
+	user32.NewProc("AppendMenuW").Call(menu, 0, 5, uintptr(unsafe.Pointer(wide(uiText("退出 XDial")))))
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
 	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
@@ -325,7 +326,7 @@ func trayMenu() {
 	}
 	defer user32.NewProc("DestroyMenu").Call(menu)
 	add := func(n uintptr, label string) {
-		user32.NewProc("AppendMenuW").Call(menu, 0, n, uintptr(unsafe.Pointer(wide(label))))
+		user32.NewProc("AppendMenuW").Call(menu, 0, n, uintptr(unsafe.Pointer(wide(uiText(label)))))
 	}
 	add(1, "打开 XDial")
 	if previewOnly() {
@@ -409,6 +410,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		return 0
 	case 0x14:
 		return 1
+	case 0x1a: // WM_SETTINGCHANGE: the Windows app mode can change at any time.
+		themeSettingChanged(l)
+		return 0
 	case 0x218: // WM_POWERBROADCAST: automatic or user-initiated resume.
 		if w == 18 || w == 7 {
 			recoveryResume()
@@ -614,6 +618,7 @@ func runTray(o trayOptions, selfCheck bool) error {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	defer startUITheme()()
 	// Self-check never enters the message loop or registers a tray icon.
 	// Keep its hidden window independent of an existing interactive instance.
 	mutex := "Local\\XDialWintunTray-v1"

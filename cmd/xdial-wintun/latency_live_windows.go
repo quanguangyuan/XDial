@@ -173,9 +173,10 @@ func alertText(failing []string) string {
 	case 0:
 		return ""
 	case 1:
-		return "「" + tray.catalog.line(failing[0]).name + "」连续测速失败"
+		name := tray.catalog.line(failing[0]).name
+		return tr("「"+name+"」连续测速失败", "Latency tests keep failing on “"+name+"”")
 	}
-	return fmt.Sprintf("%d 条线路连续测速失败", len(failing))
+	return tr(fmt.Sprintf("%d 条线路连续测速失败", len(failing)), fmt.Sprintf("Latency tests keep failing on %d lines", len(failing)))
 }
 
 // refreshLatencyViews repaints line cards without rebuilding the list, so an

@@ -57,6 +57,10 @@ func generalAct(r generalRow) {
 		prefs.HideTraffic = r.on
 		save()
 		refreshTray()
+	case keyAppearance:
+		chooseAppearance()
+	case keyLanguage:
+		chooseLanguage()
 	case keyIngress:
 		pickForWindow(dialogOwner(), []menuItem{{title: "接管系统", checked: true}, {title: "仅 SOCKS5（Windows 版暂未提供）", disabled: true}})
 	case keyLocation:
@@ -64,7 +68,8 @@ func generalAct(r generalRow) {
 	case keyInstall:
 		showInstallStatus()
 	case keyUninstall:
-		if message("卸载 XDial", "将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" … 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件，保留配置库和已保存的账号。", 0x124) {
+		if message("卸载 XDial", tr("将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" … 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件，保留配置库和已保存的账号。",
+			"Windows Installed apps will open. Find “XDial "+editionName()+" … 网卡服务版” in the list and choose Uninstall; Windows asks for administrator approval.\n\nUninstalling removes the adapter service and program files and keeps the configuration library and saved accounts."), 0x124) {
 			shell32.NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide("ms-settings:appsfeatures"))), 0, 0, 1)
 		}
 	}
@@ -98,8 +103,8 @@ func notifyUser(on bool, title, body string) {
 	n := trayNotification()
 	n.Flags |= 0x10 // NIF_INFO
 	n.InfoFlags = 1 // NIIF_INFO
-	t, _ := windows.UTF16FromString(title)
-	b, _ := windows.UTF16FromString(body)
+	t, _ := windows.UTF16FromString(uiText(title))
+	b, _ := windows.UTF16FromString(uiText(body))
 	copy(n.InfoTitle[:len(n.InfoTitle)-1], t)
 	copy(n.Info[:len(n.Info)-1], b)
 	shell32.NewProc("Shell_NotifyIconW").Call(1, uintptr(unsafe.Pointer(&n)))

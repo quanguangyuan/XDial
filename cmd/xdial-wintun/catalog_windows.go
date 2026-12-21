@@ -31,7 +31,7 @@ func message(title, body string, flags uintptr) bool {
 	return messageResult(title, body, flags) == 6
 }
 func messageResult(title, body string, flags uintptr) uintptr {
-	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(body))), uintptr(unsafe.Pointer(wide(title))), flags)
+	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(uiText(body)))), uintptr(unsafe.Pointer(wide(uiText(title)))), flags)
 	return r
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
@@ -110,7 +110,7 @@ func createTrayMenu(items []menuItem) uintptr {
 		if item.title == "" {
 			flags |= 0x800
 		}
-		caption := wide(strings.ReplaceAll(item.title, "&", "&&"))
+		caption := wide(strings.ReplaceAll(uiText(item.title), "&", "&&"))
 		if ok, _, _ := user32.NewProc("AppendMenuW").Call(m, flags, uintptr(i+1), uintptr(unsafe.Pointer(caption))); ok == 0 {
 			user32.NewProc("DestroyMenu").Call(m)
 			return 0

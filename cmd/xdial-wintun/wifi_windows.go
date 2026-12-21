@@ -234,14 +234,14 @@ func processWifi(r wifiReading) {
 			return
 		}
 		if name := sceneTitle(result.ID); name != "" {
-			notifyUser(loadStartup().NotifyScenario, "场景已切换", "已自动切换到「"+name+"」")
+			notifyUser(loadStartup().NotifyScenario, "场景已切换", tr("已自动切换到「"+name+"」", "Switched automatically to “"+name+"”"))
 		}
 	}
 	wifi.status = "已匹配 Wi-Fi"
 	if result.Reason == "country" {
 		wifi.status = "按直连出口地区选择 · " + r.country
 		if r.denied {
-			wifi.status = "按地区 " + r.country + " · 未读到 Wi-Fi"
+			wifi.status = tr("按地区 "+r.country+" · 未读到 Wi-Fi", "Region "+r.country+" · No Wi-Fi read")
 		}
 	}
 }

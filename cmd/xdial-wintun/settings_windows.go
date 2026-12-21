@@ -207,6 +207,7 @@ func (s *settingsDialog) addString(id uintptr, text string) int {
 	return int(int32(r))
 }
 func (s *settingsDialog) label(id uintptr, text string) {
+	text = captionText(s.ctrl(id), text)
 	user32.NewProc("SetDlgItemTextW").Call(s.hwnd, id, uintptr(unsafe.Pointer(wide(text))))
 }
 func (s *settingsDialog) enable(id uintptr, on bool) {
@@ -273,12 +274,12 @@ func (s *settingsDialog) buttons() {
 		line, found := tray.catalog.settingsSceneVPN(sel.row)
 		label := "定位 VPN 线路"
 		if found {
-			label = fmt.Sprintf("定位 F3 #%d", line.ordinal)
+			label = tr(fmt.Sprintf("定位 F3 #%d", line.ordinal), fmt.Sprintf("Locate F3 #%d", line.ordinal))
 		}
 		s.label(prefsLocateVPN, label)
 		s.enable(prefsLocateVPN, ok && found)
 	} else if s.page == settingsLines && s.visit != nil {
-		s.label(prefsLocateVPN, fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal))
+		s.label(prefsLocateVPN, tr(fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal), fmt.Sprintf("Back to F2 #%d", s.visit.sceneOrdinal)))
 		s.enable(prefsLocateVPN, true)
 	}
 
@@ -429,17 +430,14 @@ func (s *settingsDialog) refresh() {
 	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
-	count := fmt.Sprintf("共 %d 项", len(all))
+	count := tr(fmt.Sprintf("共 %d 项", len(all)), fmt.Sprintf("%d items", len(all)))
 	if len(rows) != len(all) {
-		count = fmt.Sprintf("%d / %d 项", len(rows), len(all))
+		count = tr(fmt.Sprintf("%d / %d 项", len(rows), len(all)), fmt.Sprintf("%d / %d items", len(rows), len(all)))
 	}
 	if hint != "" {
 		count = hint
 	} else if len(rows) == 0 {
-		count = "没有匹配的" + p.title
-		if len(all) == 0 {
-			count = "暂无" + p.title
-		}
+		count = emptyListLabel(p.title, len(all) == 0)
 	}
 	s.label(prefsCount, count)
 	s.buttons()
@@ -472,7 +470,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 			return settingsBrush(w, settingsCanvas)
 		case 0x133:
-			return settingsBrush(w, 0xffffff)
+			return editColors(w, settingsInk)
 		}
 	}
 	if s == nil || s.busy {
@@ -883,13 +881,13 @@ func (s *settingsDialog) latencyButtons(row memberChoice, ok bool) {
 		unit, single = "组", "整组测速"
 	}
 	if d, t, running := latencyRunning(s.latencyKey(false)); running {
-		s.label(prefsLatencyList, fmt.Sprintf("停止测速 · 已完成 %d/%d", d, t))
+		s.label(prefsLatencyList, latencyProgress(d, t))
 	} else {
-		s.label(prefsLatencyList, fmt.Sprintf("测速当前列表（%d %s）", len(s.rows), unit))
+		s.label(prefsLatencyList, tr(fmt.Sprintf("测速当前列表（%d %s）", len(s.rows), unit), fmt.Sprintf("Test Current List (%d)", len(s.rows))))
 	}
 	s.enable(prefsLatencyList, len(s.rows) > 0)
 	if d, t, running := latencyRunning(s.latencyKey(true)); ok && running {
-		single = fmt.Sprintf("停止测速 · 已完成 %d/%d", d, t)
+		single = latencyProgress(d, t)
 	}
 	s.label(prefsLatencyOne, single)
 	s.enable(prefsLatencyOne, ok && row.id != "")

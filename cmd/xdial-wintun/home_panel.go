@@ -49,14 +49,15 @@ func (c catalog) homeSummary(sc sceneRow) string {
 	if final == "" {
 		final = "默认线路"
 	}
+	final = uiText(final)
 	if len(names) == 0 {
-		return "其他流量走" + final
+		return tr("其他流量走"+final, "Other traffic: "+final)
 	}
-	label := strings.Join(names[:min(2, len(names))], "、")
+	label := strings.Join(names[:min(2, len(names))], tr("、", ", "))
 	if len(names) > 2 {
-		label += fmt.Sprintf("等 %d 项", len(names))
+		label += tr(fmt.Sprintf("等 %d 项", len(names)), fmt.Sprintf(" and %d more", len(names)-2))
 	}
-	return label + "，其余走" + final
+	return label + tr("，其余走"+final, "; others: "+final)
 }
 func (p homePanel) reach(phase trayPhase) string {
 	if phase != trayOnline {
@@ -80,9 +81,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	// Reuse the dial and toolbar geometry, replace the old three-row body.
 	base := s.panel(v.phase, title, hint, "", "", nil, now)
 	labels := []panelText{base[0]}
-	const ink = panelInk
-	const soft = panelMuted
-	const accent = panelAccent
+	ink, soft, accent := panelInk, panelMuted, panelAccent
 	text := func(x, y, w, h, size, weight int, color uint32, t string) {
 		labels = append(labels, panelText{x, y, w, h, size, weight, color, t})
 	}
@@ -91,8 +90,8 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return dialBackdrop(x, y, p.wheel) })
 	s.rotary(p.wheel)
 	if v.phase == trayOnline {
-		s.round(88, 13, 84, 24, 12, solid(0xdde7e2))
-		text(98, 13, 72, 24, 13, 650, 0x37634d, hint)
+		s.round(88, 13, 84, 24, 12, solid(panelBadge))
+		text(98, 13, 72, 24, 13, 650, panelBadgeInk, hint)
 		hint = "点按拨盘断开"
 		if p.internet && !p.routed {
 			hint = "仅内网 · 网关限制"
@@ -102,12 +101,12 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	text(32, 133, 166, 28, 13, 400, 0xe0eeef, hint)
 	text(17, 212, 118, 35, 15, 700, ink, "上网方式")
 	text(259, 212, 40, 35, 13, 500, ink, "自动")
-	fill, knob := uint32(panelSwitchOff), float64(312)
+	fill, knob := panelSwitchOff, float64(312)
 	if c.automatic {
 		fill, knob = accent, 332
 	}
 	s.round(301, 219, 42, 21, 11, solid(fill))
-	s.circle(knob, 229.5, 8.4, 0xffffff)
+	s.circle(knob, 229.5, 8.4, knobColor(c.automatic))
 	arrow := func(x, y float64, opened bool) {
 		d := 3.
 		if opened {
@@ -119,7 +118,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	card := func(y, height int, name, detail string, active, user bool) {
 		yy := float64(y)
 		hh := float64(height)
-		border := uint32(panelEdge)
+		border := panelEdge
 		if active {
 			border = accent
 		}
@@ -129,8 +128,8 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 		s.circle(44, cy, 16, panelChip)
 		if user {
 			s.circle(44, cy, 10, accent)
-			s.circle(44, cy-3, 3.3, 0xffffff)
-			s.round(38, cy+2, 12, 5, 2.5, solid(0xffffff))
+			s.circle(44, cy-3, 3.3, panelOnAccent)
+			s.round(38, cy+2, 12, 5, 2.5, solid(panelOnAccent))
 		} else {
 			for _, x := range []float64{37, 45} {
 				for _, d := range []float64{-7, 1} {
@@ -142,8 +141,8 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 		text(69, y+height/2, 238, 21, 12, 400, soft, detail)
 		if active {
 			s.circle(322, cy, 8, accent)
-			s.line(318, cy, 321, cy+3, 1.5, 0xffffff)
-			s.line(321, cy+3, 326, cy-3, 1.5, 0xffffff)
+			s.line(318, cy, 321, cy+3, 1.5, panelOnAccent)
+			s.line(321, cy+3, 326, cy-3, 1.5, panelOnAccent)
 		}
 	}
 	sc := c.scene(c.active)
@@ -162,7 +161,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	s.line(319, float64(y+25), 323, float64(y+29), 1.6, soft)
 	s.line(323, float64(y+29), 319, float64(y+33), 1.6, soft)
 	y += 68
-	s.line(0, float64(y), 360, float64(y), 1, 0xdbe1e4)
+	s.line(0, float64(y), 360, float64(y), 1, panelSeparator)
 	s.round(66, float64(y+8), 228, 28, 14, solid(panelRail))
 	down, up := m.rates(now)
 	if v.phase != trayOnline {
@@ -170,7 +169,7 @@ func (s *surface) homeView(p homePanel, c catalog, v trayView, title, hint, stat
 	}
 	text(80, y+7, 104, 30, 13, 500, soft, "↓ "+down)
 	text(192, y+7, 104, 30, 13, 500, soft, "↑ "+up)
-	s.line(180, float64(y+14), 180, float64(y+30), 1, 0xc9d2d6)
+	s.line(180, float64(y+14), 180, float64(y+30), 1, panelDivider)
 	arrow(324, float64(y+22), p.details)
 	if p.details {
 		text(20, y+47, 320, 26, 13, 650, accent, p.reach(v.phase))

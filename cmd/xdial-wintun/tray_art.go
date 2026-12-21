@@ -98,7 +98,7 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	for i := range s.pix {
 		s.pix[i] = panelPaper
 	}
-	s.round(0, 0, 360, panelHeight, 17, solid(0xcbd3d6))
+	s.round(0, 0, 360, panelHeight, 17, solid(panelFrame))
 	s.round(1, 1, 358, panelHeight-2, 16, solid(panelPaper))
 	s.round(16, 50, 328, 157, 22, func(x, y float64) uint32 { return blend(0x285e62, 0x172d38, ((x-16)*328+(y-50)*110)/119684) })
 	s.dial(phase == trayOnline)
@@ -106,42 +106,42 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 		s.arc(264, 129, 61, -90, 30, 2.5, 0xf5d599)
 	}
 	// Settings and overflow have separate hit targets.
-	s.circle(289, 25, 14, 0xdce2e3)
-	s.circle(289, 25, 13, 0xffffff)
+	s.circle(289, 25, 14, panelToolRing)
+	s.circle(289, 25, 13, panelCard)
 	for i := 0; i < 8; i++ {
 		a := float64(i) * math.Pi / 4
-		s.line(289+5*math.Cos(a), 25+5*math.Sin(a), 289+7*math.Cos(a), 25+7*math.Sin(a), 2.6, 0x396369)
+		s.line(289+5*math.Cos(a), 25+5*math.Sin(a), 289+7*math.Cos(a), 25+7*math.Sin(a), 2.6, panelToolInk)
 	}
-	s.circle(289, 25, 5.8, 0x396369)
-	s.circle(289, 25, 2.5, 0xffffff)
-	s.circle(327, 25, 14, 0xdce2e3)
-	s.circle(327, 25, 13, 0xffffff)
+	s.circle(289, 25, 5.8, panelToolInk)
+	s.circle(289, 25, 2.5, panelCard)
+	s.circle(327, 25, 14, panelToolRing)
+	s.circle(327, 25, 13, panelCard)
 	for _, x := range []float64{322, 327, 332} {
-		s.circle(x, 25, 1.5, 0x506e79)
+		s.circle(x, 25, 1.5, panelMuted)
 	}
 	for _, y := range []float64{247, 312, accountTop} {
-		s.round(16, y, 328, 56, 15, solid(0xdde5e7))
-		s.round(17, y+1, 326, 54, 14, solid(0xfdfefe))
-		s.circle(44, y+28, 16, 0xe7f0f0)
+		s.round(16, y, 328, 56, 15, solid(panelEdge))
+		s.round(17, y+1, 326, 54, 14, solid(panelCard))
+		s.circle(44, y+28, 16, panelChip)
 		if y == 247 {
 			for _, dx := range []float64{38, 46} {
 				for _, dy := range []float64{22, 30} {
-					s.round(dx, y+dy, 5, 5, 1.2, solid(0x396369))
+					s.round(dx, y+dy, 5, 5, 1.2, solid(panelToolInk))
 				}
 			}
 		} else if y == accountTop {
-			s.circle(44, y+28, 11, 0x396369)
-			s.circle(44, y+25, 3.5, 0xffffff)
-			s.round(38, y+30, 12, 5, 2.5, solid(0xffffff))
+			s.circle(44, y+28, 11, panelToolInk)
+			s.circle(44, y+25, 3.5, panelOnAccent)
+			s.round(38, y+30, 12, 5, 2.5, solid(panelOnAccent))
 		} else {
-			s.line(38, y+32, 44, y+24, 1.6, 0x396369)
-			s.line(44, y+24, 50, y+30, 1.6, 0x396369)
+			s.line(38, y+32, 44, y+24, 1.6, panelToolInk)
+			s.line(44, y+24, 50, y+30, 1.6, panelToolInk)
 			for _, p := range [][2]float64{{38, 32}, {44, 24}, {50, 30}} {
-				s.circle(p[0], y+p[1], 2.5, 0x396369)
+				s.circle(p[0], y+p[1], 2.5, panelToolInk)
 			}
 		}
-		s.line(318, y+24, 322, y+28, 1.6, 0x7b9198)
-		s.line(322, y+28, 318, y+32, 1.6, 0x7b9198)
+		s.line(318, y+24, 322, y+28, 1.6, panelMuted)
+		s.line(322, y+28, 318, y+32, 1.6, panelMuted)
 	}
 	color := uint32(0xbed3d8)
 	if phase == trayOnline {
@@ -157,13 +157,13 @@ func (s *surface) panel(phase trayPhase, title, hint, target, link string, meter
 	}
 	s.circle(37, float64(badgeY+11), 4, color)
 	labels := []panelText{
-		{18, 8, 75, 32, 22, 700, 0x17262d, "XDial"}, {88, 11, 179, 29, 13, 500, 0x536872, panelVersion()},
+		{18, 8, 75, 32, 22, 700, panelInk, "XDial"}, {88, 11, 179, 29, 13, 500, panelMuted, panelVersion()},
 		{48, badgeY, 138, 22, 12, 500, 0xddebec, "单目标 VPN"},
-		{18, 213, 140, 30, 14, 650, 0x192a30, "场景与线路"},
-		{153, 213, 191, 30, 12, 400, 0x536872, target},
-		{71, accountTop + 6, 231, 22, 15, 650, 0x192a30, "账号"},
-		{71, accountTop + 28, 232, 22, 12, 400, 0x536872, "点击设置账号"},
-		{18, 440, 324, 38, 13, 450, 0x3b646b, link},
+		{18, 213, 140, 30, 14, 650, panelInk, "场景与线路"},
+		{153, 213, 191, 30, 12, 400, panelMuted, target},
+		{71, accountTop + 6, 231, 22, 15, 650, panelInk, "账号"},
+		{71, accountTop + 28, 232, 22, 12, 400, panelMuted, "点击设置账号"},
+		{18, 440, 324, 38, 13, 450, panelAccent, link},
 	}
 	if !online {
 		return append(labels, panelText{32, 101, 167, 38, 24, 650, 0xffffff, title}, panelText{33, 139, 166, 26, 13, 400, 0xe2ecec, hint})

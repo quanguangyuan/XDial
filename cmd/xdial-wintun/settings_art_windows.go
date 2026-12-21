@@ -31,8 +31,8 @@ func (s *settingsDialog) paintBackground(dc uintptr) uintptr {
 			}
 			tile := panelTile(int(box.right-box.left), int(box.bottom-box.top), panelPaper)
 			u := float64(tile.h) / 36
-			tile.panelBox(8*u, 1, 0xffffff, edge)
-			tile.symbol(symbolSearch, 10*u, 9*u, 18*u, panelMuted, 0xffffff)
+			tile.panelBox(8*u, 1, panelCard, edge)
+			tile.symbol(symbolSearch, 10*u, 9*u, 18*u, panelMuted, panelCard)
 			tile.dc = dc
 			tile.flushAt(box.left, box.top)
 		}
@@ -63,7 +63,7 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 		return 0
 	}
 	if it.id == prefsClear {
-		return it.button(0xffffff, false, true)
+		return it.button(settingsCard, false, true)
 	}
 	if it.id != prefsNav && it.id != prefsRows {
 		switch it.id {
@@ -254,7 +254,8 @@ func panelLabel(dc uintptr, r paintRect, ink uint32, label string, align uintptr
 	if label == "" || r.right <= r.left {
 		return
 	}
-	face := cachedFace([3]int{int(float64(pt)*u + .5), weight, 0}, "Microsoft YaHei UI")
+	label = uiText(label)
+	face := fitFace(dc, [3]int{int(float64(pt)*u + .5), weight, 0}, "Microsoft YaHei UI", label, r.right-r.left)
 	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
 	defer gdi.NewProc("SelectObject").Call(dc, old)
 	settingsText(dc, r, colorRef(ink), label, align)
@@ -280,7 +281,7 @@ func searchProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	defer user32.NewProc("ReleaseDC").Call(h, dc)
 	var r paintRect
 	user32.NewProc("GetClientRect").Call(h, uintptr(unsafe.Pointer(&r)))
-	hint := "搜索" + settingsPages[s.page].title
+	hint := searchHint(settingsPages[s.page].title)
 	if s.page == settingsScenes {
 		hint = "搜索场景名称或 ip=…"
 	}

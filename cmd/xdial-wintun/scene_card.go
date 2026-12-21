@@ -85,15 +85,15 @@ func (c catalog) cards(autoStatus string) []panelText {
 		detail = s.problem + " · " + s.origin
 	}
 	rows := []panelText{
-		{71, 253, 231, 22, 15, 650, 0x192a30, s.scene},
-		{71, 275, 232, 22, 12, 400, 0x536872, fmt.Sprintf("%d 条绑定 · 默认 %s", s.bindings, s.outlet)},
-		{71, 318, 231, 22, 15, 650, 0x192a30, label},
-		{71, 340, 232, 22, 12, 400, 0x536872, detail},
+		{71, 253, 231, 22, 15, 650, panelInk, s.scene},
+		{71, 275, 232, 22, 12, 400, panelMuted, fmt.Sprintf("%d 条绑定 · 默认 %s", s.bindings, s.outlet)},
+		{71, 318, 231, 22, 15, 650, panelInk, label},
+		{71, 340, 232, 22, 12, 400, panelMuted, detail},
 	}
 	if c.automatic && autoStatus != "" {
 		rows[0].y, rows[0].h = 249, 19
 		rows[1].y, rows[1].h = 268, 16
-		rows = append(rows, panelText{71, 284, 232, 16, 12, 400, 0x536872, autoStatus})
+		rows = append(rows, panelText{71, 284, 232, 16, 12, 400, panelMuted, autoStatus})
 	}
 	return rows
 }

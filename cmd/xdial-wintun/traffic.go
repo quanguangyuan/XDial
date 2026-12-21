@@ -72,9 +72,9 @@ func (m trafficMeter) totals() string {
 	if !m.measured {
 		return "流量统计 · 暂无有效采样"
 	}
-	label := "累计"
+	label := tr("累计", "Total")
 	if m.partial {
-		label = "部分累计"
+		label = tr("部分累计", "Partial total")
 	}
 	return fmt.Sprintf("%s    ↓ %s    ↑ %s", label, trafficSize(float64(m.down)), trafficSize(float64(m.up)))
 }

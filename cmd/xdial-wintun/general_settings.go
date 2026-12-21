@@ -62,6 +62,7 @@ type startupPrefs struct {
 	NotifyScenario   bool `json:"notify_scenario,omitempty"`
 	NotifyNetwork    bool `json:"notify_network,omitempty"`
 	HideTraffic      bool `json:"hide_traffic,omitempty"` // the Mac default shows it
+	uiPrefs
 }
 
 type generalRow struct {
@@ -111,8 +112,8 @@ func generalRows(page generalPage, st generalState) []generalRow {
 		traffic := generalRow{key: keyTraffic, name: "在任务栏显示网速", toggle: true, on: !st.prefs.HideTraffic,
 			detail: "连接后在任务栏图标的提示中显示经过 XDial 的下载和上传速率。"}
 		return []generalRow{
-			{key: keyAppearance, name: "外观", state: "浅色", disabled: true, detail: "Windows 版暂时只有浅色外观"},
-			{key: keyLanguage, name: "语言", state: "简体中文", disabled: true, detail: "配置名称和个人输入保持原样。Windows 版暂时只有简体中文。"},
+			{key: keyAppearance, name: "外观", state: appearanceLabel(st.prefs.Appearance), act: true},
+			{key: keyLanguage, name: "语言", state: currentUILanguage().displayName(), act: true, detail: "配置名称和个人输入保持原样。"},
 			traffic,
 		}
 	case generalSystem:
@@ -145,7 +146,7 @@ func generalRows(page generalPage, st generalState) []generalRow {
 		}
 	case generalAbout:
 		return []generalRow{
-			{key: keyVersion, name: "XDial", state: st.version, detail: "Windows Wintun " + st.edition + " · 测试版"},
+			{key: keyVersion, name: "XDial", state: st.version, detail: tr("Windows Wintun "+st.edition+" · 测试版", "Windows Wintun "+uiText(st.edition)+" · Beta")},
 			{key: keyUpdates, name: "手动更新", disabled: true, detail: "测试版不接收自动更新。直接运行同版别的新安装器即可就地升级，账号和配置会保留。"},
 		}
 	}
