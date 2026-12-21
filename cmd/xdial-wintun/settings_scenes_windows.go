@@ -55,7 +55,7 @@ func (s *settingsDialog) scenesShown() bool {
 // sceneLatency is the latency shown after a line in a picker; failed
 // selects the danger colour.
 func sceneLatency(id string) (string, bool) {
-	t := latencyLabel(id)
+	t := lineLatencyText(id)
 	return t, latencyFailed(t)
 }
 
