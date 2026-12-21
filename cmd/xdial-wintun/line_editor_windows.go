@@ -28,7 +28,7 @@ func endpointForm(k config.LineType, id string, cloud bool) {
 		}
 		old := p.FindLine(id)
 		if old == nil || old.Type != k || len(old.NativeOptions) > 0 || old.AllowInsecure || k == config.LineTypeShadowsocks && !slices.Contains(ssMethods, old.SSMethod) {
-			showError(errSceneUnsupported)
+			showError(errLineNotEditable)
 			return
 		}
 		l = *old
