@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/kafeifei/xdial/core/config"
 )
 
 const packetMarker = "+scene:"
+
+// errPacketScene names what the packet engine still cannot route. The legacy
+// single-target mode keeps errSceneUnsupported.
+var errPacketScene = errors.New("当前场景用到了 Windows 版暂不支持的线路或规则（Tailscale、跳过证书验证的线路或应用规则）。请在设置里调整场景后再连接。")
 
 var errPacketRules = func() error {
 	if employeeProfile == "" {
@@ -47,39 +52,57 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 	}
 	sc := p.ActiveScenario()
 	if sc == nil || sc.ID != sel.scene || sc.DefaultSubscriptionID != "" || len(p.Subscriptions) != 0 {
-		return "", errSceneUnsupported
+		return "", errPacketScene
 	}
-	allowed := func(id string) bool {
+	// lines collects every Line the scene can reach, including the members of
+	// line groups. Groups never contain AnyConnect or Tailscale; the shared
+	// compiler rejects that, so the only VPN remains the reviewed one.
+	lines := map[string]bool{sel.line: true}
+	var allowed func(id string, depth int) bool
+	allowed = func(id string, depth int) bool {
 		if id == "direct" || id == sel.line {
+			lines[id] = true
 			return true
 		}
 		l := p.FindLine(id)
-		return l != nil && l.Enabled && editableEndpoint(l.Type) && l.Type != config.LineTypeTailscale && !l.AllowInsecure && len(l.NativeOptions) == 0 && config.LineHasUsableOutbound(l)
-	}
-	if !allowed(sc.DefaultLineID) {
-		return "", errSceneUnsupported
-	}
-	for _, b := range sc.Bindings {
-		if !allowed(b.LineID) || b.SubscriptionID != "" {
-			return "", errSceneUnsupported
+		if l == nil || !l.Enabled || depth > 32 {
+			return false
 		}
+		if l.IsGroup() {
+			if lines[id] {
+				return true
+			}
+			lines[id] = true
+			for _, m := range l.GroupMembers {
+				if !allowed(m, depth+1) {
+					return false
+				}
+			}
+			return len(l.GroupMembers) > 0
+		}
+		lines[id] = true
+		return editableEndpoint(l.Type) && l.Type != config.LineTypeTailscale && !l.AllowInsecure && config.LineHasUsableOutbound(l)
+	}
+	if !allowed(sc.DefaultLineID, 0) {
+		return "", errPacketScene
+	}
+	rules := map[string]bool{}
+	for _, b := range sc.Bindings {
+		if !allowed(b.LineID, 0) || b.SubscriptionID != "" {
+			return "", errPacketScene
+		}
+		rules[b.RuleSetID] = true
 	}
 	// Check and compile only what this scene can route to. An unrelated
 	// group, proxy or rule set elsewhere in the library must neither block
 	// the connection nor enter the packet engine.
-	lines := map[string]bool{sc.DefaultLineID: true, sel.line: true}
-	rules := map[string]bool{}
-	for _, b := range sc.Bindings {
-		lines[b.LineID] = true
-		rules[b.RuleSetID] = true
-	}
 	scoped := config.Profile{ID: p.ID, ActiveScenarioID: sc.ID, Scenarios: []config.Scenario{*sc}, Lines: []config.Line{}, RuleSets: []config.RuleSet{}}
 	for _, l := range p.Lines {
 		if !lines[l.ID] {
 			continue
 		}
-		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect && !editableEndpoint(l.Type) {
-			return "", errSceneUnsupported
+		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect && !l.IsGroup() && !editableEndpoint(l.Type) {
+			return "", errPacketScene
 		}
 		scoped.Lines = append(scoped.Lines, l)
 	}
@@ -87,12 +110,11 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 		if !rules[r.ID] {
 			continue
 		}
-		if len(r.NativeRule) != 0 || len(r.Conditions) != 0 || (r.Type != config.RuleSetTypeManual && r.Type != config.RuleSetTypeURL) {
-			return "", errSceneUnsupported
+		// Native, combined and grouped rules compile in the shared engine.
+		// Only application rules need a process identity Wintun cannot give.
+		if !packetRule(&r) {
+			return "", errPacketScene
 		}
-		// The Windows worker fetches missing URL rule sets directly; a fetch
-		// Line would otherwise pull an unrelated outbound into the engine.
-		r.FetchLineID = ""
 		scoped.RuleSets = append(scoped.RuleSets, r)
 	}
 	out, e := json.Marshal(scoped)
@@ -100,10 +122,28 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 		return "", errLibrary
 	}
 	if _, e = config.ParseRuntimeProfile(out); e != nil {
-		return "", errSceneUnsupported
+		return "", errPacketScene
 	}
 	return string(out), nil
 }
+
+// packetRule rejects application matching at any depth. The Windows worker
+// fetches missing URL rule sets directly; a fetch Line would otherwise pull
+// an unrelated outbound into the engine.
+func packetRule(r *config.RuleSet) bool {
+	if r.Type == config.RuleSetTypeApplication || len(r.Applications) != 0 || len(r.Processes) != 0 {
+		return false
+	}
+	r.FetchLineID = ""
+	r.Conditions = slices.Clone(r.Conditions)
+	for i := range r.Conditions {
+		if !packetRule(&r.Conditions[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func validatePacket(raw string) error {
 	dir, e := os.MkdirTemp("", "xdial-rules-")
 	if e != nil {
