@@ -36,6 +36,10 @@ func (s *surface) drawHome(view trayView, title, hint, status string) []panelTex
 			sub = "账号已保存"
 		}
 	}
+	// A proxy-only scene connects without any account.
+	if tray.catalog.proxySelection().scene != "" {
+		account, sub = "无需账号", "当前场景只用直连和代理线路"
+	}
 	animateDial(time.Now(), view.phase)
 	return s.homeView(home, tray.catalog, view, title, hint, status, account, sub, tray.traffic, time.Now())
 }

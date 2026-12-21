@@ -33,6 +33,10 @@ func dialGateway(slot, raw string) (server string, scope []netip.Prefix, interne
 		host, e := packetServer(slot, raw)
 		return host, nil, true, e
 	}
+	// A proxy-only scene has no gateway: the empty server means no VPN.
+	if strings.HasPrefix(raw, proxyMarker) {
+		return "", nil, true, proxyPayload(slot, raw)
+	}
 	body, on := strings.CutPrefix(raw, internetMarker)
 	if !on {
 		server, scope, err = parseGateway(raw)

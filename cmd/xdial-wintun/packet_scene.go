@@ -36,10 +36,16 @@ func packetServer(slot, body string) (string, error) {
 }
 
 // Keep network inputs and rule contents out of the gateway mapping. The worker
-// reopens the exact reviewed library, restricting it to direct and one VPN.
+// reopens the exact reviewed library, restricting it to direct, proxies and
+// at most the one reviewed VPN. A selection without a line is a proxy-only
+// scene: it must have no AnyConnect line at all.
 func packetProfile(lib string, sel systemSelection) (string, error) {
 	c, e := projectLibrary(lib)
-	if e != nil || sel != c.systemSelection(false) || sel.server == "" {
+	if e != nil {
+		return "", errChanged
+	}
+	proxy := sel.line == ""
+	if proxy && (sel.scene == "" || sel.server != "" || sel != c.proxySelection()) || !proxy && (sel != c.systemSelection(false) || sel.server == "") {
 		return "", errChanged
 	}
 	raw, e := config.ProfileLibraryRuntime(lib)
@@ -57,10 +63,13 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 	// lines collects every Line the scene can reach, including the members of
 	// line groups. Groups never contain AnyConnect or Tailscale; the shared
 	// compiler rejects that, so the only VPN remains the reviewed one.
-	lines := map[string]bool{sel.line: true}
+	lines := map[string]bool{}
+	if !proxy {
+		lines[sel.line] = true
+	}
 	var allowed func(id string, depth int) bool
 	allowed = func(id string, depth int) bool {
-		if id == "direct" || id == sel.line {
+		if id == "direct" || (!proxy && id == sel.line) {
 			lines[id] = true
 			return true
 		}
@@ -97,14 +106,25 @@ func packetProfile(lib string, sel systemSelection) (string, error) {
 	// group, proxy or rule set elsewhere in the library must neither block
 	// the connection nor enter the packet engine.
 	scoped := config.Profile{ID: p.ID, ActiveScenarioID: sc.ID, Scenarios: []config.Scenario{*sc}, Lines: []config.Line{}, RuleSets: []config.RuleSet{}}
+	proxies := 0
 	for _, l := range p.Lines {
 		if !lines[l.ID] {
 			continue
 		}
+		if l.Type == config.LineTypeVPN && (proxy || l.ID != sel.line) {
+			return "", errPacketScene
+		}
 		if l.Type != config.LineTypeVPN && l.Type != config.LineTypeDirect && !l.IsGroup() && !editableEndpoint(l.Type) {
 			return "", errPacketScene
 		}
+		if editableEndpoint(l.Type) {
+			proxies++
+		}
 		scoped.Lines = append(scoped.Lines, l)
+	}
+	// A scene whose lines all end in direct needs no tunnel and no capture.
+	if proxy && proxies == 0 {
+		return "", errProxyNone
 	}
 	for _, r := range p.RuleSets {
 		if !rules[r.ID] {
@@ -159,8 +179,18 @@ func validatePacket(raw string) error {
 
 func reviewedPacket(lib, slot, payload string) (string, error) {
 	c, err := projectLibrary(lib)
+	if err != nil {
+		return "", errChanged
+	}
+	if strings.HasPrefix(payload, proxyMarker) {
+		sel := c.proxySelection()
+		if sel.scene == "" || slot != proxySlot(sel) || payload != proxyRequest(sel) {
+			return "", errChanged
+		}
+		return packetProfile(lib, sel)
+	}
 	sel := c.systemSelection(false)
-	if err != nil || slot != accountSlot(editionName(), sel) || payload != packetRequest(sel) {
+	if slot != accountSlot(editionName(), sel) || payload != packetRequest(sel) {
 		return "", errChanged
 	}
 	return packetProfile(lib, sel)

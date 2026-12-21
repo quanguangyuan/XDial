@@ -17,6 +17,7 @@ import (
 const maxScenePrefixes = 512
 
 var errSceneLimit = errors.New("场景网段过多，请简化 IPv4 规则后再连接。")
+
 // errSceneUnsupported belongs to the legacy single-target mode only; the
 // standard packet path reports errPacketScene instead.
 var errSceneUnsupported = errors.New("单目标模式只支持在 F6 绑定的手动 IPv4 网段，以及当前 VPN 和直连。域名、应用、订阅和多线路请用标准连接。")
