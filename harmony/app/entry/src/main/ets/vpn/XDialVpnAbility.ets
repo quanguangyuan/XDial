@@ -1,17 +1,35 @@
+import { ScenarioSession } from './ScenarioSession';
+import { Scenarios, Intent, QUERY, REPLY, Request, Snapshot } from '../Session';
+import { SessionChannel } from '../SessionChannel';
 import { VpnExtensionAbility, vpnExtension, connection } from '@kit.NetworkKit';
 import { Want } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
+import { loadSessionProfile } from '../Profile';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libxdialbridge.so';
-import { refresh } from '../Network';
+import { Network, NetworkEvents, refresh } from '../Network';
+import { record } from './RecoveryLog';
+
+interface Traffic {
+  upload_bytes: number;
+  download_bytes: number;
+}
+
+interface Lease {
+  epoch: number;
+  phase: string;
+}
+
+interface Recovery {
+  state: Lease;
+  scenarios: Scenarios;
+  delay: number;
+}
 
 const LOG_DOMAIN = 0x0000;
 const LOG_TAG = 'XDialVPN';
-// Acceptance Profile placed in the entry module's files directory by the test environment.
-const PROFILE_FILE = 'vpn-profile.json';
-
 class Preparation {
   profile: string = '';
+  selection: number = 0;
   dns: string[] = [];
   netId: number = 0;
   base: string = '';
@@ -51,17 +69,156 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
   private handle: number = 0;
   private closed: boolean = false;
 
+  private events: NetworkEvents = new NetworkEvents();
+  private timer: number = -1;
+  private tick: number = -1;
+  private generation: number = 0;
+  private last: string = '';
+  private want?: Want;
+
+  private session: string = '';
+  private intent?: Intent;
+  private bus?: SessionChannel;
+  private lease: Lease = { phase: 'connecting', epoch: 0 };
+  private network: string = '';
+  private scenes: ScenarioSession = new ScenarioSession();
+  private confirmed: boolean = false;
+
   onCreate(want: Want): void {
-    this.connect().catch(async (e: Error) => {
-      if (this.closed) return;
-      hilog.error(LOG_DOMAIN, LOG_TAG, 'start failed %{public}s', e.message);
-      await this.close().catch(() => hilog.error(LOG_DOMAIN, LOG_TAG, 'release failed'));
-      try {
-        await vpnExtension.stopVpnExtensionAbility(want);
-      } catch {
-        hilog.error(LOG_DOMAIN, LOG_TAG, 'extension stop failed');
+    if (this.want || this.closed) return;
+    this.want = want;
+    this.open(want).catch(() => this.fail());
+  }
+
+  private async open(want: Want): Promise<void> {
+    this.intent = new Intent(this.context.filesDir);
+    const id = String(want.parameters?.['generation'] ?? '');
+    if (!id || !want.parameters?.['request'] || id !== this.intent.current()) {
+      throw new Error('invalid session');
+    }
+    this.session = id;
+    this.bus = new SessionChannel(this.context.applicationInfo.name);
+    await this.bus.listen(QUERY, raw => this.answer(raw));
+    if (this.closed) return;
+    this.changed();
+    await this.connect();
+  }
+
+  private changed(): void {
+    const notice: Request = { generation: this.session, request: '' };
+    this.bus?.send(REPLY, JSON.stringify(notice));
+  }
+
+  private async answer(raw: string): Promise<void> {
+    if (this.closed) return;
+    try {
+      const cmd = JSON.parse(raw) as Request;
+      if (cmd.generation !== this.session || !cmd.request) return;
+      if (cmd.selection !== undefined && this.lease.phase === 'connected' && cmd.epoch === this.lease.epoch) {
+        await this.reconcile('selection', cmd);
+        if (this.closed || this.lease.phase !== 'connected' || cmd.epoch !== this.lease.epoch) return;
       }
-    });
+      const traffic: Traffic = this.handle ? JSON.parse(bridge.traffic(this.handle)) as Traffic :
+        { upload_bytes: 0, download_bytes: 0 };
+      const reply: Snapshot = { generation: this.session, request: cmd.request,
+        scenarios: this.scenes.view, ticket: this.scenes.ticket, notice: this.scenes.status(),
+        phase: this.lease.phase, epoch: this.lease.epoch, network: this.network,
+        upload: traffic.upload_bytes, download: traffic.download_bytes };
+      this.bus?.send(REPLY, JSON.stringify(reply));
+    } catch {
+      hilog.warn(0, 'XDialVPN', 'snapshot unavailable');
+    }
+  }
+
+  private async fail(): Promise<void> {
+    if (this.closed) return;
+    record(this.context.filesDir, 'failed');
+    await this.close().catch(() => hilog.error(0, 'XDialVPN', 'release failed'));
+    try {
+      if (this.want && (!this.session || this.intent?.current() === this.session)) {
+        await vpnExtension.stopVpnExtensionAbility(this.want);
+      }
+    } catch {
+      hilog.error(0, 'XDialVPN', 'extension stop failed');
+    }
+  }
+
+  private sample(): Network {
+    try {
+      return refresh(this.handle);
+    } catch {
+      // A disappearing interface can invalidate a snapshot between SDK calls.
+      bridge.network(this.handle, '');
+      return new Network();
+    }
+  }
+
+  private working?: Promise<void>;
+  private queued: string = '';
+
+  // Coalesce network notifications while the worker owns the core. Always
+  // resample after it returns. Never replay a selection against a new epoch.
+  private async reconcile(event: string, cmd?: Request): Promise<void> {
+    if (this.closed) return;
+    if (this.working) {
+      if (!cmd) {
+        this.queued = event;
+        return;
+      }
+      await this.working;
+      if (this.closed || cmd.epoch !== this.lease.epoch) return;
+      return this.reconcile(event, cmd);
+    }
+    this.working = this.apply(event, cmd);
+    try {
+      await this.working;
+    } finally {
+      this.working = undefined;
+      const next = this.queued;
+      this.queued = '';
+      if (next && !this.closed) this.reconcile(next);
+    }
+  }
+
+  private async apply(event: string, cmd?: Request): Promise<void> {
+    if (this.closed) return;
+    const generation = ++this.generation;
+    clearTimeout(this.timer);
+    try {
+      if (this.intent?.current() !== this.session) {
+        await this.fail();
+        return;
+      }
+      const net = this.sample();
+      const result = JSON.parse(await bridge.recover(this.handle)) as Recovery;
+      if (this.closed) return;
+      const state = result.state.phase + ' #' + result.state.epoch + ' ' + net.type;
+      this.lease = result.state;
+      this.scenes.view = result.scenarios;
+      this.network = net.type;
+      if (cmd && !this.queued && this.lease.phase === 'connected' && cmd.epoch === this.lease.epoch) {
+        await this.scenes.select(cmd, this.handle, this.context.filesDir,
+          () => !this.closed && this.intent?.current() === this.session, () => this.changed());
+        if (this.closed) return;
+        this.changed();
+      }
+      if (!this.confirmed && result.state.phase === 'connected') {
+        this.intent?.confirm(this.session);
+        this.confirmed = true;
+      }
+      if (state !== this.last) this.changed();
+      if (state !== this.last || event === 'check') {
+        record(this.context.filesDir, event + ' ' + state + ' ' + bridge.traffic(this.handle));
+        this.last = state;
+      }
+      if (result.delay >= 0) {
+        this.timer = setTimeout(() => {
+          if (!this.closed && generation === this.generation) this.reconcile('retry');
+        }, result.delay);
+      }
+    } catch {
+      this.fail();
+    }
   }
 
   private async connect(): Promise<void> {
@@ -69,15 +226,21 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     this.vpn = vpn;
     await vpn.protectProcessNet();
     if (this.closed) return;
+    if (this.intent?.current() !== this.session) throw new Error('session cancelled');
     const request = new Preparation();
     request.base = this.context.filesDir;
-    request.profile = fileIo.readTextSync(request.base + '/' + PROFILE_FILE);
+    const stored = await loadSessionProfile(request.base);
+    request.profile = stored.profile;
+    request.selection = stored.selection;
+    this.scenes.version = stored.version;
+    if (this.closed || this.intent?.current() !== this.session) throw new Error('session cancelled');
     this.handle = bridge.create();
     const net = refresh(this.handle);
     request.dns = net.dns;
     request.netId = net.netId;
     const tunnel = JSON.parse(await bridge.prepare(this.handle, JSON.stringify(request))) as Tunnel;
     if (this.closed) return;
+    if (this.intent?.current() !== this.session) throw new Error('session cancelled');
     const routes = tunnel.routes.map(route);
     const fd = await vpn.create({
       addresses: tunnel.addresses.map(link), routes, dnsAddresses: tunnel.dns, mtu: tunnel.mtu,
@@ -88,19 +251,42 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
       await vpn.destroy();
       return;
     }
+    // Creation is asynchronous. Re-sample before handing the TUN to the core.
+    if (this.intent?.current() !== this.session) throw new Error('session cancelled');
+    this.sample();
     await bridge.start(this.handle, fd);
-    hilog.info(LOG_DOMAIN, LOG_TAG, 'VPN started MTU %{public}d', tunnel.mtu);
+    if (this.closed) return;
+    if (this.intent?.current() !== this.session) throw new Error('session cancelled');
+    this.events.subscribe(event => this.reconcile(event), () => this.fail());
+    this.tick = setInterval(() => this.reconcile('check'), 30000);
+    this.reconcile('start');
   }
 
   private async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.changed();
+    this.scenes.close();
+    this.bus?.close();
+    try {
+      this.intent?.retire(this.session);
+    } catch {
+      hilog.warn(0, 'XDialVPN', 'receipt cleanup failed');
+    }
+    ++this.generation;
+    clearTimeout(this.timer);
+    clearInterval(this.tick);
+    try {
+      this.events.stop();
+    } catch {
+      hilog.warn(0, 'XDialVPN', 'listener cleanup failed');
+    }
     const id = this.handle;
     this.handle = 0;
     try {
       if (id) {
         try {
-          hilog.info(LOG_DOMAIN, LOG_TAG, 'traffic %{public}s', bridge.traffic(id));
+          record(this.context.filesDir, 'stop ' + bridge.traffic(id));
         } finally {
           // The core must stop reading the TUN before the system destroys it.
           await bridge.release(id);
