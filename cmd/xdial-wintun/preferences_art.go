@@ -29,6 +29,11 @@ const (
 	symbolInfo
 	symbolCopy
 	symbolTrash
+	symbolWifi     // Wi-Fi names on the 场景 cards
+	symbolHandle   // ≡ reorder handle
+	symbolMinus    // ⊖ remove a binding
+	symbolAddRound // ⊕ add a Wi-Fi name
+	symbolUpDown   // the chevron of a line picker
 )
 
 // Center an isotropic 20-unit drawing in a potentially non-square control.
@@ -147,6 +152,25 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 		path(5, 5, 6, 17.5, 14, 17.5, 15, 5)
 		path(8.5, 8.5, 8.5, 14.5)
 		path(11.5, 8.5, 11.5, 14.5)
+	case symbolWifi:
+		for _, r := range []float64{4.5, 8.5, 12.5} {
+			s.arc(10, 16.5, r, 225, 315, stroke, ink)
+		}
+		s.circle(10, 16.5, 1.6, ink)
+	case symbolHandle:
+		for _, y := range []float64{6, 10, 14} {
+			path(4, y, 16, y)
+		}
+	case symbolMinus:
+		ring(10, 10, 7.5)
+		path(6.5, 10, 13.5, 10)
+	case symbolAddRound:
+		s.circle(10, 10, 8, ink)
+		s.line(6, 10, 14, 10, 1.8, bg)
+		s.line(10, 6, 10, 14, 1.8, bg)
+	case symbolUpDown:
+		path(6, 8, 10, 4, 14, 8)
+		path(6, 12, 10, 16, 14, 12)
 	}
 }
 

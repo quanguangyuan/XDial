@@ -103,6 +103,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	if s.linesShown() {
 		return s.paintLineItem(it)
 	}
+	if s.scenesShown() {
+		return s.paintSceneItem(it)
+	}
 	settingsFill(dc, r, settingsCanvas)
 	if n < 0 || n >= len(s.cards) {
 		return 1
@@ -164,6 +167,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 		if r, ok := s.cardListMessage(h, msg, w, l); ok {
 			return r
 		}
+	} else if s != nil && s.scenesShown() {
+		if r, ok := s.sceneListMessage(h, msg, w, l); ok {
+			return r
+		}
 	}
 	result, _, _ := lineListControls.NewProc("DefSubclassProc").Call(h, uintptr(msg), w, l)
 	// The expanded card's controls follow the list when it scrolls.
@@ -171,6 +178,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	case 0x100, 0x113, 0x115, 0x200, 0x201, 0x202, 0x20a: // keys, timer, scroll, mouse, wheel
 		if s != nil && s.linesShown() && len(s.lc.hwnds) > 0 && s.send(prefsRows, 0x18e, 0, 0) != s.lc.top {
 			s.placeCardControls()
+			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+		if s != nil && s.scenesShown() && s.sc.hwnds[0] != 0 && s.send(prefsRows, 0x18e, 0, 0) != s.sc.top {
+			s.placeSceneControls()
 			user32.NewProc("InvalidateRect").Call(h, 0, 0)
 		}
 	}
@@ -222,6 +233,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	}
 	if s.linesShown() {
 		s.lineCardMouse(msg, i, x)
+		return result
+	}
+	if s.scenesShown() {
+		s.sceneCardMouse(msg, i, x)
 		return result
 	}
 	pressed := s.pressedRow

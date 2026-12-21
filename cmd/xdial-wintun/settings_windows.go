@@ -143,7 +143,8 @@ type settingsDialog struct {
 	genShown             generalPage  // page the scroll position belongs to
 	placed               int          // 1 list layout, 2 general layout
 	dpi                  uintptr
-	lc                   lineCardsPage // 线路 cards
+	lc                   lineCardsPage  // 线路 cards
+	sc                   sceneCardsPage // 场景 cards
 }
 
 // A temporary F3 lookup must not overwrite the user's normal line search.
@@ -271,6 +272,12 @@ func (s *settingsDialog) buttons() {
 			sel.primary = "收起"
 		}
 	}
+	if ok && s.scenesShown() {
+		sel.primary = "展开"
+		if s.sc.expanded == sel.row.id {
+			sel.primary = "收起"
+		}
+	}
 	s.label(formSave, sel.primary)
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
@@ -340,6 +347,9 @@ func (s *settingsDialog) refresh() {
 	if !s.linesShown() {
 		s.dropLineCards()
 	}
+	if !s.scenesShown() {
+		s.dropSceneCards()
+	}
 	s.layoutPage()
 	if s.general != generalNone {
 		s.refreshGeneral()
@@ -382,12 +392,18 @@ func (s *settingsDialog) refresh() {
 		rows = filterNumberedRows(all, s.queries[s.page], nil, false)
 	}
 	s.send(prefsRows, 0xb, 0, 0) // WM_SETREDRAW
-	top, wasShown := s.send(prefsRows, 0x18e, 0, 0), s.lc.shown
+	// At most one of the card pages was shown; the other was dropped above.
+	top, wasShown := s.send(prefsRows, 0x18e, 0, 0), s.lc.shown || s.sc.shown
 	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	index := 0
 	if s.page == settingsLines {
 		s.rows = rows
 		if index = s.fillLineItems(rows); s.lc.items == nil {
+			rows = nil
+		}
+	} else if s.page == settingsScenes {
+		s.rows = rows
+		if index = s.fillSceneItems(rows); s.sc.items == nil {
 			rows = nil
 		}
 	} else {
@@ -426,12 +442,19 @@ func (s *settingsDialog) refresh() {
 	if s.page == settingsLines {
 		s.buildLineCards(rows)
 	}
+	if s.page == settingsScenes {
+		s.buildSceneHeads(rows)
+	}
 	if len(rows) > 0 {
 		s.send(prefsRows, 0x186, uintptr(index), 0)
 	}
 	if s.page == settingsLines {
 		s.lc.shown = true
 		s.settleLineItems(top, wasShown)
+	}
+	if s.page == settingsScenes {
+		s.sc.shown = true
+		s.settleSceneItems(top, wasShown)
 	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
@@ -500,6 +523,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if s.current() {
 			s.busy = true
 			s.leaveCard(false)
+			s.leaveSceneCard(false)
 			s.busy = false
 		}
 		user32.NewProc("EndDialog").Call(hwnd, 0)
@@ -517,6 +541,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
 				s.leaveCard(false)
+				s.leaveSceneCard(false)
 				s.general, s.genShown = generalNone, generalNone
 				s.gs.drag = false
 				user32.NewProc("KillTimer").Call(s.ctrl(prefsRows), generalScrollTimer)
@@ -563,12 +588,12 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 		} else if notification == 1 {
 			s.buttons()
-			if s.linesShown() {
+			if s.linesShown() || s.scenesShown() {
 				user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 0)
 			}
 		} else if notification == 2 {
-			// On 线路 a single click already expands a card.
-			if v, ok := s.selectedLineCard(); !ok || !v.expandable {
+			// On 线路 and 场景 a single click already expands a card.
+			if v, ok := s.selectedLineCard(); !s.scenesShown() && (!ok || !v.expandable) {
 				s.run(formSave)
 			}
 		}
@@ -725,12 +750,19 @@ func (s *settingsDialog) run(id uintptr) {
 		case settingsRules:
 			manualForm(catalogEdit{op: "manualRule", enabled: true}, 0)
 		case settingsScenes:
-			showSceneForm(sceneRow{})
+			s.addSceneCard()
 		}
 	case formSave, prefsRelated:
 		if v, ok := s.selectedLineCard(); ok && id == formSave && v.expandable {
 			if sel, ok := s.selection(); ok {
 				s.toggleCard(sel.row.id)
+			}
+			return
+		}
+		// A scene opens as a card in place, never in a dialog.
+		if id == formSave && s.scenesShown() {
+			if sel, ok := s.selection(); ok {
+				s.toggleSceneCard(sel.row.id)
 			}
 			return
 		}
