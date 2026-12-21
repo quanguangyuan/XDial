@@ -30,4 +30,25 @@ export CC="'$cc'" CGO_CFLAGS="'-I$root/harmony/native/include' '-I$work'" CGO_LD
 "$llvm/llvm-ar" rcs "$work/liblog.a" "$work/log.o"
 export GOOS=android GOARCH=arm64 CGO_ENABLED=1 GOWORK="$work/go.work"
 flags=(-trimpath -buildvcs=false -tags harmony,with_gvisor,with_utls,mobile_no_tailscale,http2legacy,netgo,osusergo)
-go build "${flags[@]}" -buildmode=c-shared -o "$out/libcheck.so" ./harmony/tests/core
+case ${1:-check} in
+    check) name=libcheck; package=./harmony/tests/core ;;
+    app) name=libxdialcore; package=./harmony/native ;;
+    egress)
+        out="$out/egress-test"
+        mkdir -p "$out"
+        name=libxdialcore
+        package=./harmony/native
+        python3 harmony/tests/egress/trace.py "$work"
+        flags+=("-overlay=$work/trace.json")
+        ;;
+    device)
+        out="$out/device"
+        name=libxdialcore
+        mkdir -p "$out"
+        mkdir -p "$work/device"
+        cp harmony/native/*_android.go harmony/tests/device/{probe,export_android}.go "$work/device/"
+        package="$work/device"
+        ;;
+    *) echo "expected check, app, egress or device" >&2; exit 2 ;;
+esac
+go build "${flags[@]}" -buildmode=c-shared -o "$out/$name.so" "$package"
