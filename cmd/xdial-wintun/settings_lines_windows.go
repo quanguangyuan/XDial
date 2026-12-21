@@ -692,7 +692,8 @@ func (s *settingsDialog) addLineCard() {
 		return
 	}
 	if n == len(lineKinds)+1 {
-		endpointForm(config.LineTypeShadowsocks, "", true)
+		showCloudHost()
+		s.refresh()
 		return
 	}
 	k := lineKinds[n]
