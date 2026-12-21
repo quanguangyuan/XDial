@@ -65,20 +65,26 @@ func result(err error) *C.char {
 	return nil
 }
 
-// releaseHandle removes a handle and stops its core. The stop runs outside the
-// registry lock; an in-flight prepare or start on this core finds its handle
-// gone when it returns and stops the core again.
+// releaseHandle removes a handle and stops its core. It returns only after an
+// in-flight prepare or start on the handle has finished with the core, so the
+// caller may then destroy the system TUN.
 func releaseHandle(id uint32) error {
 	registry.Lock()
 	core := registry.cores[id]
+	done := inflight[id]
 	delete(registry.cores, id)
 	delete(pending, id)
-	delete(busy, id)
 	registry.Unlock()
 	if core == nil {
 		return errors.New("invalid core handle")
 	}
-	return core.Stop()
+	// Stop cancels a start the core has already entered. A call that has not
+	// reached the core yet finds the handle gone and stops the core itself.
+	err := core.Stop()
+	if done != nil {
+		<-done
+	}
+	return err
 }
 
 // XDialRelease releases a handle. Stop can wait for an in-flight start, so it

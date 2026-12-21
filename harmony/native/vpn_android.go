@@ -59,10 +59,12 @@ type preparation struct {
 type session struct{ profile, compiled string }
 
 // Guarded by registry. Only the handle that prepared a session can start it,
-// and each handle runs at most one prepare or start at a time.
+// and each handle runs at most one prepare or start at a time. inflight holds
+// that call's done channel, closed once the call no longer touches the core
+// or the borrowed TUN fd.
 var (
-	pending = make(map[uint32]session)
-	busy    = make(map[uint32]bool)
+	pending  = make(map[uint32]session)
+	inflight = make(map[uint32]chan struct{})
 )
 
 // tunnel is what the host passes to VpnConnection.create. Every value comes
@@ -210,23 +212,35 @@ func prepare(core *libbox.Libbox, p preparation) (session, tunnel, error) {
 	return session{p.Profile, compiled}, device, nil
 }
 
-// claim marks a handle busy so the long call can run outside the registry
-// lock; finish reports whether the handle survived until the call returned.
-func claim(id uint32) (*libbox.Libbox, error) {
+// claim registers a call so it can run outside the registry lock. The caller
+// closes done after its last use of the core; releaseHandle waits for it.
+func claim(id uint32) (*libbox.Libbox, chan struct{}, error) {
 	core := registry.cores[id]
 	if core == nil {
-		return nil, errors.New("invalid VPN handle")
+		return nil, nil, errors.New("invalid VPN handle")
 	}
-	if busy[id] {
-		return nil, errors.New("VPN handle busy")
+	if inflight[id] != nil {
+		return nil, nil, errors.New("VPN handle busy")
 	}
-	busy[id] = true
-	return core, nil
+	done := make(chan struct{})
+	inflight[id] = done
+	return core, done, nil
 }
 
+// finish ends the registration and reports whether the handle survived until
+// the call returned.
 func finish(id uint32, core *libbox.Libbox) bool {
-	delete(busy, id)
+	delete(inflight, id)
 	return registry.cores[id] == core
+}
+
+// alive reports whether the handle still owns core.
+func alive(id uint32, core *libbox.Libbox) func() bool {
+	return func() bool {
+		registry.Lock()
+		defer registry.Unlock()
+		return registry.cores[id] == core
+	}
 }
 
 // prepareHandle runs one preparation for a handle outside the registry lock.
@@ -237,11 +251,12 @@ func prepareHandle(id uint32, raw string, run func(*libbox.Libbox, preparation) 
 		registry.Unlock()
 		return "", errors.New("already prepared")
 	}
-	core, err := claim(id)
+	core, done, err := claim(id)
 	registry.Unlock()
 	if err != nil {
 		return "", err
 	}
+	defer close(done)
 	var p preparation
 	var s session
 	var device tunnel
@@ -286,8 +301,13 @@ func XDialPrepare(handle C.uint, raw *C.char, spec **C.char) *C.char {
 
 // Only VpnConnection.create hands us this packet device. The sandbox denies
 // TUNGETIFF on a working system TUN. Never register a guessed interface name.
-func systemTunnel(fd int) libbox.TunOpener {
+// live is checked first: once the handle is released the extension may
+// destroy the TUN, so a late start must not touch the fd number again.
+func systemTunnel(fd int, live func() bool) libbox.TunOpener {
 	return func(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+		if !live() {
+			return nil, errors.New("VPN handle released")
+		}
 		dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
 		if err != nil {
 			return nil, err
@@ -316,23 +336,24 @@ func systemTunnel(fd int) libbox.TunOpener {
 	}
 }
 
-func startSession(core *libbox.Libbox, s session, fd int) error {
+func startSession(core *libbox.Libbox, s session, fd int, live func() bool) error {
 	// Libbox duplicates this borrowed fd. The VPN extension owns the original.
 	core.SetTunFD(fd)
-	core.SetTunOpener(systemTunnel(fd))
+	core.SetTunOpener(systemTunnel(fd, live))
 	return core.StartAndroidSession(s.profile, s.compiled, nil)
 }
 
 // startHandle starts the prepared session of a handle outside the registry
-// lock. run is the start step; it receives the claimed core.
-func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int) error) error {
+// lock. run is the start step; it receives the claimed core and a check that
+// the handle is still alive.
+func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int, func() bool) error) error {
 	registry.Lock()
 	s, ok := pending[id]
 	if !ok || fd <= 0 {
 		registry.Unlock()
 		return errors.New("invalid prepared session or TUN")
 	}
-	core, err := claim(id)
+	core, done, err := claim(id)
 	if err == nil {
 		delete(pending, id)
 	}
@@ -340,11 +361,12 @@ func startHandle(id uint32, fd int, run func(*libbox.Libbox, session, int) error
 	if err != nil {
 		return err
 	}
-	err = run(core, s, fd)
+	defer close(done)
+	err = run(core, s, fd, alive(id, core))
 	registry.Lock()
-	alive := finish(id, core)
+	live := finish(id, core)
 	registry.Unlock()
-	if !alive {
+	if !live {
 		// Released while starting: never leave an engine reading the TUN.
 		core.Stop()
 		return errors.New("VPN handle released")

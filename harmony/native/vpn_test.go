@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/kafeifei/xdial/core/libbox"
 	"github.com/sagernet/sing-box/option"
@@ -62,7 +63,7 @@ func register(t *testing.T, id uint32) {
 		registry.Lock()
 		delete(registry.cores, id)
 		delete(pending, id)
-		delete(busy, id)
+		delete(inflight, id)
 		registry.Unlock()
 		core.Stop()
 	})
@@ -74,7 +75,34 @@ func residue(id uint32) (live, prepared, claimed bool) {
 	defer registry.Unlock()
 	_, live = registry.cores[id]
 	_, prepared = pending[id]
-	return live, prepared, busy[id]
+	return live, prepared, inflight[id] != nil
+}
+
+// releaseWhileHeld releases id from another goroutine while a call is held at
+// g, and checks that release waits for that call instead of returning early.
+func releaseWhileHeld(t *testing.T, id uint32, g gate) {
+	t.Helper()
+	<-g.entered
+	released := make(chan error, 1)
+	go func() { released <- releaseHandle(id) }()
+	// The handle disappears at once; the call is still held at the gate.
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		if live, _, _ := residue(id); !live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("release did not remove the handle")
+		}
+	}
+	select {
+	case err := <-released:
+		t.Fatalf("release returned (%v) while the call still held the core", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(g.resume)
+	if err := <-released; err != nil {
+		t.Fatalf("release: %v", err)
+	}
 }
 
 // gate blocks a step until the test has acted while the call is in progress.
@@ -124,11 +152,7 @@ func TestReleaseDuringPrepare(t *testing.T) {
 		})
 		done <- err
 	}()
-	<-g.entered
-	if err := releaseHandle(id); err != nil {
-		t.Fatalf("release during prepare: %v", err)
-	}
-	close(g.resume)
+	releaseWhileHeld(t, id, g)
 	if err := <-done; err == nil || err.Error() != "VPN handle released" {
 		t.Fatalf("prepare = %v, want released", err)
 	}
@@ -145,19 +169,21 @@ func TestReleaseDuringStart(t *testing.T) {
 	registry.Unlock()
 	g := newGate()
 	done := make(chan error, 1)
+	opened := false
 	go func() {
-		done <- startHandle(id, 1, func(*libbox.Libbox, session, int) error {
+		done <- startHandle(id, 1, func(_ *libbox.Libbox, _ session, _ int, live func() bool) error {
 			g.hold()
+			// Where startSession would open the TUN: the handle is gone.
+			opened = live()
 			return nil
 		})
 	}()
-	<-g.entered
-	if err := releaseHandle(id); err != nil {
-		t.Fatalf("release during start: %v", err)
-	}
-	close(g.resume)
+	releaseWhileHeld(t, id, g)
 	if err := <-done; err == nil || err.Error() != "VPN handle released" {
 		t.Fatalf("start = %v, want released", err)
+	}
+	if opened {
+		t.Fatal("start saw a released handle as alive")
 	}
 	if live, prepared, claimed := residue(id); live || prepared || claimed {
 		t.Fatal("released handle kept a core or session")
@@ -173,7 +199,7 @@ func TestFailedStartConsumesSession(t *testing.T) {
 	registry.Lock()
 	pending[id] = session{}
 	registry.Unlock()
-	err := startHandle(id, 1, func(*libbox.Libbox, session, int) error { return errors.New("step failed") })
+	err := startHandle(id, 1, func(*libbox.Libbox, session, int, func() bool) error { return errors.New("step failed") })
 	if err == nil || err.Error() != "VPN session start failed" {
 		t.Fatalf("start = %v, want start failure", err)
 	}
@@ -189,9 +215,10 @@ func TestSystemTunnelDoesNotConsumeBorrowedFD(t *testing.T) {
 	}
 	defer r.Close()
 	defer w.Close()
+	live := func() bool { return true }
 	for _, fd := range []int{-1, int(r.Fd())} {
 		options := tun.Options{MTU: 1500}
-		dev, err := systemTunnel(fd)(&options, option.TunPlatformOptions{})
+		dev, err := systemTunnel(fd, live)(&options, option.TunPlatformOptions{})
 		if err == nil || dev != nil {
 			t.Fatal("unexpected TUN")
 		}
@@ -203,6 +230,12 @@ func TestSystemTunnelDoesNotConsumeBorrowedFD(t *testing.T) {
 	}
 	if _, err = r.Stat(); err != nil {
 		t.Fatal(err)
+	}
+	// After release the opener must not touch the fd number at all.
+	options := tun.Options{MTU: 1500}
+	dev, err := systemTunnel(int(r.Fd()), func() bool { return false })(&options, option.TunPlatformOptions{})
+	if err == nil || err.Error() != "VPN handle released" || dev != nil || options.FileDescriptor != 0 {
+		t.Fatalf("released opener = %v, fd %d", err, options.FileDescriptor)
 	}
 }
 
