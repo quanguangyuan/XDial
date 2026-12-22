@@ -32,3 +32,30 @@ export class Diagnostics {
     this.epoch = epoch;
   }
 }
+
+export class SessionEvent {
+  title: string;
+  time: number;
+  constructor(title: string, time: number) {
+    this.title = title;
+    this.time = time;
+  }
+}
+
+// Only retain recent, known transitions in memory. Never copy VPN messages or profile data.
+export class SessionHistory {
+  private events: SessionEvent[] = [];
+  private last: string = '';
+
+  observe(title: string, time: number): void {
+    if (title === this.last || !['未连接', '正在连接', '正在恢复连接', '已连接', '等待网络', '正在重试',
+      '正在断开', '连接失败', '正在切换场景', '连接超时，请检查 VPN 授权', '未获得 VPN 授权或启动失败', '断开请求失败'].includes(title)) return;
+    const initial = !this.last && title === '未连接';
+    this.last = title;
+    if (initial) return;
+    this.events.unshift(new SessionEvent(title, time));
+    if (this.events.length > 12) this.events.pop();
+  }
+
+  recent(): SessionEvent[] { return this.events.slice(); }
+}

@@ -73,6 +73,8 @@ const routes = JSON.parse(both);
 routes.scenarios.push({ id: 'office', name: 'Office', default_line_id: 'two' });
 const home = JSON.parse(native.document(JSON.stringify(routes), 'view', '', 2));
 assert.equal(home.selected, 'office');
+assert.equal(home.lineCount, routes.lines.length);
+assert.equal(home.ruleCount, routes.rule_sets?.length || 0);
 assert.deepEqual(home.cards.map(card => card.account), ['', 'two']);
 assert.deepEqual(home.scenarios.map(item => item.id), ['d', 'office']);
 assert.deepEqual(home.accounts, accounts(both));

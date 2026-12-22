@@ -31,7 +31,7 @@ export class ViewState {
 // scenario names, account fields, notices, paths or raw SDK errors.
 export function diagnosticReport(view: ViewState, lang: string = 'zh'): string {
   const en = lang === 'en';
-  const lines = ['XDial', (en ? 'Status: ' : '会话状态：') + localize(view.title, lang)];
+  const lines = [en ? 'XDial Diagnostics' : 'XDial 诊断', (en ? 'Status: ' : '会话状态：') + localize(view.title, lang)];
   const info = view.diagnostics;
   if (info) {
     lines.push((en ? 'Network: ' : '网络：') + localize(info.network, lang),

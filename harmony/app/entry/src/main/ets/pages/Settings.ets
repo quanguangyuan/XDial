@@ -1,4 +1,3 @@
-import { systemShare } from '@kit.ShareKit';
 import { Preferences } from './Preferences';
 import { SpeedMode, writeSetting } from '../DisplaySettings';
 import { initializeSeed } from '../Seed';
@@ -10,7 +9,7 @@ import { picker } from '@kit.CoreFileKit';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { Account, Catalog } from '../Catalog';
 import { exportProfile, importProfile } from '../Profile';
-import { diagnosticReport, ViewState } from '../SessionHost';
+import { ViewState } from '../SessionHost';
 
 class RowArgs {
   title: string = '';
@@ -22,8 +21,9 @@ class RowArgs {
 }
 class NoteArgs { text: string = ''; }
 
+export enum SettingsSheet { None, Resources, Diagnostics }
+
 export enum Pane {
-  Diagnostics = '诊断信息',
   Home = '首页',
   Account = 'VPN 账号',
   General = '设置',
@@ -40,21 +40,22 @@ export struct Settings {
   private openSettingsGroup(group: string): void {
     if (this.busy) return;
     this.notice = '';
-    if (group === 'lines') this.resources = true;
-    else if (group === 'diagnostics') this.pane = Pane.Diagnostics;
+    if (group === 'lines') this.openSheet(SettingsSheet.Resources);
+    else if (group === 'diagnostics') this.openSheet(SettingsSheet.Diagnostics);
     else this.pane = Pane.General;
   }
 
   private isSettingsGroupSelected(group: string): boolean {
-    return (group === 'general' && this.pane === Pane.General) ||
-      (group === 'diagnostics' && this.pane === Pane.Diagnostics) ||
-      (group === 'lines' && this.resources);
+    return (group === 'general' && this.pane === Pane.General && this.sheet === SettingsSheet.None) ||
+      (group === 'diagnostics' && this.sheet === SettingsSheet.Diagnostics) ||
+      (group === 'lines' && this.sheet === SettingsSheet.Resources);
   }
 
   @Prop account: Account;
   openAccount: (item: Account) => void = () => {};
   back: () => void = () => {};
-  @Link resources: boolean;
+  @Prop sheet: SettingsSheet;
+  openSheet: (sheet: SettingsSheet) => void = () => {};
   @Link mode: SpeedMode;
   @Link pane: Pane;
   @Link busy: boolean;
@@ -140,17 +141,6 @@ export struct Settings {
       primaryButton: { value: this.tr('取消', 'Cancel'), action: () => {} },
       secondaryButton: { value: this.tr('恢复', 'Reset'), action: () => this.reset() }
     });
-  }
-
-  private async shareReport(): Promise<void> {
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const data = new systemShare.SharedData({ utd: 'general.plain-text',
-        content: diagnosticReport(this.session, this.lang), title: this.tr('XDial 诊断', 'XDial diagnostics') });
-      await new systemShare.ShareController(data).show(ctx, {});
-    } catch {
-      this.notice = '无法打开分享面板';
-    }
   }
 
   private setLanguage(language: string): void {
@@ -307,15 +297,11 @@ export struct Settings {
   detail() {
     Scroll() {
       Column({ space: 14 }) {
-        if (this.notice && !this.resources) {
+        if (this.notice && this.sheet === SettingsSheet.None) {
           Text(this.local(this.notice)).fontSize(15).fontColor($r('app.color.warning'))
         }
         if (this.pane === Pane.General) {
           this.settingsContent()
-        } else if (this.pane === Pane.Diagnostics) {
-          Column({ space: 18 }) {
-            Text(diagnosticReport(this.session, this.lang)).fontColor($r('app.color.ink')).lineHeight(26)
-          }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor($r('app.color.surface')).borderRadius(20)
         } else if (this.pane === Pane.Account) {
           AccountEditor({ version: this.saved.version, item: this.account, idle: this.session.canStart, busy: $busy, done: async () => {
             await this.reload();
@@ -356,15 +342,6 @@ export struct Settings {
       if (this.pane === Pane.Account) {
         Button(this.tr('取消', 'Cancel')).height(44).backgroundColor($r('app.color.surface')).fontColor($r('app.color.accent'))
           .enabled(!this.busy).onClick(this.back)
-      } else if (this.pane === Pane.Diagnostics) {
-        Button({ type: ButtonType.Circle }) {
-          Shape() {
-            Path().commands('M8 8H5v13h14V8h-3 M12 15V3 M7.5 7.5 12 3l4.5 4.5')
-              .fill(Color.Transparent).stroke($r('app.color.accent')).strokeWidth('1.6px')
-              .strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
-          }.width(23).height(23).viewPort({ width: '24px', height: '24px' }).accessibilityLevel('no')
-        }.width(48).height(48).backgroundColor(Color.Transparent)
-          .accessibilityText(this.tr('分享诊断', 'Share diagnostics')).onClick(() => { this.shareReport(); })
       }
     }.width('100%').constraintSize({ minHeight: 56 })
       .padding({ left: this.pane === Pane.Account ? 16 : 8, right: 16 })

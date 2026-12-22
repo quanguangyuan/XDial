@@ -563,6 +563,18 @@ testSettings();
 testRedaction();
 console.log('Harmony settings persistence and diagnostic redaction passed');
 
+const history = new kit.SessionHistory();
+history.observe('未连接', 1);
+history.observe('private-value', 2);
+assert.deepEqual(history.recent(), []);
+history.observe('正在连接', 3);
+history.observe('正在连接', 4);
+assert.deepEqual(history.recent().map(event => event.time), [3]);
+for (let i = 0; i < 20; i++) history.observe(i % 2 ? '未连接' : '已连接', 5 + i);
+assert.equal(history.recent().length, 12);
+assert.equal(history.recent()[0].time, 24);
+assert.doesNotMatch(api.diagnosticReport(view), /private-value|时间线|对象计数/);
+
 const { DialMotion } = loadModule('DialMotion', {});
 const wheel = new DialMotion();
 wheel.begin(0, 0);

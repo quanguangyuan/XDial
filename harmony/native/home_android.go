@@ -86,6 +86,9 @@ func homeView(p *config.Profile, accounts []homeAccount) (string, error) {
 		cards = append(cards, card)
 	}
 
-	out, err := json.Marshal(map[string]any{"scenarios": scenes, "cards": cards, "accounts": accounts, "selected": selected})
+	out, err := json.Marshal(map[string]any{
+		"scenarios": scenes, "cards": cards, "accounts": accounts, "selected": selected,
+		"lineCount": len(p.Lines), "ruleCount": len(p.RuleSets),
+	})
 	return string(out), err
 }

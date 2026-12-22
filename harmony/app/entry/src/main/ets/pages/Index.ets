@@ -11,7 +11,9 @@ import { SessionHost, ViewState } from '../SessionHost';
 import { Monitor, Network } from '../Network';
 import { Home } from './Home';
 import { Scenes } from './Scenes';
-import { Settings, Pane } from './Settings';
+import { DiagnosticSheet } from './DiagnosticSheet';
+import { SessionHistory } from '../Diagnostics';
+import { Settings, Pane, SettingsSheet } from './Settings';
 
 @Entry
 @Component
@@ -21,7 +23,9 @@ struct Index {
   @State busy: boolean = false;
   @State notice: string = '';
   @State mode: SpeedMode = SpeedMode.Bytes;
-  @State resources: boolean = false;
+  @State sheetVisible: boolean = false;
+  @State sheet: SettingsSheet = SettingsSheet.Resources;
+  private history: SessionHistory = new SessionHistory();
   @State editing: boolean = false;
   @State pane: Pane = Pane.Home;
   @State widthVp: number = 390;
@@ -48,9 +52,9 @@ struct Index {
 
   private back(): void {
     this.notice = '';
-    if (this.resources) {
+    if (this.sheetVisible) {
       if (this.editing) this.editing = false;
-      else this.resources = false;
+      else this.sheetVisible = false;
       return;
     }
     this.pane = this.pane === Pane.General || (this.pane === Pane.Account && this.fromHome) ? Pane.Home : Pane.General;
@@ -115,6 +119,7 @@ struct Index {
     }
     this.host = new SessionHost(this.dir, ctx.applicationInfo.name, state => {
       const stopped = state.canStart && !this.session.canStart;
+      this.history.observe(state.title, Date.now());
       this.session = state;
       if (stopped && !this.busy) this.refresh();
       this.tryLaunch();
@@ -226,13 +231,17 @@ struct Index {
   }
 
   @Builder
-  resourceSheet() {
-    Scenes({ editing: $editing, back: () => this.back(), choose: (index: number) => this.choose(index),
-      idle: this.session.canStart, selected: this.session.scenarios.selected, saved: this.saved,
-      busy: $busy, notice: $notice, reload: () => this.refresh() })
+  settingsSheet() {
+    if (this.sheet === SettingsSheet.Diagnostics) {
+      DiagnosticSheet({ session: this.session, saved: this.saved, history: this.history, back: () => this.back() })
+    } else if (this.sheet === SettingsSheet.Resources) {
+      Scenes({ editing: $editing, back: () => this.back(), choose: (index: number) => this.choose(index),
+        idle: this.session.canStart, selected: this.session.scenarios.selected, saved: this.saved,
+        busy: $busy, notice: $notice, reload: () => this.refresh() })
+    }
   }
 
-  private dismissResources(action: DismissSheetAction): void {
+  private dismissSheet(action: DismissSheetAction): void {
     if (this.busy) return;
     this.notice = '';
     if (action.reason === DismissReason.PRESS_BACK && this.editing) {
@@ -240,7 +249,7 @@ struct Index {
       return;
     }
     this.editing = false;
-    this.resources = false;
+    this.sheetVisible = false;
     action.dismiss();
   }
 
@@ -257,21 +266,25 @@ struct Index {
             this.pane = Pane.General;
           } })
       } else {
-        Settings({ resources: $resources, mode: $mode, pane: $pane, busy: $busy, notice: $notice,
+        Settings({ sheet: this.sheetVisible ? this.sheet : SettingsSheet.None,
+          openSheet: (sheet: SettingsSheet) => {
+            this.sheet = sheet;
+            this.sheetVisible = true;
+          }, mode: $mode, pane: $pane, busy: $busy, notice: $notice,
           saved: this.saved, session: this.session, wide: this.widthVp >= 700, shortSettings: this.heightVp < 430,
           account: this.account, openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
           reload: () => this.refresh() })
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.canvas'))
     .onAreaChange((_, area) => { this.widthVp = Number(area.width); this.heightVp = Number(area.height); })
-      .bindSheet(this.resources, this.resourceSheet(), {
+      .bindSheet(this.sheetVisible, this.settingsSheet(), {
         height: '96%',
         preferType: SheetType.BOTTOM,
         backgroundColor: $r('app.color.canvas'),
         maskColor: '#66000000',
         showClose: false,
         dragBar: false,
-        onWillDismiss: (action: DismissSheetAction) => { this.dismissResources(action); }
+        onWillDismiss: (action: DismissSheetAction) => { this.dismissSheet(action); }
       })
   }
 }
