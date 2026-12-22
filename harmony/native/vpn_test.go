@@ -674,6 +674,34 @@ func TestSessionFailureRedactsCauses(t *testing.T) {
 	}
 }
 
+func TestHomeScenarioIcons(t *testing.T) {
+	const raw = `{"lines":[{"id":"direct","type":"direct","enabled":true},{"id":"work","type":"vpn","vpn_server":"vpn.example.org","enabled":true}],
+ "rule_sets":[{"id":"corp","type":"manual","domains":["example.org"],"enabled":true}],
+ "scenarios":[{"id":"plain","default_line_id":"direct"},
+ {"id":"remote","default_line_id":"work"},
+ {"id":"split","default_line_id":"direct","bindings":[{"rule_set_id":"corp","line_id":"work"}]},
+ {"id":"trip","icon":"travel","default_line_id":"work"},
+ {"id":"house","icon":"home","default_line_id":"direct"},
+ {"id":"port","icon":"hongkong","default_line_id":"direct"}],"active_scenario_id":"plain"}`
+	view, err := documentAction(raw, "view", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Cards []homeScene `json:"cards"`
+	}
+	if err := json.Unmarshal([]byte(view), &result); err != nil {
+		t.Fatal(err)
+	}
+	var icons []string
+	for _, card := range result.Cards {
+		icons = append(icons, card.Icon)
+	}
+	if !slices.Equal(icons, []string{"wifi", "regional", "office", "travel", "home", "hongkong"}) {
+		t.Fatalf("unexpected home icons %v", icons)
+	}
+}
+
 func TestSettingsCountsBindingsToDefaultLine(t *testing.T) {
 	const raw = `{"lines":[{"id":"direct","type":"direct","enabled":true}],
  "rule_sets":[{"id":"local","type":"manual","domains":["example.org"],"enabled":true}],

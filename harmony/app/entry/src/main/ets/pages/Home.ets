@@ -91,12 +91,15 @@ export struct Home {
     return card.target === '直连' ? this.tr('全部流量直连', 'All traffic direct') : this.tr('全部流量走', 'All traffic via ') + card.target;
   }
 
-  private glyph(icon: string): string {
+  // Same 24-unit paths and icon keys as Android HomeCard and drawable/home_*.xml.
+  private scenarioIcon(icon: string): Resource {
     switch (icon) {
-      case 'office': return '▦';
-      case 'travel': return '✈';
-      case 'harbor': case 'hongkong': return '⚓';
-      default: return '◎';
+      case 'office': return $r('app.media.home_office');
+      case 'regional': return $r('app.media.home_regional');
+      case 'travel': return $r('app.media.home_travel');
+      case 'harbor': case 'hongkong': return $r('app.media.home_harbor');
+      case 'home': return $r('app.media.home_house');
+      default: return $r('app.media.home_wifi');
     }
   }
 
@@ -145,10 +148,13 @@ export struct Home {
   @Builder
   scenario(label: string, index: number, selected: boolean) {
     Row({ space: 14 }) {
-      Text(this.glyph(this.saved.cards[index - 1]?.icon || '')).width(44).height(44)
-        .textAlign(TextAlign.Center).fontSize(18).borderRadius(13)
-        .fontColor(selected ? $r('app.color.surface') : $r('app.color.accent'))
-        .backgroundColor(selected ? $r('app.color.accent') : $r('app.color.surface_muted'))
+      Stack() {
+        if (!selected) {
+          Row().width(44).height(44).borderRadius(13).backgroundColor($r('app.color.accent')).opacity(0.12)
+        }
+        Image(this.scenarioIcon(this.saved.cards[index - 1]?.icon || '')).width(18).height(18)
+          .fillColor(selected ? $r('app.color.surface') : $r('app.color.accent')).accessibilityLevel('no')
+      }.width(44).height(44).borderRadius(13).backgroundColor(selected ? $r('app.color.accent') : Color.Transparent)
       Column({ space: 3 }) {
         Text(label).fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         Text(this.summary(this.saved.cards[index - 1])).fontSize(14).fontColor($r('app.color.ink_secondary'))
@@ -156,13 +162,14 @@ export struct Home {
       if (index === this.session.switching) {
         LoadingProgress().width(22).height(22)
       } else {
-        Radio({ value: index.toString(), group: 'scenario' }).checked(selected)
-          .radioStyle({ checkedBackgroundColor: $r('app.color.accent'), uncheckedBorderColor: $r('app.color.hairline'),
-            indicatorColor: $r('app.color.surface') }).hitTestBehavior(HitTestMode.None)
+        Image(selected ? $r('app.media.home_checked') : $r('app.media.home_circle'))
+          .width(21).height(21).fillColor(selected ? $r('app.color.accent') : $r('app.color.hairline'))
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
       }
     }.width('100%').padding(16).backgroundColor($r('app.color.surface')).borderRadius(22)
     .border({ width: selected ? 1.5 : 0, color: $r('app.color.accent') })
-    .accessibilityGroup(true).enabled(!this.busy && this.session.switching === 0 && (this.session.connected || this.session.canStart))
+    .accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.RADIO).accessibilityChecked(selected)
+    .enabled(!this.busy && this.session.switching === 0 && (this.session.connected || this.session.canStart))
     .onClick(() => this.chooseScene(index, label))
   }
 

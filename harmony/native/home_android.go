@@ -42,6 +42,11 @@ func homeView(p *config.Profile, accounts []homeAccount) (string, error) {
 	cards := []homeScene{}
 	for _, s := range p.Scenarios {
 		card := homeScene{Icon: s.Icon, Target: s.DefaultLineID, BindingCount: len(s.Bindings)}
+		switch card.Icon {
+		case "office", "regional", "travel", "home", "harbor", "hongkong":
+		default:
+			card.Icon = ""
+		}
 		if line := p.FindLine(s.DefaultLineID); line != nil {
 			if line.Name != "" {
 				card.Target = line.Name
@@ -56,13 +61,21 @@ func homeView(p *config.Profile, accounts []homeAccount) (string, error) {
 			card.Target = "直连"
 		}
 		for _, b := range s.Bindings {
-			if rule := p.FindRuleSet(b.RuleSetID); rule != nil && rule.Enabled && b.LineID != s.DefaultLineID &&
-				b.RuleSetID != "xdial-connectivity-direct" && b.RuleSetID != "xdial-connectivity-anyconnect" {
+			if b.RuleSetID == "xdial-connectivity-direct" || b.RuleSetID == "xdial-connectivity-anyconnect" {
+				continue
+			}
+			// Android HomeCard infers the icon from the configured exits, independently of the summary count.
+			if card.Icon == "" {
+				if line := p.FindLine(b.LineID); line != nil && line.Type != config.LineTypeDirect {
+					card.Icon = "office"
+				}
+			}
+			if rule := p.FindRuleSet(b.RuleSetID); rule != nil && rule.Enabled && b.LineID != s.DefaultLineID {
 				card.Rules++
 			}
 		}
-		if card.Icon == "" && card.Rules > 0 {
-			card.Icon = "office"
+		if card.Icon == "" {
+			card.Icon = "wifi"
 		}
 		scenes = append(scenes, choice{s.ID, s.Name})
 		current := *p
