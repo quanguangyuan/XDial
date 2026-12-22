@@ -455,6 +455,7 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		pollWifi()
 		pollRecovery()
 		watchNetwork()
+		pollUpdates()
 		return 0
 	case 0x10:
 		hideTray()
@@ -589,6 +590,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return visible()
 		})
 	case trayMessage:
+		if l == 0x405 && loginWindow == nil && updateBalloonClicked() { // NIN_BALLOONUSERCLICK
+			return 0
+		}
 		if loginWindow != nil {
 			switch l {
 			case 0x202:

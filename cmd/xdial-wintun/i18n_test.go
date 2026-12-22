@@ -188,6 +188,16 @@ func TestMainSurfacesTranslated(t *testing.T) {
 		{wifiChecking: true, prefs: startupPrefs{uiPrefs: uiPrefs{Appearance: "dark"}}},
 		{prefs: startupPrefs{uiPrefs: uiPrefs{Appearance: "light"}}},
 	}
+	base, _ := feedBase(testFeed)
+	rel, _ := parseUpdateManifest(base, testManifest(nil), "amd64")
+	for stage := updateIdle; stage <= updateClosed; stage++ {
+		for support := updateManual; support <= updateAvailable; support++ {
+			states = append(states, generalState{updates: updateRow(updateState{stage: stage, release: rel}, support)})
+		}
+	}
+	plain := rel
+	plain.notes = "" // release notes come from the feed as written, like Android
+	assertEnglish(t, "update", "发现新版本", "安装更新", "XDial 有新版本", "无法保存更新文件。", updateConfirm(plain))
 	for _, st := range states {
 		for page := generalStartup; page <= generalAbout; page++ {
 			for _, r := range generalRows(page, st) {

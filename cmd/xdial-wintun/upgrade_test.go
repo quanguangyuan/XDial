@@ -66,6 +66,26 @@ func TestUpgradeAllowed(t *testing.T) {
 	if !upgradeAllowed(f, "Employee", "员工版", upgradeRoot) {
 		t.Fatal("rejected another revision")
 	}
+	// Current registrations: a real version, the commit kept in XDialBuild.
+	f = upgradeFixture()
+	f.name, f.version, f.build = "XDial 员工版 网卡服务版", "0.1.0.1187", "Employee-5c3b8db"
+	if !upgradeAllowed(f, "Employee", "员工版", upgradeRoot) {
+		t.Fatal("rejected a versioned installation")
+	}
+	for name, change := range map[string]func(*installFacts){
+		"commit in name":  func(f *installFacts) { f.name = "XDial 员工版 Employee-5c3b8db 网卡服务版" },
+		"other edition":   func(f *installFacts) { f.build = "Public-5c3b8db" },
+		"bad build":       func(f *installFacts) { f.build = "Employee-..\\abc" },
+		"three parts":     func(f *installFacts) { f.version = "0.1.0" },
+		"text version":    func(f *installFacts) { f.version = "Employee-5c3b8db" },
+		"oversize number": func(f *installFacts) { f.version = "0.1.0.70000" },
+	} {
+		g := f
+		change(&g)
+		if upgradeAllowed(g, "Employee", "员工版", upgradeRoot) {
+			t.Error("accepted", name)
+		}
+	}
 	public := `C:\Program Files\XDialWintunPublic`
 	f = installFacts{location: public, uninstall: `"` + public + `\Uninstall.exe"`, name: "XDial 公版 Public-5c3b8db 网卡服务版", version: "Public-5c3b8db", entries: []string{"xdial-wintun-tray.exe", "Uninstall.exe"}}
 	if !upgradeAllowed(f, "Public", "公版", public) || upgradeAllowed(f, "Employee", "员工版", upgradeRoot) {

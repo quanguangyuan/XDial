@@ -8,6 +8,7 @@ CRCCheck force
 !define MUI_ICON "xdial.ico"
 !define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 !ifdef EDITION
 !define APP "XDial ${EDITION} ${REV}"
 !else
@@ -93,6 +94,11 @@ Section "主程序和开始菜单入口（必选）" Main
  WriteRegStr HKCU "${KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
  WriteRegDWORD HKCU "${KEY}" "NoModify" 1
  WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+ WriteRegStr HKCU "${KEY}" "Publisher" "X.D. Network Inc."
+ IfErrors rollback
+ ; GetSize clears the error flag, so check before and after.
+ ${GetSize} "$INSTDIR" "/M=*.exe /S=0K /G=0" $R0 $R1 $R2
+ WriteRegDWORD HKCU "${KEY}" "EstimatedSize" $R0
  IfErrors rollback
  Goto done
  collision:

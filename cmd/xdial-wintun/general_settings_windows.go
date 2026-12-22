@@ -20,8 +20,12 @@ func generalSnapshot() generalState {
 		wifiDenied:   wifi.denied,
 		wifiRead:     wifi.last.name != "",
 		wifiChecking: wifi.pending != nil && wifi.last.name == "" && !wifi.denied,
-		version:      panelVersion(),
+		version:      settingsVersion(),
 		edition:      editionName(),
+		updates:      currentUpdateRow(),
+	}
+	if rev := runningRevision(); rev != "unknown" {
+		st.revision = rev[:7]
 	}
 	if tray.homeSession && tray.phase == trayOnline {
 		st.connected = true
@@ -79,9 +83,11 @@ func generalAct(r generalRow) {
 		openLocationSettings()
 	case keyInstall:
 		showInstallStatus()
+	case keyUpdates:
+		updateAct()
 	case keyUninstall:
-		if message("卸载 XDial", tr("将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" … 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件。配置库和已保存的账号默认保留；如需一并删除，请先退出托盘，再在卸载向导中勾选「删除所有数据（配置和已保存的账号）」。",
-			"Windows Installed apps will open. Find “XDial "+editionName()+" … 网卡服务版” in the list and choose Uninstall; Windows asks for administrator approval.\n\nUninstalling removes the adapter service and program files. The configuration library and saved accounts are kept by default; to delete them too, quit the tray first, then select “删除所有数据（配置和已保存的账号）” in the uninstall wizard."), 0x124) {
+		if message("卸载 XDial", tr("将打开 Windows「已安装的应用」。在列表中找到「XDial "+editionName()+" 网卡服务版」并选择卸载，卸载需要管理员确认。\n\n卸载会移除网卡服务和程序文件。配置库和已保存的账号默认保留；如需一并删除，请先退出托盘，再在卸载向导中勾选「删除所有数据（配置和已保存的账号）」。",
+			"Windows Installed apps will open. Find “XDial "+editionName()+" 网卡服务版” in the list and choose Uninstall; Windows asks for administrator approval.\n\nUninstalling removes the adapter service and program files. The configuration library and saved accounts are kept by default; to delete them too, quit the tray first, then select “删除所有数据（配置和已保存的账号）” in the uninstall wizard."), 0x124) {
 			shell32.NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(wide("open"))), uintptr(unsafe.Pointer(wide("ms-settings:appsfeatures"))), 0, 0, 1)
 		}
 	}
@@ -130,6 +136,7 @@ func notifyUser(on bool, title, body string) {
 	if !on || tray.hwnd == 0 || tray.quitting {
 		return
 	}
+	updates.balloon = false // a later balloon replaces the update notice
 	n := trayNotification()
 	n.Flags |= 0x10 // NIF_INFO
 	n.InfoFlags = 1 // NIIF_INFO

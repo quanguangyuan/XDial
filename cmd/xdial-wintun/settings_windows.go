@@ -172,6 +172,9 @@ func dialogOwner() uintptr {
 	return tray.hwnd
 }
 
+// settingsStartGeneral opens the next settings window on a 通用 page.
+var settingsStartGeneral generalPage
+
 func showSettings() {
 	if settingsWindow != nil || tray.menu || tray.quitting || formDraft != nil {
 		return
@@ -249,7 +252,12 @@ func (s *settingsDialog) init() bool {
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsSearch), searchCallback, 1, 0)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
-	s.refresh()
+	if p := settingsStartGeneral; p != generalNone {
+		settingsStartGeneral = generalNone
+		s.openGeneral(p)
+	} else {
+		s.refresh()
+	}
 	return true
 }
 

@@ -8,14 +8,29 @@ CRCCheck force
 !define MUI_ICON "xdial.ico"
 !define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
-!define APP "XDial ${EDITION} ${REV} 网卡服务版"
+!include "FileFunc.nsh"
+; REV is the edition and commit (Employee-5c3b8db) and identifies this
+; installer to its uninstaller. VERSION is the four-part version Windows
+; shows (0.1.0.1187), LABEL the same as the app shows it: 0.1.0 (1187).
+!ifndef VERSION
+!error "Pass -DVERSION=major.minor.patch.build"
+!endif
+!define APP "XDial ${EDITION} 网卡服务版"
+; The subject of the company code-signing certificate.
+!define PUBLISHER "X.D. Network Inc."
 !define GUI "xdial-wintun-tray.exe"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XDialWintun${MODE}"
 !define ROOT "$PROGRAMFILES64\XDialWintun${MODE}"
 Name "${APP}"
 OutFile "${SETUP}"
+VIProductVersion "${VERSION}"
+VIFileVersion "${VERSION}"
+!ifdef SIGN
+; The uninstaller is written by makensis; sign it before it is embedded.
+!uninstfinalize '${SIGN} "%1"' = 0
+!endif
 !define MUI_WELCOMEPAGE_TITLE "安装 XDial 网卡服务版"
-!define MUI_WELCOMEPAGE_TEXT "安装会注册自动启动的本机服务并创建 Wintun 虚拟网卡，可能安装驱动。服务仅供安装时的桌面用户使用。退出托盘后仍保留网卡。默认不会自动登录，可在设置的「启动与连接」开启。$\r$\n$\r$\n已安装同版别时将就地升级：断开连接，退出托盘，替换程序并重启服务。账号、配置、服务绑定的桌面用户和网卡驱动都会保留。$\r$\n$\r$\n点拨盘即使用已保存的账号连接，临时路由和 DNS 会影响所有应用。断开后清理，卸载时移除服务和网卡。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${LABEL}$\r$\n$\r$\n安装会注册自动启动的本机服务并创建 Wintun 虚拟网卡，可能安装驱动。服务仅供安装时的桌面用户使用。退出托盘后仍保留网卡。默认不会自动登录，可在设置的「启动与连接」开启。$\r$\n$\r$\n已安装同版别时将就地升级：断开连接，退出托盘，替换程序并重启服务。账号、配置、服务绑定的桌面用户和网卡驱动都会保留。$\r$\n$\r$\n点拨盘即使用已保存的账号连接，临时路由和 DNS 会影响所有应用。断开后清理，卸载时移除服务和网卡。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "从开始菜单打开「${APP}」。确认账号后，点击拨盘连接。请勿以管理员身份运行托盘。"
@@ -25,9 +40,30 @@ OutFile "${SETUP}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductName" "XDial ${EDITION}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "CompanyName" "${PUBLISHER}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "© ${PUBLISHER}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "${APP}安装程序"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${LABEL}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "Comments" "${REV}"
 
 Var OldName
 Var OldVersion
+Var OldBuild
+
+; Programs and Features: publisher, version, size and commit. DisplayName
+; and DisplayVersion are written by the callers, which may restore them.
+!macro Describe
+ WriteRegStr HKLM "${KEY}" "XDialBuild" "${REV}"
+ WriteRegStr HKLM "${KEY}" "Publisher" "${PUBLISHER}"
+ WriteRegStr HKLM "${KEY}" "Comments" "Windows Wintun 网卡服务版"
+ WriteRegDWORD HKLM "${KEY}" "VersionMajor" ${MAJOR}
+ WriteRegDWORD HKLM "${KEY}" "VersionMinor" ${MINOR}
+ ; The program and uninstaller in KiB. Upgrade backups do not count.
+ ${GetSize} "$INSTDIR" "/M=*.exe /S=0K /G=0" $R0 $R1 $R2
+ WriteRegDWORD HKLM "${KEY}" "EstimatedSize" $R0
+!macroend
 
 Section
  SetShellVarContext all
@@ -54,12 +90,15 @@ Section
  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${GUI}"
  IfErrors failed
  WriteRegStr HKLM "${KEY}" "DisplayName" "${APP}"
- WriteRegStr HKLM "${KEY}" "DisplayVersion" "${REV}"
+ WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VERSION}"
  WriteRegStr HKLM "${KEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\${GUI}"
  WriteRegStr HKLM "${KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
  WriteRegDWORD HKLM "${KEY}" "NoModify" 1
  WriteRegDWORD HKLM "${KEY}" "NoRepair" 1
+ IfErrors failed
+ ; GetSize clears the error flag, so check before and after.
+ !insertmacro Describe
  IfErrors failed
  ExecWait '"$INSTDIR\${GUI}" -install-adapter' $0
  IfErrors failed
@@ -87,6 +126,7 @@ Section
  StrCpy $1 0
  ReadRegStr $OldName HKLM "${KEY}" "DisplayName"
  ReadRegStr $OldVersion HKLM "${KEY}" "DisplayVersion"
+ ReadRegStr $OldBuild HKLM "${KEY}" "XDialBuild"
  ; Stage both files first. A failure here changes nothing.
  InitPluginsDir
  ClearErrors
@@ -119,8 +159,10 @@ Section
  ClearErrors
  SetOutPath "$INSTDIR"
  WriteRegStr HKLM "${KEY}" "DisplayName" "${APP}"
- WriteRegStr HKLM "${KEY}" "DisplayVersion" "${REV}"
+ WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VERSION}"
  WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\${GUI}"
+ IfErrors upgrade_restore
+ !insertmacro Describe
  CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${GUI}"
  IfErrors upgrade_restore
  ; The service keeps its name, image path and bound desktop user.
@@ -143,6 +185,11 @@ Section
  Delete "$SMPROGRAMS\${APP}.lnk"
  WriteRegStr HKLM "${KEY}" "DisplayName" "$OldName"
  WriteRegStr HKLM "${KEY}" "DisplayVersion" "$OldVersion"
+ ; Older uninstallers read the revision from DisplayVersion instead.
+ StrCmp $OldBuild "" 0 +3
+ DeleteRegValue HKLM "${KEY}" "XDialBuild"
+ Goto +2
+ WriteRegStr HKLM "${KEY}" "XDialBuild" "$OldBuild"
  IfFileExists "$INSTDIR\Uninstall.exe.upgrade-old" 0 upgrade_restore_gui
  Delete "$INSTDIR\Uninstall.exe"
  ClearErrors
@@ -184,7 +231,7 @@ Section "-Uninstall"
  SetShellVarContext all
  SetRegView 64
  StrCmp $INSTDIR "${ROOT}" 0 failed
- ReadRegStr $0 HKLM "${KEY}" "DisplayVersion"
+ ReadRegStr $0 HKLM "${KEY}" "XDialBuild"
  StrCmp $0 "${REV}" 0 failed
  ; $2 is 1 when the data was to be deleted but stays in place.
  StrCpy $2 0

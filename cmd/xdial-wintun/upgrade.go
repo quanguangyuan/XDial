@@ -23,6 +23,9 @@ const (
 // directory say about an existing installation.
 type installFacts struct {
 	location, uninstall, name, version string
+	// XDialBuild: the edition and revision, such as Employee-5c3b8db. Older
+	// installers had no such value and wrote it as DisplayVersion instead.
+	build string
 	// Directory entries. Subdirectories carry a trailing backslash.
 	entries []string
 }
@@ -32,8 +35,16 @@ type installFacts struct {
 // stays the user's to uninstall first. Revisions are commits and have no
 // order, so a downgrade or the same revision is accepted.
 func upgradeAllowed(f installFacts, mode, label, root string) bool {
-	rev, ok := strings.CutPrefix(f.version, mode+"-")
-	if !ok || !shortRevision(rev) || f.name != "XDial "+label+" "+f.version+" 网卡服务版" {
+	id, name := f.version, "XDial "+label+" "+f.version+" 网卡服务版"
+	if f.build != "" {
+		// Current installers show a real version and a name without the commit.
+		id, name = f.build, "XDial "+label+" 网卡服务版"
+		if !dottedVersion(f.version) {
+			return false
+		}
+	}
+	rev, ok := strings.CutPrefix(id, mode+"-")
+	if !ok || !shortRevision(rev) || f.name != name {
 		return false
 	}
 	if !strings.EqualFold(f.location, root) || !strings.EqualFold(f.uninstall, `"`+root+`\`+installedUninstall+`"`) {
@@ -52,6 +63,16 @@ func upgradeAllowed(f installFacts, mode, label, root string) bool {
 		}
 	}
 	return gui && uninstall
+}
+
+// dottedVersion is the DisplayVersion current installers write: 0.1.0.1187.
+func dottedVersion(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	_, ok := parseAppVersion(strings.Join(parts[:3], "."), parts[3])
+	return ok
 }
 
 func shortRevision(s string) bool {

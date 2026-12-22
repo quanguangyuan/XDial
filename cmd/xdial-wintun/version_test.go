@@ -39,3 +39,29 @@ func TestRunningRevision(t *testing.T) {
 		}
 	}
 }
+
+func TestAppVersion(t *testing.T) {
+	savedRev, savedName, savedBuild := buildRevision, buildVersion, buildNumber
+	defer func() { buildRevision, buildVersion, buildNumber = savedRev, savedName, savedBuild }()
+	buildRevision = "123abcd0123456789abcdef0123456789abcdef0"
+	buildVersion, buildNumber = "0.1.0", "1187"
+	v, ok := runningVersion()
+	if !ok || v.label() != "0.1.0 (1187)" || v.dotted() != "0.1.0.1187" || v.build != 1187 {
+		t.Fatal("stamped version", v, ok)
+	}
+	if panelVersion() != "0.1.0 (1187) · 123abcd" || settingsVersion() != "0.1.0 (1187)" ||
+		diagnosticVersion() != "XDial Wintun 实验版 · 0.1.0 (1187) · "+buildRevision {
+		t.Fatal(panelVersion(), settingsVersion(), diagnosticVersion())
+	}
+	for _, bad := range [][2]string{{"0.1", "1"}, {"0.1.0.1", "1"}, {"0.01.0", "1"}, {"0.1.0", "0"}, {"0.1.0", "65536"},
+		{"0.1.0", "-1"}, {"0.1.x", "1"}, {"", ""}, {"0.1.0", "01"}, {"0.1.0", " 1"}} {
+		if _, ok := parseAppVersion(bad[0], bad[1]); ok {
+			t.Error("accepted", bad)
+		}
+	}
+	// A version without a trusted revision is not shown.
+	buildRevision = "x"
+	if _, ok := runningVersion(); ok || !strings.Contains(panelVersion(), "未标版本") {
+		t.Fatal("version without revision")
+	}
+}

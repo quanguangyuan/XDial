@@ -52,7 +52,9 @@ type generalState struct {
 	wifiRead     bool // a Wi-Fi name has been read on this run
 	wifiChecking bool
 	version      string
+	revision     string // seven hex digits, empty when unstamped
 	edition      string
+	updates      generalRow // the 关于与更新 update row; zero means manual updates
 	// The running home dial, for the SOCKS5 status line.
 	connected      bool
 	sessionSOCKS   int // the port the running session was reviewed with, 0 if none
@@ -156,10 +158,15 @@ func generalRows(page generalPage, st generalState) []generalRow {
 			{key: keyUninstall, name: "卸载…", detail: "在 Windows「已安装的应用」中卸载 XDial", act: true},
 		}
 	case generalAbout:
-		return []generalRow{
-			{key: keyVersion, name: "XDial", state: st.version, detail: tr("Windows Wintun "+st.edition+" · 测试版", "Windows Wintun "+uiText(st.edition)+" · Beta")},
-			{key: keyUpdates, name: "手动更新", disabled: true, detail: "测试版不接收自动更新。直接运行同版别的新安装器即可就地升级，账号和配置会保留。"},
+		detail := tr("Windows Wintun "+st.edition+" · 测试版", "Windows Wintun "+uiText(st.edition)+" · Beta")
+		if st.revision != "" {
+			detail += " · " + st.revision
 		}
+		up := st.updates
+		if up.key == "" {
+			up = updateRow(updateState{}, updateManual)
+		}
+		return []generalRow{{key: keyVersion, name: "XDial", state: st.version, detail: detail}, up}
 	}
 	return nil
 }

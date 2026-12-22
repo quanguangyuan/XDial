@@ -71,6 +71,7 @@ func readInstallFacts(root string) installFacts {
 	f.uninstall, _, _ = k.GetStringValue("UninstallString")
 	f.name, _, _ = k.GetStringValue("DisplayName")
 	f.version, _, _ = k.GetStringValue("DisplayVersion")
+	f.build, _, _ = k.GetStringValue("XDialBuild")
 	entries, e := os.ReadDir(root)
 	if e != nil {
 		return installFacts{}
