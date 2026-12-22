@@ -15,13 +15,36 @@ var gdi = windows.NewLazySystemDLL("gdi32.dll")
 type paintRect struct{ left, top, right, bottom int32 }
 
 func (s *surface) flush() { s.flushAt(0, 0) }
+
+// flushAt copies the rendered pixels into s.dc at (x, y). The pixels go into
+// a 32-bit DIB section we own and reach the target with BitBlt, the same path
+// as the final copy to the window. SetDIBitsToDevice into a device-dependent
+// memory bitmap failed on some display drivers: the panel stayed black and
+// only the GDI text drawn afterwards appeared.
 func (s *surface) flushAt(x, y int32) {
+	if s.w <= 0 || s.h <= 0 || len(s.pix) < s.w*s.h {
+		return
+	}
 	header := struct {
 		Size          uint32
 		Width, Height int32
 		Planes, Bits  uint16
 		Rest          [6]uint32
 	}{40, int32(s.w), -int32(s.h), 1, 32, [6]uint32{}}
+	var bits unsafe.Pointer
+	section, _, _ := gdi.NewProc("CreateDIBSection").Call(s.dc, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if section != 0 && bits != nil {
+		defer gdi.NewProc("DeleteObject").Call(section)
+		copy(unsafe.Slice((*uint32)(bits), s.w*s.h), s.pix[:s.w*s.h])
+		if src, _, _ := gdi.NewProc("CreateCompatibleDC").Call(s.dc); src != 0 {
+			defer gdi.NewProc("DeleteDC").Call(src)
+			old, _, _ := gdi.NewProc("SelectObject").Call(src, section)
+			defer gdi.NewProc("SelectObject").Call(src, old)
+			if r, _, _ := gdi.NewProc("BitBlt").Call(s.dc, uintptr(x), uintptr(y), uintptr(s.w), uintptr(s.h), src, 0, 0, 0xcc0020); r != 0 {
+				return
+			}
+		}
+	}
 	gdi.NewProc("SetDIBitsToDevice").Call(s.dc, uintptr(x), uintptr(y), uintptr(s.w), uintptr(s.h), 0, 0, 0, uintptr(s.h), uintptr(unsafe.Pointer(&s.pix[0])), uintptr(unsafe.Pointer(&header)), 0)
 }
 
