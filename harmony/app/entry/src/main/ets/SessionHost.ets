@@ -4,7 +4,7 @@ import { ExtensionBinding } from './ExtensionBinding';
 import { SessionKeepAlive, SessionStatus } from './SessionKeepAlive';
 import { appManager } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
-import { Diagnostics, trafficTotal } from './Diagnostics';
+import { Diagnostics, trafficTotal, EgressResult, parseEgress } from './Diagnostics';
 import { Scenarios, command, Intent, QUERY, REPLY, Snapshot, vpnWant } from './Session';
 import { SessionChannel } from './SessionChannel';
 
@@ -64,6 +64,37 @@ function clockPart(n: number): string {
 
 export class SessionHost {
   private previous?: Snapshot;
+  private probeRequest: string = '';
+  private probeTimer: number = -1;
+  onProbe: (result: EgressResult) => void = () => {};
+
+  private resetProbe(): void {
+    clearTimeout(this.probeTimer);
+    this.probeRequest = '';
+    this.onProbe(new EgressResult());
+  }
+
+  probeEgress(): void {
+    if (!this.visible || this.disposed || this.busy || this.stopping || !this.generation ||
+      !this.ticket || !this.view.connected || this.probeRequest) return;
+    const cmd = command(this.generation);
+    cmd.probe = true;
+    cmd.ticket = this.ticket;
+    cmd.epoch = this.epoch;
+    this.probeRequest = cmd.request;
+    const pending = new EgressResult();
+    pending.pending = true;
+    this.onProbe(pending);
+    this.probeTimer = setTimeout(() => {
+      if (this.probeRequest !== cmd.request) return;
+      this.probeRequest = '';
+      const timeout = new EgressResult();
+      timeout.failed = true;
+      this.onProbe(timeout);
+    }, 10000);
+    this.bus.send(QUERY, JSON.stringify(cmd));
+  }
+
 
   private traffic(view: ViewState, state: Snapshot): void {
     const last = this.previous;
@@ -133,6 +164,8 @@ export class SessionHost {
 
   private render(title: string, state?: Snapshot, phase: string = 'idle'): void {
     if (this.disposed) return;
+    if (this.ticket && (state?.phase !== 'connected' || state.ticket !== this.ticket ||
+      state.epoch !== this.view.diagnostics?.epoch)) this.resetProbe();
     const view = new ViewState();
     this.ticket = '';
     if (!this.generation) this.confirmedScenarios = new Scenarios();
@@ -216,6 +249,7 @@ export class SessionHost {
   }
 
   close(): void {
+    clearTimeout(this.probeTimer);
     this.disposed = true;
     clearTimeout(this.launchTimer);
     this.invalidate();
@@ -235,6 +269,7 @@ export class SessionHost {
         !Number.isSafeInteger(index) || index < 1 || index > active.scenarios.labels.length ||
         index === active.scenarios.selected) return;
     this.invalidate();
+    this.resetProbe();
     this.query(index);
     this.ticket = '';
     const pending = new ViewState();
@@ -268,6 +303,15 @@ export class SessionHost {
     let state: Snapshot;
     try { state = JSON.parse(raw) as Snapshot; } catch { return; }
     if (!state || state.generation !== this.generation) return;
+    // Probe replies have their own request and timeout, independent of the status poll.
+    if (state.probe) {
+      if (!this.probeRequest || state.request !== this.probeRequest || state.epoch !== this.epoch ||
+        state.ticket !== this.ticket || !this.view.connected) return;
+      clearTimeout(this.probeTimer);
+      this.probeRequest = '';
+      this.onProbe(parseEgress(state.egress || ''));
+      return;
+    }
     // An unsolicited change can only request a fresh read, never set UI state.
     if (state.request === '') {
       this.invalidate();

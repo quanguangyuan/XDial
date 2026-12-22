@@ -249,6 +249,43 @@ const dualProfile = `{
  "scenarios":[{"id":"split","default_line_id":"direct","bindings":[{"rule_set_id":"host","line_id":"ss"},{"rule_set_id":"ip","line_id":"ss"}]},
  {"id":"plain","default_line_id":"direct"}],"active_scenario_id":"split"}`
 
+func TestEgressProbeActiveLines(t *testing.T) {
+	for _, tc := range []struct {
+		active string
+		want   int
+	}{{"split", 2}, {"plain", 1}} {
+		raw := strings.Replace(dualProfile, `"active_scenario_id":"split"`, `"active_scenario_id":"`+tc.active+`"`, 1)
+		got, err := probeEgress(raw, func(tag string, ms int) (string, error) {
+			if ms != 6000 {
+				t.Errorf("timeout = %d", ms)
+			}
+			switch tag {
+			case "direct":
+				return "203.0.113.72", nil
+			case "proxy-ss":
+				return "", errors.New("sensitive error")
+			default:
+				t.Errorf("unexpected outbound %s", tag)
+				return "", errors.New("unexpected outbound")
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report struct {
+			Readings []egressProbeReading
+			Omitted  int
+		}
+		if err := json.Unmarshal(got, &report); err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Readings) != tc.want || report.Omitted != 0 || !strings.Contains(string(got), "203.0.113.72") ||
+			strings.Contains(string(got), "sensitive") || strings.Contains(string(got), "proxy-ss") {
+			t.Fatalf("unexpected result %s", got)
+		}
+	}
+}
+
 func TestProfile(t *testing.T) {
 	for _, raw := range []string{dualProfile, `{"lines":[{"id":"direct","type":"direct","enabled":true}],"scenarios":[{"id":"d","default_line_id":"direct"}],"active_scenario_id":"d"}`} {
 		if err := validateProfile(raw); err != nil {

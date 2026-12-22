@@ -3,7 +3,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { systemShare } from '@kit.ShareKit';
 import { Catalog } from '../Catalog';
 import { enabled, Option } from '../ConnectionSettings';
-import { SessionEvent, SessionHistory } from '../Diagnostics';
+import { EgressReading, EgressResult, SessionEvent, SessionHistory } from '../Diagnostics';
 import { localize } from '../Language';
 import { diagnosticReport, ViewState } from '../SessionHost';
 
@@ -12,6 +12,8 @@ export struct DiagnosticSheet {
   @Consume lang: string;
   @Prop session: ViewState;
   @Prop saved: Catalog;
+  @Prop egress: EgressResult;
+  probe: () => void = () => {};
   history: SessionHistory = new SessionHistory();
   back: () => void = () => {};
   @State error: string = '';
@@ -36,10 +38,28 @@ export struct DiagnosticSheet {
     ].join('\n');
   }
 
-  private report(view: ViewState): string {
+  private egressSummary(view: ViewState, result: EgressResult): string {
+    if (!view.connected) return this.tr('连接后可检测', 'Available when connected');
+    if (result.pending) return this.tr('正在检测当前场景的线路…', 'Checking lines in the active scenario…');
+    if (result.failed) return this.tr('检测失败，请重试', 'Check failed. Try again.');
+    if (!result.at) return this.tr('未运行', 'Not run');
+    if (!result.readings.length) return this.tr('当前没有可检测的线路', 'No lines available to probe');
+    const rows = result.readings.map((reading: EgressReading) => {
+      const name = reading.kind === 'direct' ? this.tr('直连', 'Direct') :
+        reading.kind === 'vpn' ? 'AnyConnect' : 'Shadowsocks';
+      return name + this.tr('：', ': ') + (reading.address || this.tr('未取得出口地址', 'No egress address')) +
+        ' · ' + reading.elapsed_ms + ' ms';
+    });
+    if (result.omitted) rows.push(this.tr('另有 ' + result.omitted + ' 条线路未检测',
+      result.omitted + ' more lines were not probed'));
+    return new Date(result.at).toLocaleTimeString(this.lang === 'en' ? 'en-US' : 'zh-CN') + '\n' + rows.join('\n');
+  }
+
+  private report(view: ViewState, result: EgressResult): string {
     const events = this.history.recent().map((event: SessionEvent) =>
       new Date(event.time).toLocaleString(this.lang === 'en' ? 'en-US' : 'zh-CN') + '  ' + localize(event.title, this.lang));
-    return [diagnosticReport(view, this.lang), this.details,
+    return [diagnosticReport(view, this.lang) + '\n' + this.tr('出口探针：', 'Egress probe: ') +
+      this.egressSummary(view, result), this.details,
       this.tr('最近连接时间线：', 'Recent connection timeline:') + '\n' +
         (events.length ? events.join('\n') : this.tr('暂无连接记录', 'No connection events recorded'))].join('\n\n');
   }
@@ -89,13 +109,18 @@ export struct DiagnosticSheet {
       this.diagnosticsHeader()
       Scroll() {
         Column({ space: 12 }) {
+          Button(this.egress.pending ? this.tr('正在检测…', 'Checking…') : this.tr('检测出口', 'Check Egress'))
+            .type(ButtonType.Capsule).height(40).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent')).backgroundColor($r('app.color.surface'))
+            .enabled(this.session.connected && !this.session.switching && !this.egress.pending)
+            .onClick(this.probe)
           if (this.error) {
             Text(this.error).fontSize(14).fontColor($r('app.color.danger')).width('100%')
           }
-          Text(this.report(this.session)).fontSize(16).fontColor($r('app.color.ink'))
+          Text(this.report(this.session, this.egress)).fontSize(16).fontColor($r('app.color.ink'))
             .fontFamily('monospace').copyOption(CopyOptions.LocalDevice).width('100%')
-          Text(this.tr('分享仅包含会话状态和运行统计，不含配置、设备信息和时间线。',
-            'Only session status and statistics are shared. Configuration, device details and history stay local.'))
+          Text(this.tr('分享仅包含会话状态和运行统计，不含出口地址、配置、设备信息和时间线。',
+            'Only session status and statistics are shared. Egress addresses, configuration, device details and history stay local.'))
             .fontSize(14).fontColor($r('app.color.ink_secondary')).width('100%')
         }.width('100%').constraintSize({ maxWidth: 620 }).alignItems(HorizontalAlign.Start)
           .padding({ left: 16, right: 16, top: 16, bottom: 28 })

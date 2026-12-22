@@ -87,7 +87,7 @@ napi_value Traffic(napi_env env, napi_callback_info info) {
 // Core transactions can block for seconds while the engine compiles,
 // starts or stops. Run them on a Node-API worker so the extension's ArkTS
 // thread keeps handling lifecycle callbacks such as onDestroy.
-enum class Kind { Prepare, Start, Release, Recover, Select };
+enum class Kind { Prepare, Start, Release, Recover, Select, ProbeEgress };
 
 struct Task {
     napi_async_work work = nullptr;
@@ -117,6 +117,11 @@ void Execute(napi_env, void *data) {
         return;
     }
     char *spec = nullptr;
+    if (task->kind == Kind::ProbeEgress) {
+        task->failed = Take(XDialProbeEgress(task->id, &spec), &task->error);
+        Take(spec, &task->result);
+        return;
+    }
     if (task->kind == Kind::Recover) {
         task->failed = Take(XDialRecover(task->id, task->allowRecovery, &spec), &task->error);
         Take(spec, &task->result);
@@ -149,7 +154,7 @@ void Complete(napi_env env, napi_status status, void *data) {
         Settle(env, task->deferred, false, "core call cancelled");
     } else if (task->failed) {
         Settle(env, task->deferred, false, task->error);
-    } else if (task->kind != Kind::Prepare && task->kind != Kind::Recover) {
+    } else if (task->kind != Kind::Prepare && task->kind != Kind::Recover && task->kind != Kind::ProbeEgress) {
         napi_value done;
         napi_get_undefined(env, &done);
         napi_resolve_deferred(env, task->deferred, done);
@@ -196,6 +201,14 @@ napi_value Start(napi_env env, napi_callback_info info) {
     task->kind = Kind::Start;
     task->fd = static_cast<int>(fd);
     return Queue(env, std::move(task), "XDialStart");
+}
+
+napi_value ProbeEgress(napi_env env, napi_callback_info info) {
+    napi_value args[1];
+    auto task = std::make_unique<Task>();
+    if (!Arguments(env, info, 1, args, &task->id)) return Fail(env, "invalid core arguments");
+    task->kind = Kind::ProbeEgress;
+    return Queue(env, std::move(task), "XDialProbeEgress");
 }
 
 napi_value Recover(napi_env env, napi_callback_info info) {
@@ -299,6 +312,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"document", nullptr, Document, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"validateProfile", nullptr, Validate<XDialValidateProfile>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"selectScenario", nullptr, SelectScenario, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"probeEgress", nullptr, ProbeEgress, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"traffic", nullptr, Traffic, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"network", nullptr, Network, nullptr, nullptr, nullptr, napi_default, nullptr},
     };

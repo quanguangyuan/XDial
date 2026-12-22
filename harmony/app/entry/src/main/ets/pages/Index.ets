@@ -12,7 +12,7 @@ import { Monitor, Network } from '../Network';
 import { Home } from './Home';
 import { Scenes } from './Scenes';
 import { DiagnosticSheet } from './DiagnosticSheet';
-import { SessionHistory } from '../Diagnostics';
+import { SessionHistory, EgressResult } from '../Diagnostics';
 import { Settings, Pane, SettingsSheet } from './Settings';
 
 @Entry
@@ -25,6 +25,7 @@ struct Index {
   @State mode: SpeedMode = SpeedMode.Bytes;
   @State sheetVisible: boolean = false;
   @State sheet: SettingsSheet = SettingsSheet.Resources;
+  @State egress: EgressResult = new EgressResult();
   private history: SessionHistory = new SessionHistory();
   @State editing: boolean = false;
   @State pane: Pane = Pane.Home;
@@ -124,6 +125,7 @@ struct Index {
       if (stopped && !this.busy) this.refresh();
       this.tryLaunch();
     });
+    this.host.onProbe = (result: EgressResult) => { this.egress = result; };
     this.busy = true;
     const revision = ++this.revision;
     initializeSeed(ctx as common.UIAbilityContext).catch(() => {
@@ -233,7 +235,8 @@ struct Index {
   @Builder
   settingsSheet() {
     if (this.sheet === SettingsSheet.Diagnostics) {
-      DiagnosticSheet({ session: this.session, saved: this.saved, history: this.history, back: () => this.back() })
+      DiagnosticSheet({ session: this.session, saved: this.saved, history: this.history,
+        egress: this.egress, probe: () => this.host?.probeEgress(), back: () => this.back() })
     } else if (this.sheet === SettingsSheet.Resources) {
       Scenes({ editing: $editing, back: () => this.back(), choose: (index: number) => this.choose(index),
         idle: this.session.canStart, selected: this.session.scenarios.selected, saved: this.saved,

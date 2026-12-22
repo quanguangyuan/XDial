@@ -302,7 +302,7 @@ export struct Scenes {
         SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([$r('app.color.ink_secondary')])
       }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16, top: 8, bottom: 8 })
     }.width('100%').padding(0).backgroundColor(Color.Transparent)
-      .enabled(this.idle && !this.busy && active && !this.protectedRule(rule)).bindMenu(this.options(rule))
+      .enabled(this.idle && !this.busy && active && !this.protectedRule(rule)).bindMenu(this.options(rule), { placement: Placement.BottomRight })
   }
 
   private tabTitle(): string {

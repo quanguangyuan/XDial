@@ -19,6 +19,7 @@ const snapshot = JSON.stringify({
   const id = native.create();
   assert.throws(() => native.recover(id, 'false'));
   await assert.rejects(native.recover(id, true), /invalid active/);
+  await assert.rejects(native.probeEgress(id), /egress probe unavailable/);
   await assert.rejects(native.selectScenario(id, 1), /scenario switch failed/);
   for (const bad of [0, -1, 1.5, Infinity, NaN, '2', 2147483648]) {
     assert.throws(() => native.selectScenario(id, bad), /invalid scenario/);

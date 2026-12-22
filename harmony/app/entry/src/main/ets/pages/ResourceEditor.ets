@@ -182,7 +182,7 @@ export struct ResourceEditor {
           Button({ type: ButtonType.Normal }) {
             this.editorValue({ label: this.tr('类型', 'Type'), value: this.resourceTypeLabel(this.resourceDraft.type), picker: true })
           }.width('100%').padding(0).backgroundColor(Color.Transparent)
-            .enabled(this.canEditResources()).bindMenu(this.resourceTypeOptions())
+            .enabled(this.canEditResources()).bindMenu(this.resourceTypeOptions(), { placement: Placement.BottomRight })
         } else {
           this.editorValue({ label: this.tr('类型', 'Type'), value: this.resourceTypeLabel(this.resourceDraft.type) })
         }
@@ -233,7 +233,7 @@ export struct ResourceEditor {
           Button({ type: ButtonType.Normal }) {
             this.editorValue({ label: this.tr('格式', 'Format'), value: this.ruleFormatLabel(this.resourceDraft.format), picker: true })
           }.width('100%').padding(0).backgroundColor(Color.Transparent)
-            .enabled(this.canEditResources()).bindMenu(this.ruleFormatOptions())
+            .enabled(this.canEditResources()).bindMenu(this.ruleFormatOptions(), { placement: Placement.BottomRight })
         }.width('100%').borderRadius(22).backgroundColor($r('app.color.surface'))
         this.editorNote(this.tr('请输入 HTTPS 地址。', 'Enter an HTTPS URL.'))
       }

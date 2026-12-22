@@ -272,7 +272,7 @@ export struct Settings {
             .bindMenu([
               { value: '简体中文', action: () => this.setLanguage('zh') } as MenuElement,
               { value: 'English', action: () => this.setLanguage('en') } as MenuElement
-            ])
+            ], { placement: Placement.BottomRight })
           this.settingsDivider()
           Row({ space: 8 }) {
             if (!this.wide) { this.settingsGlyph('ⓘ') }

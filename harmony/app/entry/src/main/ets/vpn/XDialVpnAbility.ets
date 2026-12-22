@@ -129,11 +129,38 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     this.bus?.send(REPLY, JSON.stringify(notice));
   }
 
+  private probing: boolean = false;
+
+  private async probe(cmd: Request): Promise<void> {
+    const current = (): boolean => !this.closed && this.handle > 0 && this.intent?.current() === this.session &&
+      this.lease.phase === 'connected' && cmd.epoch === this.lease.epoch && cmd.ticket === this.scenes.ticket;
+    if (!current()) return;
+    let egress = '';
+    if (!this.probing && !this.working) {
+      this.probing = true;
+      try {
+        egress = await bridge.probeEgress(this.handle);
+      } catch {
+        // A retired session or unavailable outbound must never leak a native error.
+      } finally {
+        this.probing = false;
+      }
+    }
+    if (!current()) return;
+    const response: Request = { generation: this.session, request: cmd.request, epoch: cmd.epoch,
+      ticket: cmd.ticket, probe: true, egress: egress };
+    this.bus?.send(REPLY, JSON.stringify(response));
+  }
+
   private async answer(raw: string): Promise<void> {
     if (this.closed) return;
     try {
       const cmd = JSON.parse(raw) as Request;
       if (cmd.generation !== this.session || !cmd.request) return;
+      if (cmd.probe) {
+        await this.probe(cmd);
+        return;
+      }
       if (cmd.selection !== undefined && this.lease.phase === 'connected' && cmd.epoch === this.lease.epoch) {
         await this.reconcile('selection', cmd);
         if (this.closed || this.lease.phase !== 'connected' || cmd.epoch !== this.lease.epoch) return;

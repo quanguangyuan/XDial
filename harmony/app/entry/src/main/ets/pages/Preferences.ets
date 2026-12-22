@@ -66,7 +66,7 @@ export struct Preferences {
         .bindMenu([SpeedMode.Bytes, SpeedMode.Bits, SpeedMode.Hidden].map((mode: SpeedMode): MenuElement => ({
           value: mode === SpeedMode.Hidden ? this.tr('隐藏', 'Hidden') : mode === SpeedMode.Bytes ? 'B/s' : 'bit/s',
           action: () => this.save(() => { saveMode(this.dir, mode); this.mode = mode; })
-        })))
+        })), { placement: Placement.BottomRight })
       if (!this.wide) {
         Divider()
         Row({ space: 8 }) {

@@ -11,3 +11,4 @@ export const recover: (handle: number, allowRecovery: boolean) => Promise<string
 export const selectScenario: (handle: number, selection: number) => Promise<void>;
 export const validateProfile: (profile: string) => void;
 export const document: (profile: string, action: string, input: string, selection: number) => string;
+export const probeEgress: (handle: number) => Promise<string>;

@@ -59,3 +59,41 @@ export class SessionHistory {
 
   recent(): SessionEvent[] { return this.events.slice(); }
 }
+
+export interface EgressReading {
+  kind: string;
+  address?: string;
+  elapsed_ms: number;
+}
+
+export class EgressResult {
+  pending: boolean = false;
+  failed: boolean = false;
+  at: number = 0;
+  readings: EgressReading[] = [];
+  omitted: number = 0;
+}
+
+// Only the local diagnostic panel consumes these readings. They are never
+// appended to the shareable session report or the connection history.
+export function parseEgress(raw: string): EgressResult {
+  const result = new EgressResult();
+  try {
+    const data = JSON.parse(raw) as EgressResult;
+    if (!Array.isArray(data.readings) || data.readings.length > 8 ||
+      !Number.isSafeInteger(data.omitted) || data.omitted < 0) throw new Error('Invalid probe');
+    for (const row of data.readings) {
+      if (!['direct', 'vpn', 'shadowsocks'].includes(row.kind) ||
+        !Number.isSafeInteger(row.elapsed_ms) || row.elapsed_ms < 0 ||
+        (row.address !== undefined && (typeof row.address !== 'string' || !/^[0-9a-fA-F:.]{2,45}$/.test(row.address)))) {
+        throw new Error('Invalid reading');
+      }
+    }
+    result.at = Date.now();
+    result.readings = data.readings;
+    result.omitted = data.omitted;
+  } catch {
+    result.failed = true;
+  }
+  return result;
+}
