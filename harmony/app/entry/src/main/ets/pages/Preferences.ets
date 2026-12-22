@@ -1,9 +1,11 @@
 import { Option, enabled, setOption } from '../ConnectionSettings';
-import { SpeedMode, saveMode, writeSetting } from '../DisplaySettings';
+import { SpeedMode, saveMode } from '../DisplaySettings';
 
 @Component
 export struct Preferences {
   @Consume lang: string;
+  @Prop status: string;
+  @Prop wide: boolean;
   @Link mode: SpeedMode;
   @Link notice: string;
   @State onOpen: boolean = false;
@@ -50,29 +52,28 @@ export struct Preferences {
 
   build() {
     Column() {
-      this.toggle(this.tr('启动时自动连接', 'Connect at launch'), Option.OnOpen, this.onOpen)
+      this.toggle(this.tr('打开 XDial 后自动连接', 'Connect when XDial opens'), Option.OnOpen, this.onOpen)
+      Divider()
       this.toggle(this.tr('掉线后自动重连', 'Reconnect after a drop'), Option.OnDrop, this.reconnectDrop)
+      Divider()
       this.toggle(this.tr('换网络后自动连回', 'Reconnect on network change'), Option.OnNetwork, this.onNetwork)
       Divider()
       Row() {
         Text(this.tr('实时速率', 'Live speed')).layoutWeight(1).fontColor($r('app.color.ink'))
-        Select([{ value: 'B/s' }, { value: 'bit/s' }, { value: this.tr('隐藏', 'Hidden') }])
-          .value(this.speedLabel()).onSelect((index: number) => this.save(() => {
-            const mode = [SpeedMode.Bytes, SpeedMode.Bits, SpeedMode.Hidden][index];
-            saveMode(this.dir, mode);
-            this.mode = mode;
-          }))
-      }.width('100%').constraintSize({ minHeight: 48 })
-      Row() {
-        Text(this.tr('语言', 'Language')).layoutWeight(1).fontColor($r('app.color.ink'))
-        Select([{ value: '简体中文' }, { value: 'English' }]).value(this.tr('简体中文', 'English'))
-          .onSelect((index: number) => this.save(() => {
-            const language = index === 0 ? 'zh' : 'en';
-            writeSetting(this.dir + '/pref-language', language);
-            this.lang = language;
-          }))
-      }.width('100%').constraintSize({ minHeight: 48 })
-    }.width('100%').padding({ left: 16, right: 16, top: 6, bottom: 6 })
-      .backgroundColor($r('app.color.surface')).borderRadius(20)
+        Text(this.speedLabel()).fontColor($r('app.color.ink_secondary'))
+        SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([$r('app.color.ink_secondary')])
+      }.width('100%').constraintSize({ minHeight: 48 }).accessibilityGroup(true)
+        .bindMenu([SpeedMode.Bytes, SpeedMode.Bits, SpeedMode.Hidden].map((mode: SpeedMode): MenuElement => ({
+          value: mode === SpeedMode.Hidden ? this.tr('隐藏', 'Hidden') : mode === SpeedMode.Bytes ? 'B/s' : 'bit/s',
+          action: () => this.save(() => { saveMode(this.dir, mode); this.mode = mode; })
+        })))
+      if (!this.wide) {
+        Divider()
+        Row({ space: 8 }) {
+          Text(this.tr('当前状态', 'Current status')).layoutWeight(1).fontColor($r('app.color.ink'))
+          Text(this.status).fontColor($r('app.color.ink_secondary'))
+        }.width('100%').constraintSize({ minHeight: 48 })
+      }
+    }.width('100%').padding({ left: 16, right: 16 }).backgroundColor($r('app.color.surface')).borderRadius(this.wide ? 16 : 22)
   }
 }

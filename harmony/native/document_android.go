@@ -37,6 +37,10 @@ func documentAction(raw, action, input string, selection int) (string, error) {
 		raw = string(data)
 	}
 	switch action {
+	case "line_edit", "line_delete":
+		return editProfileResource(raw, input, "lines", action == "line_delete")
+	case "rule_edit", "rule_delete":
+		return editProfileResource(raw, input, "rule_sets", action == "rule_delete")
 	case "editor":
 		return libbox.ScenarioEditor(raw, input)
 	case "edit":

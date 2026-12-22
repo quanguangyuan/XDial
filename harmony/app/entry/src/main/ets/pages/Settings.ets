@@ -1,7 +1,6 @@
 import { systemShare } from '@kit.ShareKit';
-import { Scenes } from './Scenes';
 import { Preferences } from './Preferences';
-import { SpeedMode } from '../DisplaySettings';
+import { SpeedMode, writeSetting } from '../DisplaySettings';
 import { initializeSeed } from '../Seed';
 import { ENTERPRISE } from '../PackageMode';
 import { localize } from '../Language';
@@ -11,7 +10,6 @@ import { picker } from '@kit.CoreFileKit';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { Account, Catalog } from '../Catalog';
 import { exportProfile, importProfile } from '../Profile';
-import { OfflineRules } from './OfflineRules';
 import { diagnosticReport, ViewState } from '../SessionHost';
 
 class RowArgs {
@@ -25,12 +23,10 @@ class RowArgs {
 class NoteArgs { text: string = ''; }
 
 export enum Pane {
-  Scenes = '场景',
   Diagnostics = '诊断信息',
   Home = '首页',
   Account = 'VPN 账号',
   General = '设置',
-  Resources = '离线规则',
   Privacy = '数据使用说明'
 }
 
@@ -44,22 +40,21 @@ export struct Settings {
   private openSettingsGroup(group: string): void {
     if (this.busy) return;
     this.notice = '';
-    if (group === 'lines') this.pane = Pane.Resources;
-    else if (group === 'scenes') this.pane = Pane.Scenes;
+    if (group === 'lines') this.resources = true;
     else if (group === 'diagnostics') this.pane = Pane.Diagnostics;
     else this.pane = Pane.General;
   }
 
   private isSettingsGroupSelected(group: string): boolean {
     return (group === 'general' && this.pane === Pane.General) ||
-      (group === 'scenes' && this.pane === Pane.Scenes) ||
       (group === 'diagnostics' && this.pane === Pane.Diagnostics) ||
-      (group === 'lines' && this.pane === Pane.Resources);
+      (group === 'lines' && this.resources);
   }
 
   @Prop account: Account;
   openAccount: (item: Account) => void = () => {};
   back: () => void = () => {};
+  @Link resources: boolean;
   @Link mode: SpeedMode;
   @Link pane: Pane;
   @Link busy: boolean;
@@ -158,6 +153,16 @@ export struct Settings {
     }
   }
 
+  private setLanguage(language: string): void {
+    try {
+      writeSetting(this.dir + '/pref-language', language);
+      this.lang = language;
+      this.notice = '';
+    } catch {
+      this.notice = '保存失败，已保留原设置';
+    }
+  }
+
   private async privacy(): Promise<void> {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -222,29 +227,26 @@ export struct Settings {
         Accounts({ items: this.saved.accounts, compact: true, blocked: this.busy, open: this.openAccount })
       }
       Column({ space: 8 }) {
-        this.settingsHeading({ text: this.tr('连接与显示', 'Connection and display') })
-        Preferences({ mode: $mode, notice: $notice })
+        this.settingsHeading({ text: this.tr('连接', 'Connection') })
+        Preferences({ mode: $mode, notice: $notice, status: this.local(this.session.title), wide: this.wide })
+        this.footnote({ text: this.tr('打开 XDial 时连接一次。手动断开后，切到后台再回来不会重新连接。',
+          'Connect once at launch. Returning after a manual disconnect will not reconnect.') })
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
         this.settingsHeading({ text: this.tr('高级', 'Advanced') })
         Column() {
-          if (!this.wide && this.saved.scenarios.length) {
-            this.settingsRow({ title: this.tr('场景', 'Scenes'), glyph: '☷', active: !this.busy,
-              action: () => this.openSettingsGroup('scenes') })
-            this.settingsDivider()
-            this.settingsRow({ title: this.tr('离线规则', 'Offline rules'), icon: $r('sys.symbol.slider_horizontal_2'), active: !this.busy,
-              action: () => this.openSettingsGroup('lines') })
-            this.settingsDivider()
-          }
-          this.settingsRow({ title: this.tr('导入配置', 'Import Configuration'), glyph: this.wide ? undefined : '⇩', hideChevron: !this.wide, active: !this.busy && this.session.canStart, action: () => { this.replace(); } })
           if (this.saved.scenarios.length) {
+            if (!this.wide) {
+              this.settingsRow({ title: this.tr('线路与规则', 'Lines & Rules'), icon: $r('sys.symbol.slider_horizontal_2'),
+                active: !this.busy, action: () => this.openSettingsGroup('lines') })
+              this.settingsDivider()
+            }
+            this.settingsRow({ title: this.tr('导出配置', 'Export Configuration'), glyph: this.wide ? undefined : '⇧',
+              hideChevron: !this.wide, active: !this.busy, action: () => this.exportFile() })
             this.settingsDivider()
-            this.settingsRow({ title: this.tr('导出配置', 'Export configuration'), glyph: this.wide ? undefined : '⇧',
-              hideChevron: true, active: !this.busy, action: () => this.exportFile() })
-            this.settingsDivider()
-            this.settingsRow({ title: this.tr('恢复默认配置', 'Reset configuration'), glyph: this.wide ? undefined : '↺',
-              hideChevron: true, active: !this.busy && this.session.canStart, action: () => this.confirmReset() })
           }
+          this.settingsRow({ title: this.tr('导入配置', 'Import Configuration'), glyph: this.wide ? undefined : '⇩',
+            hideChevron: !this.wide, active: !this.busy && this.session.canStart, action: () => this.replace() })
         }.backgroundColor($r('app.color.surface')).borderRadius(this.wide ? 16 : 22)
         if (this.saved.scenarios.length) {
           this.footnote({ text: this.tr('导出保留服务器地址和规则内容，移除凭据、Wi-Fi 名称和规则来源。部分线路或规则需重新配置。',
@@ -258,7 +260,7 @@ export struct Settings {
         this.settingsHeading({ text: this.tr('帮助', 'Help') })
         Column() {
           if (!this.wide) {
-            this.settingsRow({ title: this.tr('诊断信息', 'Diagnostics'), glyph: 'ⓘ', active: !this.busy,
+            this.settingsRow({ title: this.tr('诊断信息', 'Diagnostics'), icon: $r('sys.symbol.stethoscope'), active: !this.busy,
               action: () => this.openSettingsGroup('diagnostics') })
             this.settingsDivider()
           }
@@ -271,12 +273,33 @@ export struct Settings {
             this.settingsDivider()
           }
           Row({ space: 8 }) {
+            if (!this.wide) { this.settingsGlyph('◎') }
+            Text(this.tr('语言', 'Language')).fontColor($r('app.color.ink')).layoutWeight(1)
+            Text(this.tr('简体中文', 'English')).fontColor($r('app.color.ink_secondary'))
+            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
+          }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16 })
+            .accessibilityGroup(true).accessibilityText(this.tr('语言', 'Language'))
+            .bindMenu([
+              { value: '简体中文', action: () => this.setLanguage('zh') } as MenuElement,
+              { value: 'English', action: () => this.setLanguage('en') } as MenuElement
+            ])
+          this.settingsDivider()
+          Row({ space: 8 }) {
             if (!this.wide) { this.settingsGlyph('ⓘ') }
             Text(this.tr('版本', 'Version')).fontColor($r('app.color.ink')).layoutWeight(1)
             Text(this.version).fontColor($r('app.color.ink_secondary'))
           }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16, top: 8, bottom: 8 })
         }.backgroundColor($r('app.color.surface')).borderRadius(this.wide ? 16 : 22)
       }.alignItems(HorizontalAlign.Start).width('100%')
+      if (this.saved.scenarios.length) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text('↶').width(28).fontSize(20).fontColor($r('app.color.danger'))
+            Text(this.tr('恢复默认配置', 'Restore Default Configuration')).layoutWeight(1).fontColor($r('app.color.danger'))
+          }.width('100%')
+        }.width('100%').constraintSize({ minHeight: 48 }).backgroundColor($r('app.color.surface')).borderRadius(22)
+          .enabled(!this.busy && this.session.canStart).onClick(() => this.confirmReset())
+      }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -284,20 +307,15 @@ export struct Settings {
   detail() {
     Scroll() {
       Column({ space: 14 }) {
-        if (this.notice) {
+        if (this.notice && !this.resources) {
           Text(this.local(this.notice)).fontSize(15).fontColor($r('app.color.warning'))
         }
         if (this.pane === Pane.General) {
           this.settingsContent()
-        } else if (this.pane === Pane.Scenes) {
-          Scenes({ idle: this.session.canStart, saved: this.saved, busy: $busy, notice: $notice, reload: this.reload })
         } else if (this.pane === Pane.Diagnostics) {
           Column({ space: 18 }) {
             Text(diagnosticReport(this.session, this.lang)).fontColor($r('app.color.ink')).lineHeight(26)
-            Button(this.tr('分享诊断', 'Share diagnostics')).backgroundColor($r('app.color.accent')).onClick(() => this.shareReport())
           }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor($r('app.color.surface')).borderRadius(20)
-        } else if (this.pane === Pane.Resources) {
-          OfflineRules({ idle: this.session.canStart, busy: $busy, notice: $notice })
         } else if (this.pane === Pane.Account) {
           AccountEditor({ version: this.saved.version, item: this.account, idle: this.session.canStart, busy: $busy, done: async () => {
             await this.reload();
@@ -337,9 +355,20 @@ export struct Settings {
             Text(this.pane === Pane.General ? this.tr('完成', 'Done') : this.tr('设置', 'Settings')).fontSize(15).fontColor($r('app.color.accent'))
           }
         }.width(84).height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy).onClick(this.back)
-        Text(this.pane === Pane.Resources ? this.tr('离线规则', 'Offline rules') : this.local(this.pane)).fontWeight(FontWeight.Bold)
+        Text(this.local(this.pane)).fontWeight(FontWeight.Bold)
           .fontSize(18).fontColor($r('app.color.ink')).textAlign(TextAlign.Center).layoutWeight(1)
-        Blank().width(84)
+        if (this.pane === Pane.Diagnostics) {
+          Row() {
+            Button({ type: ButtonType.Circle }) {
+              Shape() {
+                Path().commands('M8 8H5v13h14V8h-3 M12 15V3 M7.5 7.5 12 3l4.5 4.5')
+                  .fill(Color.Transparent).stroke($r('app.color.accent')).strokeWidth('1.6px')
+                  .strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
+              }.width(23).height(23).viewPort({ width: '24px', height: '24px' }).accessibilityLevel('no')
+            }.width(44).height(44).backgroundColor(Color.Transparent)
+              .accessibilityText(this.tr('分享诊断', 'Share diagnostics')).onClick(() => { this.shareReport(); })
+          }.width(84).justifyContent(FlexAlign.End)
+        } else { Blank().width(84) }
       }
     }.width('100%').padding({ left: 16, right: 16, top: 8 })
   }
@@ -379,8 +408,7 @@ export struct Settings {
       }.width('100%').borderRadius(16)
         .backgroundColor(this.wide ? Color.Transparent : $r('app.color.surface'))
       if (this.saved.scenarios.length) {
-        this.settingsCategory('scenes', '☷', '场景', 'Scenes')
-        this.settingsCategory('lines', '☷', '离线规则', 'Offline rules')
+        this.settingsCategory('lines', '☷', '线路与规则', 'Lines & Rules')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding(this.wide ? (this.shortSettings ? 8 : 14) : 20)

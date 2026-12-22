@@ -59,16 +59,16 @@ export struct OfflineRules {
   build() {
     Column({ space: 12 }) {
       ForEach(this.rules, (rule: Rule) => {
-        Row({ space: 12 }) {
-          Column({ space: 6 }) {
-            Text(rule.name || rule.id).fontSize(17).fontColor($r('app.color.ink'))
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text(rule.name || rule.id).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
             Text(rule.state === 'valid' ? this.tr('已缓存', 'Cached') :
-              rule.state === 'stale' ? this.tr('缓存已过期', 'Expired') : this.tr('待导入', 'Not imported'))
+              rule.state === 'stale' ? this.tr('更新缓存', 'Update cache') : this.tr('导入文件', 'Import file'))
               .fontSize(14).fontColor($r('app.color.ink_secondary'))
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          Button(this.tr('导入', 'Import')).enabled(this.idle && !this.busy)
-            .backgroundColor($r('app.color.accent')).onClick(() => this.importRule(rule))
-        }.width('100%').padding(18).borderRadius(20).backgroundColor($r('app.color.surface'))
+            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
+          }.width('100%').padding(16)
+        }.width('100%').padding(0).borderRadius(16).backgroundColor($r('app.color.surface'))
+          .enabled(this.idle && !this.busy).onClick(() => this.importRule(rule))
       }, (rule: Rule) => rule.cache_key + rule.state)
       Text(!this.rules.length ? this.tr('当前配置没有在线规则集', 'No remote rule sets in this configuration') :
         this.idle ? this.tr('请选择与规则集来源匹配的文件，最大 1 MiB。', 'Choose a matching rule file up to 1 MiB.') :

@@ -10,6 +10,7 @@ import { hasProfile, saveSelection } from '../Profile';
 import { SessionHost, ViewState } from '../SessionHost';
 import { Monitor, Network } from '../Network';
 import { Home } from './Home';
+import { Scenes } from './Scenes';
 import { Settings, Pane } from './Settings';
 
 @Entry
@@ -20,6 +21,8 @@ struct Index {
   @State busy: boolean = false;
   @State notice: string = '';
   @State mode: SpeedMode = SpeedMode.Bytes;
+  @State resources: boolean = false;
+  @State editing: boolean = false;
   @State pane: Pane = Pane.Home;
   @State widthVp: number = 390;
   @State heightVp: number = 800;
@@ -45,6 +48,11 @@ struct Index {
 
   private back(): void {
     this.notice = '';
+    if (this.resources) {
+      if (this.editing) this.editing = false;
+      else this.resources = false;
+      return;
+    }
     this.pane = this.pane === Pane.General || (this.pane === Pane.Account && this.fromHome) ? Pane.Home : Pane.General;
   }
 
@@ -217,6 +225,25 @@ struct Index {
     return this.session.canStop ? '轻点拨盘取消' : '';
   }
 
+  @Builder
+  resourceSheet() {
+    Scenes({ editing: $editing, back: () => this.back(), choose: (index: number) => this.choose(index),
+      idle: this.session.canStart, selected: this.session.scenarios.selected, saved: this.saved,
+      busy: $busy, notice: $notice, reload: () => this.refresh() })
+  }
+
+  private dismissResources(action: DismissSheetAction): void {
+    if (this.busy) return;
+    this.notice = '';
+    if (action.reason === DismissReason.PRESS_BACK && this.editing) {
+      this.editing = false;
+      return;
+    }
+    this.editing = false;
+    this.resources = false;
+    action.dismiss();
+  }
+
   build() {
     Column() {
       if (this.pane === Pane.Home) {
@@ -230,12 +257,21 @@ struct Index {
             this.pane = Pane.General;
           } })
       } else {
-        Settings({ mode: $mode, pane: $pane, busy: $busy, notice: $notice,
+        Settings({ resources: $resources, mode: $mode, pane: $pane, busy: $busy, notice: $notice,
           saved: this.saved, session: this.session, wide: this.widthVp >= 700, shortSettings: this.heightVp < 430,
           account: this.account, openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
           reload: () => this.refresh() })
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.canvas'))
     .onAreaChange((_, area) => { this.widthVp = Number(area.width); this.heightVp = Number(area.height); })
+      .bindSheet(this.resources, this.resourceSheet(), {
+        height: '96%',
+        preferType: SheetType.BOTTOM,
+        backgroundColor: $r('app.color.canvas'),
+        maskColor: '#66000000',
+        showClose: false,
+        dragBar: false,
+        onWillDismiss: (action: DismissSheetAction) => { this.dismissResources(action); }
+      })
   }
 }
