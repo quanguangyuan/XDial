@@ -10,6 +10,7 @@ import { hasProfile, saveSelection } from '../Profile';
 import { SessionHost, ViewState } from '../SessionHost';
 import { Monitor, Network } from '../Network';
 import { Home } from './Home';
+import { AccountEditor } from './Accounts';
 import { Scenes } from './Scenes';
 import { DiagnosticSheet } from './DiagnosticSheet';
 import { SessionHistory, EgressResult } from '../Diagnostics';
@@ -33,7 +34,7 @@ struct Index {
   @State heightVp: number = 800;
   @State account: Account = new Account();
   private autoStart: boolean = false;
-  private fromHome: boolean = false;
+  private accountVersion: Uint8Array = new Uint8Array(0);
   @State net: Network = new Network();
   @State error: string = '';
   @State session: ViewState = new ViewState();
@@ -46,9 +47,10 @@ struct Index {
 
   private openAccount(item: Account): void {
     this.autoStart = false;
-    this.fromHome = this.pane === Pane.Home;
+    this.accountVersion = this.saved.version;
     this.account = item;
-    this.pane = Pane.Account;
+    this.sheet = SettingsSheet.Account;
+    this.sheetVisible = true;
   }
 
   private back(): void {
@@ -58,7 +60,7 @@ struct Index {
       else this.sheetVisible = false;
       return;
     }
-    this.pane = this.pane === Pane.General || (this.pane === Pane.Account && this.fromHome) ? Pane.Home : Pane.General;
+    this.pane = this.pane === Pane.General ? Pane.Home : Pane.General;
   }
 
   private required(): Account {
@@ -80,7 +82,7 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (this.pane === Pane.Home) return false;
+    if (this.pane === Pane.Home && !this.sheetVisible) return false;
     if (!this.busy) this.back();
     return true;
   }
@@ -234,7 +236,13 @@ struct Index {
 
   @Builder
   settingsSheet() {
-    if (this.sheet === SettingsSheet.Diagnostics) {
+    if (this.sheet === SettingsSheet.Account) {
+      AccountEditor({ item: this.account, version: this.accountVersion, idle: this.session.canStart,
+        busy: $busy, cancel: () => this.back(), done: async () => {
+          await this.refresh();
+          this.sheetVisible = false;
+        } })
+    } else if (this.sheet === SettingsSheet.Diagnostics) {
       DiagnosticSheet({ session: this.session, saved: this.saved, history: this.history,
         egress: this.egress, probe: () => this.host?.probeEgress(), back: () => this.back() })
     } else if (this.sheet === SettingsSheet.Resources) {
@@ -275,7 +283,7 @@ struct Index {
             this.sheetVisible = true;
           }, mode: $mode, pane: $pane, busy: $busy, notice: $notice,
           saved: this.saved, session: this.session, wide: this.widthVp >= 700, shortSettings: this.heightVp < 430,
-          account: this.account, openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
+          openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
           reload: () => this.refresh() })
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.canvas'))

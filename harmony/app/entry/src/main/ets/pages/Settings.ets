@@ -4,7 +4,7 @@ import { initializeSeed } from '../Seed';
 import { ENTERPRISE } from '../PackageMode';
 import { localize } from '../Language';
 import { dataUseIntro, dataUseSections, NoticeSection } from '../DataUse';
-import { Accounts, AccountEditor } from './Accounts';
+import { Accounts } from './Accounts';
 import { picker } from '@kit.CoreFileKit';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { Account, Catalog } from '../Catalog';
@@ -21,11 +21,10 @@ class RowArgs {
 }
 class NoteArgs { text: string = ''; }
 
-export enum SettingsSheet { None, Resources, Diagnostics }
+export enum SettingsSheet { None, Resources, Diagnostics, Account }
 
 export enum Pane {
   Home = '首页',
-  Account = 'VPN 账号',
   General = '设置',
   Privacy = '数据使用说明'
 }
@@ -51,7 +50,6 @@ export struct Settings {
       (group === 'lines' && this.sheet === SettingsSheet.Resources);
   }
 
-  @Prop account: Account;
   openAccount: (item: Account) => void = () => {};
   back: () => void = () => {};
   @Prop sheet: SettingsSheet;
@@ -302,11 +300,6 @@ export struct Settings {
         }
         if (this.pane === Pane.General) {
           this.settingsContent()
-        } else if (this.pane === Pane.Account) {
-          AccountEditor({ version: this.saved.version, item: this.account, idle: this.session.canStart, busy: $busy, done: async () => {
-            await this.reload();
-            this.back();
-          } })
         } else {
           Column({ space: 20 }) {
             Text(dataUseIntro(this.lang === 'en')).fontColor($r('app.color.ink'))
@@ -328,23 +321,17 @@ export struct Settings {
   @Builder
   header() {
     Row({ space: 8 }) {
-      if (this.pane !== Pane.Account) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(24).fontColor([$r('app.color.ink')])
-            .accessibilityLevel('no')
-        }.width(48).height(48).backgroundColor(Color.Transparent).enabled(!this.busy)
-          .accessibilityText(this.pane === Pane.General ? this.tr('返回首页', 'Back to Home') :
-            this.tr('返回设置', 'Back to Settings')).onClick(this.back)
-      }
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(24).fontColor([$r('app.color.ink')])
+          .accessibilityLevel('no')
+      }.width(48).height(48).backgroundColor(Color.Transparent).enabled(!this.busy)
+        .accessibilityText(this.pane === Pane.General ? this.tr('返回首页', 'Back to Home') :
+          this.tr('返回设置', 'Back to Settings')).onClick(this.back)
       Text(this.wide && this.pane === Pane.General ? this.tr('通用', 'General') : this.local(this.pane))
         .layoutWeight(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         .fontSize(19).minFontSize(15).maxFontSize(19).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.pane === Pane.Account) {
-        Button(this.tr('取消', 'Cancel')).height(44).backgroundColor($r('app.color.surface')).fontColor($r('app.color.accent'))
-          .enabled(!this.busy).onClick(this.back)
-      }
     }.width('100%').constraintSize({ minHeight: 56 })
-      .padding({ left: this.pane === Pane.Account ? 16 : 8, right: 16 })
+      .padding({ left: 8, right: 16 })
   }
 
   @Builder
@@ -391,7 +378,7 @@ export struct Settings {
 
   build() {
     Row() {
-      if (this.wide && this.pane !== Pane.Account) {
+      if (this.wide) {
         Scroll() { this.settingsGroups() }
           .width('25%').constraintSize({ minWidth: 156, maxWidth: 235 }).height('100%')
           .align(Alignment.Top).backgroundColor($r('app.color.surface_muted'))
