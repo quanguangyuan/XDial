@@ -37,7 +37,6 @@ const ENGLISH: Record<string, string> = {
   '连接失败': 'Connection failed',
   '等待网络': 'Waiting for network',
   '会话状态待确认': 'Session unconfirmed',
-  '断开结果待确认': 'Disconnect pending',
   '断开请求失败': 'Disconnect failed',
   '无法核对会话': 'Could not verify the session',
   '未获得 VPN 授权或启动失败': 'VPN permission denied or connection failed',

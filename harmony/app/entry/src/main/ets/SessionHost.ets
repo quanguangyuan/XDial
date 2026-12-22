@@ -396,7 +396,7 @@ export class SessionHost {
     if (this.pending !== request) return;
     this.invalidate();
     if (this.stopping) {
-      this.render('断开结果待确认', undefined, 'attention');
+      this.render('正在断开', undefined, 'working');
       this.check = setTimeout(() => this.verifyStop(), 1500);
     } else {
       this.render('会话状态待确认', undefined, 'attention');

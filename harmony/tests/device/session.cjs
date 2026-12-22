@@ -257,10 +257,12 @@ async function open() {
   await stopping;
   assert.equal(view.title, '正在断开');
   await tick(2000);
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   assert.equal(view.canStart, false);
   answer(query);
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   host.close();
   resolveLookup([{ processName: 'app' }]);
   processes.push('app:vpn');
@@ -268,7 +270,8 @@ async function open() {
   assert.equal(starts, 2);
   assert.equal(stops, 1);
   host = await open();
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   assert.equal(view.canStart, false);
   assert.equal(view.canStop, true);
   processes.pop();
