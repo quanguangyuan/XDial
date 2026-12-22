@@ -59,7 +59,7 @@ def upload(auth, files):
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
         for f in files:
-            z.write(f, f.name)
+            z.write(f, entry_name(f))
     boundary = uuid.uuid4().hex
     parts = []
     for key, value in (('memo', 'XDial Windows employee build'), ('name', 'XDial Windows'),
@@ -89,11 +89,21 @@ def wait(auth, package):
     raise SystemExit(f'NPKG signing timed out for package {package}')
 
 
+def entry_name(f):
+    # NPKG only signs .exe and .dll entries. makensis hands !uninstfinalize a
+    # temporary uninstaller without that suffix, so it travels as <name>.exe.
+    return f.name if f.suffix.lower() in ('.exe', '.dll') else f.name + '.exe'
+
+
 def main(paths):
     files = [Path(p).resolve() for p in paths]
-    names = [f.name for f in files]
-    if not files or len(set(names)) != len(names) or any(f.suffix.lower() not in ('.exe', '.dll') or not f.is_file() for f in files):
-        raise SystemExit('Pass distinct .exe or .dll files')
+    names = [entry_name(f) for f in files]
+    if not files or len(set(names)) != len(names) or any(not f.is_file() for f in files):
+        raise SystemExit('Pass distinct Windows executables')
+    for f in files:
+        with open(f, 'rb') as fh:
+            if fh.read(2) != b'MZ':
+                raise SystemExit(f'{f.name} is not a Windows executable')
     auth = {'Authorization': 'Token ' + token()}
     package = upload(auth, files)
     data = call('GET', wait(auth, package), auth, limit=LIMIT)
@@ -101,9 +111,9 @@ def main(paths):
         entries = {Path(n).name: n for n in z.namelist() if not n.endswith('/')}
         if sorted(entries) != sorted(names):
             raise SystemExit('NPKG returned different files')
-        for f in files:
+        for f, name in zip(files, names):
             out = f.with_name(f.name + '.signed')
-            out.write_bytes(z.read(entries[f.name]))
+            out.write_bytes(z.read(entries[name]))
             os.replace(out, f)
     print(f'NPKG signed {len(files)} file(s) in package {package}', file=sys.stderr)
 
