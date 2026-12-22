@@ -341,38 +341,33 @@ export struct Settings {
 
   @Builder
   header() {
-    Row() {
+    Row({ space: 8 }) {
+      if (this.pane !== Pane.Account) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(24).fontColor([$r('app.color.ink')])
+            .accessibilityLevel('no')
+        }.width(48).height(48).backgroundColor(Color.Transparent).enabled(!this.busy)
+          .accessibilityText(this.pane === Pane.General ? this.tr('返回首页', 'Back to Home') :
+            this.tr('返回设置', 'Back to Settings')).onClick(this.back)
+      }
+      Text(this.wide && this.pane === Pane.General ? this.tr('通用', 'General') : this.local(this.pane))
+        .layoutWeight(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        .fontSize(19).minFontSize(15).maxFontSize(19).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.pane === Pane.Account) {
-        Text(this.tr('VPN 账号', 'VPN Account')).fontSize(18).fontWeight(FontWeight.Bold).layoutWeight(1).fontColor($r('app.color.ink'))
         Button(this.tr('取消', 'Cancel')).height(44).backgroundColor($r('app.color.surface')).fontColor($r('app.color.accent'))
           .enabled(!this.busy).onClick(this.back)
-      } else {
-        if (this.pane === Pane.General) {
-          Blank().width(84).height(44)
-        } else {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(16).fontColor([$r('app.color.accent')])
-              Text(this.tr('设置', 'Settings')).fontSize(15).fontColor($r('app.color.accent'))
-            }
-          }.width(84).height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy).onClick(this.back)
-        }
-        Text(this.local(this.pane)).fontWeight(FontWeight.Bold)
-          .fontSize(18).fontColor($r('app.color.ink')).textAlign(TextAlign.Center).layoutWeight(1)
-        if (this.pane === Pane.Diagnostics) {
-          Row() {
-            Button({ type: ButtonType.Circle }) {
-              Shape() {
-                Path().commands('M8 8H5v13h14V8h-3 M12 15V3 M7.5 7.5 12 3l4.5 4.5')
-                  .fill(Color.Transparent).stroke($r('app.color.accent')).strokeWidth('1.6px')
-                  .strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
-              }.width(23).height(23).viewPort({ width: '24px', height: '24px' }).accessibilityLevel('no')
-            }.width(44).height(44).backgroundColor(Color.Transparent)
-              .accessibilityText(this.tr('分享诊断', 'Share diagnostics')).onClick(() => { this.shareReport(); })
-          }.width(84).justifyContent(FlexAlign.End)
-        } else { Blank().width(84) }
+      } else if (this.pane === Pane.Diagnostics) {
+        Button({ type: ButtonType.Circle }) {
+          Shape() {
+            Path().commands('M8 8H5v13h14V8h-3 M12 15V3 M7.5 7.5 12 3l4.5 4.5')
+              .fill(Color.Transparent).stroke($r('app.color.accent')).strokeWidth('1.6px')
+              .strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
+          }.width(23).height(23).viewPort({ width: '24px', height: '24px' }).accessibilityLevel('no')
+        }.width(48).height(48).backgroundColor(Color.Transparent)
+          .accessibilityText(this.tr('分享诊断', 'Share diagnostics')).onClick(() => { this.shareReport(); })
       }
-    }.width('100%').padding({ left: 16, right: 16, top: 8 })
+    }.width('100%').constraintSize({ minHeight: 56 })
+      .padding({ left: this.pane === Pane.Account ? 16 : 8, right: 16 })
   }
 
   @Builder
