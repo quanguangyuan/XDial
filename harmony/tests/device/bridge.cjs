@@ -17,7 +17,8 @@ const snapshot = JSON.stringify({
   }
   console.log('NODE_ABI_OK 80');
   const id = native.create();
-  await assert.rejects(native.recover(id), /invalid active/);
+  assert.throws(() => native.recover(id, 'false'));
+  await assert.rejects(native.recover(id, true), /invalid active/);
   await assert.rejects(native.selectScenario(id, 1), /scenario switch failed/);
   for (const bad of [0, -1, 1.5, Infinity, NaN, '2', 2147483648]) {
     assert.throws(() => native.selectScenario(id, bad), /invalid scenario/);
@@ -77,3 +78,22 @@ assert.deepEqual(home.scenarios.map(item => item.id), ['d', 'office']);
 assert.deepEqual(home.accounts, accounts(both));
 assert.doesNotMatch(JSON.stringify(home), /fixture|example\.org|vpn_password|vpn_server/);
 console.log('Harmony home projection and saved selection passed');
+const scenes = JSON.stringify(routes);
+const action = (raw, cmd, selection = 0) => native.document(raw, 'edit', JSON.stringify(cmd), selection);
+const created = action(scenes, { action:'create', name:'Work', line_id:'direct' }, 2);
+const editor = native.document(created, 'editor', 'office', 0);
+assert.doesNotMatch(editor, /alice|fixture|example\.org/);
+assert.equal(JSON.parse(editor).selected, 'office');
+const added = JSON.parse(created).scenarios.at(-1).id;
+const renamed = action(created, { action:'rename', id:added, name:'New' });
+const changed = action(renamed, { action:'default', id:added, line_id:'one' });
+assert.equal(JSON.parse(changed).scenarios.at(-1).default_line_id, 'one');
+assert.throws(() => action(changed, { action:'delete', id:'office' }));
+assert.equal(JSON.parse(action(changed, { action:'delete', id:added })).scenarios.length, 2);
+const exported = native.document(scenes, 'export', '', 2);
+assert.doesNotMatch(exported, /alice|bob|fixture|vpn_password|vpn_username/);
+const restored = native.document(exported, 'import', '', 0);
+native.validateProfile(restored);
+assert.equal(JSON.parse(restored).active_scenario_id, 'office');
+assert.throws(() => native.document('{"format":"unknown","profile":{}}', 'import', '', 0));
+console.log('Harmony scenario editing and credential-free export passed');

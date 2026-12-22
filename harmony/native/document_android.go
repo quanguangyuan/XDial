@@ -37,6 +37,24 @@ func documentAction(raw, action, input string, selection int) (string, error) {
 		raw = string(data)
 	}
 	switch action {
+	case "editor":
+		return libbox.ScenarioEditor(raw, input)
+	case "edit":
+		return libbox.EditScenario(raw, input)
+	case "export":
+		return mobileExport(raw)
+	case "import":
+		var env mobileEnvelope
+		if json.Unmarshal([]byte(raw), &env) != nil {
+			return "", errors.New("invalid document")
+		}
+		if env.Format == "" && env.Profile == nil {
+			return raw, nil
+		}
+		if env.Format != mobileFormat || env.Version != 1 || env.Credentials || env.SubscriptionURLs {
+			return "", errors.New("unsupported envelope")
+		}
+		return string(env.Profile), nil
 	case "offline_rules":
 		return libbox.ListOfflineRuleSets(raw, input)
 	case "offline_import":

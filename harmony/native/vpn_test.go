@@ -718,3 +718,35 @@ func TestEnterpriseSelectionAndOfflineCompilation(t *testing.T) {
 		t.Fatal("expected enterprise routing without credentials")
 	}
 }
+
+func TestNetworkPreferenceRetiresIntent(t *testing.T) {
+	wifi := testLink(1)
+	r := newRun(preparation{}, session{}, wifi)
+	wifi.Validated = true
+	r.applyNetworkPreference(wifi, false)
+	if r.intent.NextAttempt(0) == 0 {
+		t.Fatal("validation refresh cancelled the same network")
+	}
+	r.applyNetworkPreference(testLink(2), false)
+	r.intent.ObserveUnderlay(testLink(2).identity())
+	if r.intent.NextAttempt(1) != 0 || !strings.Contains(r.intent.Snapshot(), "disconnected") {
+		t.Fatal("started a new connection despite disabled recovery")
+	}
+}
+
+func TestPortableProfileRedaction(t *testing.T) {
+	raw := strings.Replace(dualProfile, `"id":"split"`, `"id":"split","match_ssids":["private-wifi"]`, 1)
+	raw = strings.Replace(raw, `"type":"manual"`, `"type":"url","url":"https://example.org/private-token"`, 1)
+	out, err := mobileExport(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"fixture", "private-token", "private-wifi", "ss_password"} {
+		if strings.Contains(out, secret) {
+			t.Fatal("sensitive export field", secret)
+		}
+	}
+	if !strings.Contains(out, "192.0.2.7") {
+		t.Fatal("missing server address")
+	}
+}

@@ -1,3 +1,5 @@
+import { takeColdLaunch } from '../ConnectionSettings';
+import { Intent } from '../Session';
 import { common } from '@kit.AbilityKit';
 import { initializeSeed } from '../Seed';
 import { readLanguage } from '../Language';
@@ -22,6 +24,7 @@ struct Index {
   @State widthVp: number = 390;
   @State heightVp: number = 800;
   @State account: Account = new Account();
+  private autoStart: boolean = false;
   private fromHome: boolean = false;
   @State net: Network = new Network();
   @State error: string = '';
@@ -34,6 +37,7 @@ struct Index {
   private foreground: number = 0;
 
   private openAccount(item: Account): void {
+    this.autoStart = false;
     this.fromHome = this.pane === Pane.Home;
     this.account = item;
     this.pane = Pane.Account;
@@ -56,6 +60,7 @@ struct Index {
   }
 
   onPageHide(): void {
+    this.autoStart = false;
     this.visible = false;
     ++this.foreground;
     this.host?.hide();
@@ -80,6 +85,7 @@ struct Index {
     } finally {
       if (revision === this.revision) {
         this.busy = false;
+        this.tryLaunch();
       }
     }
   }
@@ -87,6 +93,12 @@ struct Index {
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext()!;
     this.dir = ctx.filesDir;
+    const intent = new Intent(this.dir);
+    try {
+      this.autoStart = takeColdLaunch(this.dir) && !intent.current() && !intent.stopping();
+    } catch {
+      this.autoStart = false;
+    }
     this.lang = readLanguage(this.dir);
     try {
       this.mode = readMode(this.dir);
@@ -97,6 +109,7 @@ struct Index {
       const stopped = state.canStart && !this.session.canStart;
       this.session = state;
       if (stopped && !this.busy) this.refresh();
+      this.tryLaunch();
     });
     this.busy = true;
     const revision = ++this.revision;
@@ -109,14 +122,22 @@ struct Index {
     this.monitor.start((_event, net) => {
       this.net = net;
       this.error = '';
+      this.tryLaunch();
     }, () => { this.error = '无法读取网络状态'; });
   }
 
   aboutToDisappear(): void {
     ++this.revision;
+    this.autoStart = false;
     this.visible = false;
     this.host?.close();
     this.monitor.stop();
+  }
+
+  private tryLaunch(): void {
+    if (!this.autoStart || !this.visible || !this.session.canStart || this.busy || this.net.index <= 0) return;
+    this.autoStart = false;
+    if (this.pane === Pane.Home && !this.notice && this.canDial()) this.dial();
   }
 
   private canDial(): boolean {
@@ -126,6 +147,7 @@ struct Index {
   }
 
   private dial(): void {
+    this.autoStart = false;
     if (!this.canDial()) return;
     this.notice = '';
     if (this.session.canStop) this.host?.stop();
@@ -161,6 +183,7 @@ struct Index {
   }
 
   private async choose(index: number): Promise<void> {
+    this.autoStart = false;
     if (this.busy || this.session.switching || index < 1 || index > this.saved.scenarios.length) return;
     this.notice = '';
     if (this.session.connected) {
@@ -203,10 +226,11 @@ struct Index {
           enabledDial: this.canDial(), busy: this.busy, message: this.notice, dial: () => this.dial(),
           reconnect: (index: number, ticket: string) => this.reconnect(index, ticket),
           select: (index: number) => this.choose(index), settings: () => {
+            this.autoStart = false;
             this.pane = Pane.General;
           } })
       } else {
-        Settings({ pane: $pane, busy: $busy, notice: $notice,
+        Settings({ mode: $mode, pane: $pane, busy: $busy, notice: $notice,
           saved: this.saved, session: this.session, wide: this.widthVp >= 700, shortSettings: this.heightVp < 430,
           account: this.account, openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
           reload: () => this.refresh() })

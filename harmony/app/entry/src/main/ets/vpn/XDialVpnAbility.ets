@@ -1,3 +1,4 @@
+import { Option, enabled } from '../ConnectionSettings';
 import { rpc } from '@kit.IPCKit';
 import { BIND_ONLY_PARAM } from '../ExtensionBinding';
 import { systemDateTime } from '@kit.BasicServicesKit';
@@ -221,7 +222,12 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
         return;
       }
       const net = this.sample();
-      const result = JSON.parse(await bridge.recover(this.handle)) as Recovery;
+      const allow = this.connectedAt < 0 || enabled(this.context.filesDir, Option.OnNetwork);
+      const result = JSON.parse(await bridge.recover(this.handle, allow)) as Recovery;
+      if (result.state.phase === 'disconnected') {
+        await this.fail('cancelled');
+        return;
+      }
       if (this.closed) return;
       const state = result.state.phase + ' #' + result.state.epoch + ' ' + net.type;
       this.lease = result.state;

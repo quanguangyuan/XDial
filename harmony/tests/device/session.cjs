@@ -24,6 +24,7 @@ class SessionChannel {
   close() {}
 }
 const kit = {
+  fileIo: { accessSync: () => false },
   hilog: { info() {}, warn() {}, error() {} },
   Intent, SessionChannel, Scenarios: class { labels = []; selected = 0; },
   command: generation => ({ generation, request: String(++serial) }),
@@ -43,7 +44,7 @@ function loadModule(name, imports) {
   new Function('exports', 'require', js)(output, () => imports);
   return output;
 }
-for (const name of ['Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
+for (const name of ['Language', 'ConnectionSettings', 'Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
   Object.assign(kit, loadModule(name, kit));
 }
 const source = fs.readFileSync('harmony/app/entry/src/main/ets/SessionHost.ets', 'utf8');
@@ -256,6 +257,33 @@ async function open() {
   assert.equal(starts, 3);
   host.close();
   console.log('Harmony session lifecycle passed');
+
+  host = await open();
+  const launch = kit.vpnExtension.startVpnExtensionAbility;
+  let settle;
+  kit.vpnExtension.startVpnExtensionAbility = () => new Promise(resolve => { settle = resolve; });
+  const blocked = host.start();
+  await tick(45000);
+  assert.equal(view.canStart, true);
+  assert.equal(current, '');
+  kit.vpnExtension.startVpnExtensionAbility = launch;
+  await host.start();
+  const next = current;
+  settle();
+  await blocked;
+  assert.equal(current, next);
+  receipt = current;
+  answer(query);
+  const beforeLoss = starts;
+  const enabled = kit.enabled;
+  kit.enabled = () => false;
+  await tick(1000);
+  await tick(2000);
+  assert.equal(starts, beforeLoss);
+  assert.equal(view.canStart, true);
+  kit.enabled = enabled;
+  host.close();
+  console.log('Harmony late authorization and disabled reconnect passed');
 
   let resumed = 0;
   for (const action of ['hide', 'stop', 'confirm']) {
@@ -493,6 +521,13 @@ function testSettings() {
       assert.deepEqual(fs.readdirSync(dir), ['speed-mode.v1']);
       assert.equal(settings.readMode(dir), 'bytes');
     }
+    const prefs = loadModule('ConnectionSettings', { fileIo, ...settings });
+    assert.equal(prefs.enabled(dir, prefs.Option.OnDrop), true);
+    prefs.setOption(dir, prefs.Option.OnNetwork, false);
+    prefs.setOption(dir, prefs.Option.OnOpen, true);
+    assert.equal(prefs.takeColdLaunch(dir), true);
+    assert.equal(prefs.takeColdLaunch(dir), false);
+    assert.equal(loadModule('ConnectionSettings', {fileIo}).enabled(dir, prefs.Option.OnNetwork), false);
     fs.writeFileSync(dir + '/speed-mode.v1', 'unknown');
     assert.throws(() => settings.readMode(dir));
     settings.saveMode(dir, 'bits');

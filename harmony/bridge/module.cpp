@@ -97,6 +97,7 @@ struct Task {
     int fd = 0;
     int selection = 0;
     std::string request;
+    bool allowRecovery = true;
     bool failed = false;
     std::string error, result;
 };
@@ -117,7 +118,7 @@ void Execute(napi_env, void *data) {
     }
     char *spec = nullptr;
     if (task->kind == Kind::Recover) {
-        task->failed = Take(XDialRecover(task->id, &spec), &task->error);
+        task->failed = Take(XDialRecover(task->id, task->allowRecovery, &spec), &task->error);
         Take(spec, &task->result);
         return;
     }
@@ -198,9 +199,11 @@ napi_value Start(napi_env env, napi_callback_info info) {
 }
 
 napi_value Recover(napi_env env, napi_callback_info info) {
-    napi_value args[1];
+    napi_value args[2];
     auto task = std::make_unique<Task>();
-    if (!Arguments(env, info, 1, args, &task->id)) return Fail(env, "invalid core arguments");
+    if (!Arguments(env, info, 2, args, &task->id) ||
+        napi_get_value_bool(env, args[1], &task->allowRecovery) != napi_ok)
+        return Fail(env, "invalid recovery arguments");
     task->kind = Kind::Recover;
     return Queue(env, std::move(task), "XDialRecover");
 }

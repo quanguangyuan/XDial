@@ -23,6 +23,7 @@ function systemLanguage(): string {
 }
 
 const ENGLISH: Record<string, string> = {
+  '连接超时，请检查 VPN 授权': 'Connection timed out. Check VPN permission.',
   'VPN 连接中断，正在等待恢复': 'VPN disconnected. Waiting to reconnect.',
   '未连接': 'Not connected',
   '已连接': 'Connected',

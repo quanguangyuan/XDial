@@ -1,3 +1,5 @@
+import { localize } from './Language';
+import { Option, enabled } from './ConnectionSettings';
 import { ExtensionBinding } from './ExtensionBinding';
 import { SessionKeepAlive, SessionStatus } from './SessionKeepAlive';
 import { appManager } from '@kit.AbilityKit';
@@ -26,15 +28,18 @@ export class ViewState {
 
 // Only local status labels and measured counters are shareable. Never include
 // scenario names, account fields, notices, paths or raw SDK errors.
-export function diagnosticReport(view: ViewState): string {
-  const lines = ['XDial', '会话状态：' + view.title];
+export function diagnosticReport(view: ViewState, lang: string = 'zh'): string {
+  const en = lang === 'en';
+  const lines = ['XDial', (en ? 'Status: ' : '会话状态：') + localize(view.title, lang)];
   const info = view.diagnostics;
   if (info) {
-    lines.push('网络：' + info.network, '连接代次：' + info.epoch.toString());
+    lines.push((en ? 'Network: ' : '网络：') + localize(info.network, lang),
+      (en ? 'Generation: ' : '连接代次：') + info.epoch.toString());
     if (view.connected) {
       const selected = view.scenarios.selected;
-      if (Number.isSafeInteger(selected) && selected > 0) lines.push('场景序号：' + selected.toString());
-      lines.push('连接时长：' + (view.duration || '—'), '下载：' + info.downloaded, '上传：' + info.uploaded);
+      if (Number.isSafeInteger(selected) && selected > 0) lines.push((en ? 'Scenario #: ' : '场景序号：') + selected.toString());
+      lines.push((en ? 'Duration: ' : '连接时长：') + (view.duration || '—'),
+        (en ? 'Download: ' : '下载：') + info.downloaded, (en ? 'Upload: ' : '上传：') + info.uploaded);
     }
   }
   return lines.join('\n');
@@ -80,6 +85,8 @@ export class SessionHost {
     view.upBits = rate(state.upload - last.upload, elapsed, true);
   }
 
+  private launchTimer: number = -1;
+  private dir: string;
   private bundle: string;
   private intent: Intent;
   private bus: SessionChannel;
@@ -102,6 +109,7 @@ export class SessionHost {
   private restarted: boolean = false;
 
   constructor(dir: string, bundle: string, update: (s: ViewState) => void) {
+    this.dir = dir;
     this.bundle = bundle;
     this.intent = new Intent(dir);
     this.bus = new SessionChannel(bundle);
@@ -200,6 +208,7 @@ export class SessionHost {
 
   close(): void {
     this.disposed = true;
+    clearTimeout(this.launchTimer);
     this.invalidate();
     this.releaseBackground();
     this.bus.close();
@@ -300,7 +309,7 @@ export class SessionHost {
       if (list.some(p => p.processName === this.bundle) &&
           !list.some(p => p.processName === this.bundle + ':vpn')) {
         const recover = !this.stopping && this.intent.current() === this.generation &&
-          this.intent.confirmed(this.generation) && !this.restarted;
+          this.intent.confirmed(this.generation) && !this.restarted && enabled(this.dir, Option.OnDrop);
         this.releaseBackground();
         // Never open a permission prompt in the background. Keep the verified
         // intent for show() to reconcile when the user returns.
@@ -350,23 +359,48 @@ export class SessionHost {
 
   async start(recover: boolean = false): Promise<void> {
     if (this.disposed || !this.ready || this.busy || this.generation) return;
-    if (!recover) this.restarted = false;
+    if (!recover) {
+      this.restarted = false;
+    }
     this.busy = true;
     this.invalidate();
     this.epoch = -1;
     this.render(recover ? '正在恢复连接' : '正在连接');
+    let id = '';
     try {
-      this.generation = this.intent.begin();
+      id = this.intent.begin();
+      this.generation = id;
+      // A system authorization dialog may never settle its promise. A fresh
+      // reply or a durable receipt wins over a late timeout.
+      this.launchTimer = setTimeout(() => {
+        if (this.disposed || this.generation !== id || this.stopping) return;
+        this.busy = false;
+        this.invalidate();
+        try {
+          if (this.intent.confirmed(id)) {
+            this.query();
+            return;
+          }
+          this.intent.clear(id);
+          this.generation = '';
+          this.render('连接超时，请检查 VPN 授权');
+        } catch {
+          this.render('会话状态待确认');
+          this.query();
+        }
+      }, 45000);
       await vpnExtension.startVpnExtensionAbility(vpnWant(this.bundle, command(this.generation)));
     } catch {
-      if (this.disposed) return;
+      if (this.disposed || this.generation !== id || !this.busy) return;
+      clearTimeout(this.launchTimer);
       this.busy = false;
       try { this.intent.clear(this.generation); this.generation = ''; } catch {}
       this.render('未获得 VPN 授权或启动失败');
       return;
     }
-    if (this.disposed) return;
+    if (this.disposed || this.generation !== id || !this.busy || this.stopping) return;
     this.busy = false;
+    clearTimeout(this.launchTimer);
     this.render('正在核对会话');
     this.query();
   }
