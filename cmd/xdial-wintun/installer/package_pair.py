@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(dir='build') as directory:
         print(mode,'GUI',sha(data),'version',dotted,'signed' if sign else 'unsigned',flush=True)
         if mode == 'Employee':
             # What the release server needs to publish latest.json.
-            meta = dict(version=version,build=number,revision=rev,size=setup.stat().st_size,sha256=sha(setup.read_bytes()),file=setup.name,signed=bool(sign),update_base=args.update_base)
+            meta = dict(product='xdial-windows-employee',engine='wintun',version=version,build=number,revision=rev,size=setup.stat().st_size,sha256=sha(setup.read_bytes()),file=setup.name,signed=bool(sign),update_base=args.update_base)
             (work/(name+'-release.json')).write_text(json.dumps(meta,sort_keys=True)+'\n')
         for f in (setup,portable):
             print(f.name,f.stat().st_size,sha(f.read_bytes()),flush=True)

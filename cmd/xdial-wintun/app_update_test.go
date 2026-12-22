@@ -11,10 +11,10 @@ const testFeed = "https://updates.example/xdial/windows/"
 
 func testManifest(change func(m map[string]any)) []byte {
 	m := map[string]any{
-		"schema_version": 1, "channel": "employee", "product": "xdial-wintun-service", "arch": "amd64",
+		"schema_version": 1, "channel": "employee", "product": "xdial-windows-employee", "arch": "amd64", "engine": "wintun",
 		"version": "0.1.0", "build": 1200, "revision": strings.Repeat("ab", 20),
 		"size": 31499435, "sha256": strings.Repeat("0f", 32),
-		"url":   "https://updates.example/xdial/downloads/XDial-Wintun-" + strings.Repeat("0f", 32) + ".exe",
+		"url":   "https://updates.example/xdial/downloads/XDial-Windows-" + strings.Repeat("0f", 32) + ".exe",
 		"notes": "Windows 员工版 0.1.0 (1200)\n\n• 设置可检查更新",
 	}
 	if change != nil {
@@ -42,7 +42,7 @@ func TestParseUpdateManifest(t *testing.T) {
 	if err != nil || r.version.label() != "0.1.0 (1200)" || r.size != 31499435 || !strings.HasPrefix(r.notes, "Windows 员工版") {
 		t.Fatal(r, err)
 	}
-	if r.fileName() != "XDial-Wintun-Employee-0.1.0.1200-Setup.exe" {
+	if r.engine != "wintun" || r.fileName() != "XDial-Windows-Employee-0.1.0.1200-Setup.exe" {
 		t.Fatal(r.fileName())
 	}
 	if !r.newerThan(appVersion{"0.1.0", 1199}) || r.newerThan(appVersion{"0.1.0", 1200}) || r.newerThan(appVersion{"9.0.0", 1201}) {
@@ -51,7 +51,9 @@ func TestParseUpdateManifest(t *testing.T) {
 	for name, change := range map[string]func(map[string]any){
 		"schema":        func(m map[string]any) { m["schema_version"] = 2 },
 		"channel":       func(m map[string]any) { m["channel"] = "public" },
-		"product":       func(m map[string]any) { m["product"] = "xdial-wintun-lab" },
+		"product":       func(m map[string]any) { m["product"] = "xdial-wintun-service" },
+		"engine":        func(m map[string]any) { m["engine"] = "tun" },
+		"no engine":     func(m map[string]any) { delete(m, "engine") },
 		"arch":          func(m map[string]any) { m["arch"] = "arm64" },
 		"version":       func(m map[string]any) { m["version"] = "0.1" },
 		"build":         func(m map[string]any) { m["build"] = 0 },

@@ -19,8 +19,11 @@ import (
 var updateBase string
 
 const (
-	updateChannel     = "employee"
-	updateProduct     = "xdial-wintun-service"
+	updateChannel = "employee"
+	// The channel names no engine, so a later WFP edition can use the same
+	// feed and migrate Wintun installations. engine says which one a
+	// release is.
+	updateProduct     = "xdial-windows-employee"
 	maxUpdateManifest = 32 << 10
 	maxUpdateSize     = 256 << 20
 	maxUpdateNotes    = 4000
@@ -46,6 +49,7 @@ type updateManifest struct {
 	Channel  string `json:"channel"`
 	Product  string `json:"product"`
 	Arch     string `json:"arch"`
+	Engine   string `json:"engine"` // wintun or wfp
 	Version  string `json:"version"`
 	Build    int    `json:"build"`
 	Revision string `json:"revision"`
@@ -57,6 +61,7 @@ type updateManifest struct {
 
 type updateRelease struct {
 	version  appVersion
+	engine   string
 	revision string
 	size     int64
 	sha256   string
@@ -71,6 +76,7 @@ func parseUpdateManifest(base *url.URL, body []byte, arch string) (updateRelease
 	}
 	v, ok := parseAppVersion(m.Version, strconv.Itoa(m.Build))
 	if !ok || m.Schema != 1 || m.Channel != updateChannel || m.Product != updateProduct || m.Arch != arch ||
+		(m.Engine != "wintun" && m.Engine != "wfp") ||
 		!lowerHex(m.Revision, 40) || !lowerHex(m.SHA256, 64) || m.Size <= 0 || m.Size > maxUpdateSize || !plainNotes(m.Notes) {
 		return updateRelease{}, errUpdateManifest
 	}
@@ -79,7 +85,7 @@ func parseUpdateManifest(base *url.URL, body []byte, arch string) (updateRelease
 		u.Fragment != "" || u.Opaque != "" || !strings.HasSuffix(strings.ToLower(u.Path), ".exe") || strings.Contains(u.Path, "/../") {
 		return updateRelease{}, errUpdateManifest
 	}
-	return updateRelease{version: v, revision: m.Revision, size: m.Size, sha256: m.SHA256, url: u, notes: strings.TrimSpace(m.Notes)}, nil
+	return updateRelease{version: v, engine: m.Engine, revision: m.Revision, size: m.Size, sha256: m.SHA256, url: u, notes: strings.TrimSpace(m.Notes)}, nil
 }
 
 func lowerHex(s string, n int) bool {
@@ -111,7 +117,7 @@ func plainNotes(s string) bool {
 func (r updateRelease) newerThan(v appVersion) bool { return r.version.build > v.build }
 
 func (r updateRelease) fileName() string {
-	return "XDial-Wintun-Employee-" + r.version.dotted() + "-Setup.exe"
+	return "XDial-Windows-Employee-" + r.version.dotted() + "-Setup.exe"
 }
 
 type updateStage int
