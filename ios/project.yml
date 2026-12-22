@@ -53,6 +53,7 @@ targets:
     type: app-extension
     platform: iOS
     sources:
+      - path: ../apple/ClientIdentity.swift
       - path: ../appletv/XDialTVTunnel/PacketTunnelProvider.swift
       - path: ../appletv/XDialTV/OnDemandStartEnvelope.swift
       - path: ../appletv/XDialTV/ConnectionTimeline.swift
@@ -151,6 +152,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: ../apple/ClientIdentity.swift
       - path: ../apple/Home
       - path: ../apple/Notifications
       - path: ../apple/CloudHost

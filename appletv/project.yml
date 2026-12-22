@@ -26,6 +26,7 @@ targets:
     type: app-extension
     platform: tvOS
     sources:
+      - path: ../apple/ClientIdentity.swift
       - XDialTVTunnel
       # PacketTunnelProvider 用到 OnDemandManualStartContract /
       # OneShotNetworkSettingsResult，两者都定义在这里。iOS 的同名 target
@@ -68,6 +69,7 @@ targets:
     type: application
     platform: tvOS
     sources:
+      - path: ../apple/ClientIdentity.swift
       - XDialTV
       - path: ../macos/Sources/XDial/Models.swift
       - path: ../macos/Shared/JSONValue.swift

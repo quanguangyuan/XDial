@@ -3,6 +3,15 @@
 公开版的数据使用说明（`ios/XDialIOS/DataUseNoticeView.swift`）、隐私政策与 App Store 隐私标签都以这份清单为准。
 代码新增或改变对外请求时，同步更新这里、说明文案与 `AppState.dataUseNoticeVersion`。
 
+### AnyConnect 平台请求头
+
+默认不发 `X-AnyConnect-Identifier-Platform`。图形客户端不提供开关。仅在集成方显式启用核心选项后，才会向所选
+AnyConnect 网关额外发送平台标识。关闭时，UA 仍可包含系统名，DeviceType 和握手 XML 仍可包含
+设备类别。开关不控制这些字段，也不新增硬件型号或系统版本请求头。
+
+此次保留说明文案的修订，确认版本沿用 iOS / iPadOS 7、tvOS 5、macOS 5。
+已确认相应版本的用户无需因本次变更再次确认。首次使用的确认流程不变。
+
 ## 自动访问的第三方服务
 
 | 用途 | 目标 | 进程 | 何时 | 代码 |
@@ -21,7 +30,7 @@
 
 ## 发往用户自己的服务器
 
-- AnyConnect：按协议发送设备名、网卡地址与由它们生成的设备标识（`build/patched-go/sslcon`，补丁见 `patches/sslcon`）。
+- AnyConnect：发送系统名称、设备类别、设备名、网卡地址与由设备名和网卡地址生成的设备标识（`build/patched-go/sslcon`，补丁见 `patches/sslcon`）。
 - Tailscale：设备名与标准节点信息发往 Tailscale 控制服务器；不上传日志（tailscale fork 固定 `NoLogsNoSupport`）。
 
 ## iCloud 同步的默认设置
@@ -75,7 +84,7 @@ Mac 商店版（`macos/store.yml`，`XDIAL_STORE`）的数据使用说明在 `ma
 
 ## 与 iPhone 的差别
 
-- AnyConnect 走桌面路径（`sslcon/auth/hostinfo_other.go`）：发送电脑名、系统名称与版本、硬件 UUID 和网卡 MAC 地址。
+- AnyConnect 走桌面路径（`sslcon/auth/hostinfo_other.go`）：发送电脑名、设备类别、系统名称与版本、硬件 UUID 和网卡 MAC 地址。
 - Tailscale 设备名是随机的 `xdial-xxxxxxxx`；不上传日志。
 - Wi-Fi 名称只在本机匹配场景。读取它需要定位权限：只在 App 位于前台、用户点「设置…」或为场景登记 Wi-Fi 时申请「使用期间」定位权限，不读取位置；导出配置时 Wi-Fi 名称随场景导出。
 - 确认说明之前，手动更新或添加订阅、手动测速和自动恢复连接也都不会联网。升级时接管的已运行会话保持不变，但不切换场景、不查出口地址、不测速，确认后再补做。被说明拦下的连接在点「继续使用」后接着发起，选「稍后」则不再继续。
@@ -86,7 +95,7 @@ Mac 商店版（`macos/store.yml`，`XDIAL_STORE`）的数据使用说明在 `ma
 Apple TV 与 iPhone 共用 `appletv/XDialTV` 的 `AppState`、`TunnelManager` 和隧道扩展，自动访问的服务与上面 iPhone 的表格相同，以下几点除外：
 - 不设置 `scenarioAutoPolicyProvider`，不按 Wi-Fi 或地区自动选场景，所以没有出口地区查询，也不读取 Wi-Fi 名称、不请求定位权限。
 - 没有快捷指令、控制中心和通知。
-- AnyConnect 走 `sslcon/auth/hostinfo_ios.go`：发送设备名（取不到时为 `xdial-appletv`）、设备类型 `Apple TV`、由它们算出的标识，以及网卡地址。
+- AnyConnect 走 `sslcon/auth/hostinfo_ios.go`：发送设备名（取不到时为 `xdial-appletv`）、系统名称、设备类型 `AppleTV`、由它们算出的标识，以及网卡地址。
 
 数据使用说明在 `appletv/XDialTV/TVDataUseNotice.swift`，首次打开时全屏显示，确认前不能连接（与 iPhone 共用 `AppState.dataUseNoticeAccepted`）。
 Apple TV 没有浏览器，隐私政策地址以文字显示在说明页和设置 › 隐私里。

@@ -574,6 +574,9 @@ for patch_file in "${sslcon_patch_files[@]}"; do
 	apply_tree_patch "${patched_sslcon_dir}" "${patch_file}" fuzzy
 done
 
+grep -Fq 'func (c *ClientConfig) SetXDialIdentity(' "${patched_sslcon_dir}/base/config.go"
+grep -Fq 'X-AnyConnect-Identifier-Platform' "${patched_sslcon_dir}/utils/utils.go"
+grep -Fq 'X-AnyConnect-Identifier-DeviceType' "${patched_sslcon_dir}/utils/utils.go"
 grep -Fq 'func (c *ClientConfig) SetXDialForceDPD(seconds int)' \
 	"${patched_sslcon_dir}/base/config.go"
 grep -Fq 'func (cSess *ConnSession) XDialDiagnosticsJSON() string' \

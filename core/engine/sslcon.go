@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	desktopAnyConnectDPDSeconds   = 5
-	mobileAnyConnectDPDSeconds    = 30
-	defaultAnyConnectAgentVersion = "4.10.07062"
+	desktopAnyConnectDPDSeconds = 5
+	mobileAnyConnectDPDSeconds  = 30
 )
 
 // forcedAnyConnectDPDSeconds returns the platform upper-bound DPD interval in
@@ -64,38 +63,7 @@ type anyConnectSessionRejection interface {
 	IsSessionRejected() bool
 }
 
-// defaultClientVersion may be set at build time via
-// -ldflags "-X github.com/kafeifei/xdial/core/engine.defaultClientVersion=...".
-// SetClientVersion takes precedence over this build-time value.
-var (
-	defaultClientVersion string
-
-	clientVersionMu  sync.RWMutex
-	clientVersion    string
-	clientVersionSet bool
-
-	sslconInitLogOnce sync.Once
-)
-
-// SetClientVersion configures the XDial client version forwarded to AnyConnect
-// HTTP User-Agent headers. An empty or invalid value falls back to "XDial".
-func SetClientVersion(version string) {
-	clientVersionMu.Lock()
-	clientVersion = version
-	clientVersionSet = true
-	clientVersionMu.Unlock()
-}
-
-// ClientVersion returns the configured XDial client version, or the build-time
-// default when SetClientVersion has not been called.
-func ClientVersion() string {
-	clientVersionMu.RLock()
-	defer clientVersionMu.RUnlock()
-	if clientVersionSet {
-		return clientVersion
-	}
-	return defaultClientVersion
-}
+var sslconInitLogOnce sync.Once
 
 type VPNConfig struct {
 	StrictLogin   bool // Require a verified session, explicit forms and one password write.
@@ -119,6 +87,7 @@ type vpnSessionIdentity struct {
 	username      string
 	password      string
 	allowInsecure bool
+	sendPlatform  bool
 }
 
 func sessionIdentityForConfig(cfg VPNConfig) vpnSessionIdentity {
@@ -127,6 +96,7 @@ func sessionIdentityForConfig(cfg VPNConfig) vpnSessionIdentity {
 		username:      cfg.Username,
 		password:      cfg.Password,
 		allowInsecure: cfg.AllowInsecure,
+		sendPlatform:  sendAnyConnectPlatform.Load(),
 	}
 }
 
@@ -163,15 +133,16 @@ func (c *VPNClient) ConnectContext(ctx context.Context, cfg VPNConfig) (*VPNInfo
 		return nil, err
 	}
 	c.clearSessionTokenLocked()
-	if err := c.prepareConnectLocked(cfg); err != nil {
+	wantIdentity := sessionIdentityForConfig(cfg)
+	if err := c.prepareConnectLocked(cfg, wantIdentity.sendPlatform); err != nil {
 		return nil, err
 	}
-	return c.connectFullLocked(ctx, sessionIdentityForConfig(cfg))
+	return c.connectFullLocked(ctx, wantIdentity)
 }
 
 // Reconnect performs a two-level recovery for the same AnyConnect identity:
 //  1. Hot tunnel reconnect: if a valid SessionToken belongs to the exact same
-//     {Server, Username, Password, AllowInsecure} identity, dial a fresh TLS
+//     {Server, Username, Password, AllowInsecure, sendPlatform} identity, dial a fresh TLS
 //     connection and issue CONNECT /CSCOSSLC/tunnel with the existing webvpn
 //     cookie.
 //  2. Cold login fallback: if no valid token is held, the config/credentials
@@ -190,7 +161,7 @@ func (c *VPNClient) Reconnect(cfg VPNConfig) (*VPNInfo, error) {
 	if !canHotReconnect {
 		c.clearSessionTokenLocked()
 	}
-	if err := c.prepareConnectLocked(cfg); err != nil {
+	if err := c.prepareConnectLocked(cfg, wantIdentity.sendPlatform); err != nil {
 		return nil, err
 	}
 	if !canHotReconnect {
@@ -211,7 +182,7 @@ func (c *VPNClient) Reconnect(cfg VPNConfig) (*VPNInfo, error) {
 	return c.finalizeConnectedSessionLocked(wantIdentity)
 }
 
-func (c *VPNClient) prepareConnectLocked(cfg VPNConfig) error {
+func (c *VPNClient) prepareConnectLocked(cfg VPNConfig, sendPlatform bool) error {
 	if runtime.GOOS == "android" && (c.socketControl == nil || cfg.DialAddress == "") {
 		return fmt.Errorf("Android AnyConnect requires socket protection and a resolved dial address")
 	}
@@ -229,7 +200,7 @@ func (c *VPNClient) prepareConnectLocked(cfg VPNConfig) error {
 	// Android's host already provides network facts. Do not query netlink or
 	// infer an interface through sslcon's standalone CLI discovery path.
 	auth.Prof.Initialized = runtime.GOOS == "android"
-	if err := configureAnyConnectClient(cfg.AllowInsecure); err != nil {
+	if err := configureAnyConnectClient(cfg.AllowInsecure, sendPlatform); err != nil {
 		return err
 	}
 	sslconInitLogOnce.Do(base.InitLog)
@@ -334,13 +305,10 @@ func IsAnyConnectAuthError(err error) bool {
 	return isAnyConnectAuthFailure(err.Error())
 }
 
-func configureAnyConnectClient(allowInsecure bool) error {
+func configureAnyConnectClient(allowInsecure, sendPlatform bool) error {
 	base.Cfg.NoTUN = true
 	base.Cfg.InsecureSkipVerify = allowInsecure // 默认 false=验证证书，自签需显式 opt-in
-	base.Cfg.CiscoCompat = true
-	if base.Cfg.AgentVersion == "" {
-		base.Cfg.AgentVersion = defaultAnyConnectAgentVersion
-	}
+	ApplyAnyConnectCompatibility(base.Cfg)
 	base.Cfg.LogLevel = "Info"
 	dpdConfig, ok := any(base.Cfg).(anyConnectDPDConfigurator)
 	if !ok {
@@ -349,14 +317,7 @@ func configureAnyConnectClient(allowInsecure bool) error {
 		)
 	}
 	dpdConfig.SetXDialForceDPD(forcedAnyConnectDPDSeconds())
-	versionConfig, ok := any(base.Cfg).(anyConnectClientVersionConfigurator)
-	if !ok {
-		return fmt.Errorf(
-			"AnyConnect runtime does not support the required client version header",
-		)
-	}
-	versionConfig.SetXDialClientVersion(ClientVersion())
-	return nil
+	return ApplyAnyConnectIdentity(base.Cfg, sendPlatform)
 }
 
 func (c *VPNClient) Session() *session.ConnSession {

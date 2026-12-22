@@ -87,7 +87,7 @@ func TestConfigureAnyConnectClientAppliesPlatformDPD(t *testing.T) {
 	})
 
 	configurator.SetXDialForceDPD(0)
-	if err := configureAnyConnectClient(false); err != nil {
+	if err := configureAnyConnectClient(false, false); err != nil {
 		t.Fatalf("configureAnyConnectClient() error = %v", err)
 	}
 	want := forcedAnyConnectDPDSeconds()

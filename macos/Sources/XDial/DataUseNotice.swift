@@ -75,8 +75,8 @@ enum MacDataUseNotice {
                   "A company VPN line needs your own company account; the app ships with no employee account or password. Once connected, the company's VPN gateway authenticates you and forwards the traffic sent through it; what the gateway records, for how long and who can see it are governed by your company's policies and are outside this notice."),
                 t("其他线路的服务器由你或你的服务提供方运营，如何处理数据以他们的政策为准。",
                   "Servers of other lines are run by you or your provider, whose own policies govern how they handle data."),
-                t("连接 AnyConnect 线路时，按该协议向你的 VPN 服务器发送电脑名称、系统名称和版本、这台 Mac 的硬件标识，以及网卡的 MAC 地址；使用 Tailscale 线路时，一个随机生成的设备名和标准节点信息会发给 Tailscale 的服务器。",
-                  "With an AnyConnect line, XDial sends your VPN server the computer name, the system name and version, this Mac's hardware identifier and the network adapter's MAC address, as that protocol requires; with a Tailscale line, a randomly generated device name and standard node information are sent to Tailscale's servers."),
+                t("连接 AnyConnect 线路时，按该协议向你的 VPN 服务器发送电脑名称、设备类别、系统名称和版本、这台 Mac 的硬件标识，以及网卡的 MAC 地址；使用 Tailscale 线路时，一个随机生成的设备名和标准节点信息会发给 Tailscale 的服务器。",
+                  "With an AnyConnect line, XDial sends your VPN server the computer name, device category, the system name and version, this Mac's hardware identifier and the network adapter's MAC address, as that protocol requires; with a Tailscale line, a randomly generated device name and standard node information are sent to Tailscale's servers."),
             ]),
             Section(title: t("自动访问的公共服务", "Public services XDial contacts"), symbol: "network", points: services),
             Section(title: t("数据存储与同步", "Storage and sync"), symbol: "desktopcomputer", points: [

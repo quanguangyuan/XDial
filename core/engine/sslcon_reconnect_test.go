@@ -33,6 +33,7 @@ type mockAnyConnectGateway struct {
 	listener net.Listener
 
 	mu               sync.Mutex
+	identityHeaders  []http.Header
 	postCount        int
 	connectCount     int
 	connectCookies   []string
@@ -181,6 +182,9 @@ func (g *mockAnyConnectGateway) serveConn(conn net.Conn) {
 		_, _ = io.Copy(io.Discard, req.Body)
 		_ = req.Body.Close()
 
+		g.mu.Lock()
+		g.identityHeaders = append(g.identityHeaders, req.Header.Clone())
+		g.mu.Unlock()
 		switch req.Method {
 		case http.MethodPost:
 			authStep++
@@ -651,6 +655,10 @@ func TestVPNClientReconnectClearsTokenOnConfigOrCredentialChange(t *testing.T) {
 			mutate: func(c *VPNConfig) { c.Password = "new-secret" },
 		},
 		{
+			name:   "platform header changed",
+			mutate: func(*VPNConfig) { SetAnyConnectPlatformHeader(true) },
+		},
+		{
 			name:   "allowInsecure changed",
 			mutate: func(c *VPNConfig) { c.AllowInsecure = false },
 		},
@@ -659,6 +667,7 @@ func TestVPNClientReconnectClearsTokenOnConfigOrCredentialChange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			setupEngineSSLConTest(t)
+			t.Cleanup(func() { SetAnyConnectPlatformHeader(false) })
 			client := NewVPNClient()
 			baseCfg := VPNConfig{
 				Server:        "vpn.example.com:443",
@@ -1006,5 +1015,51 @@ func TestVPNClientCancelStalledHandshake(t *testing.T) {
 				t.Fatalf("client socket not released: %v", err)
 			}
 		})
+	}
+}
+
+func TestAnyConnectPlatformHeaderOptIn(t *testing.T) {
+	oldConfig := base.Cfg
+	base.Cfg = &base.ClientConfig{}
+	t.Cleanup(func() { base.Cfg = oldConfig })
+	setupEngineSSLConTest(t)
+	old := CurrentClientIdentity()
+	t.Cleanup(func() {
+		SetAnyConnectPlatformHeader(false)
+		SetClientIdentity(old.AppVersion, old.Platform, old.PlatformVersion, old.DeviceType)
+	})
+	SetClientIdentity("1.2.3", "iPadOS", "18.2", DeviceTablet)
+	gw := startMockAnyConnectGateway(t, "test-token")
+	client := NewVPNClient()
+	t.Cleanup(client.Disconnect)
+	cfg := VPNConfig{Server: gw.addr(), Username: "alice", Password: "secret", AllowInsecure: true}
+	for n, enabled := range []bool{false, true, false} {
+		if n != 0 {
+			SetAnyConnectPlatformHeader(enabled)
+		}
+		if _, err := client.Connect(cfg); err != nil {
+			t.Fatal(err)
+		}
+		client.DisconnectTransport()
+		if _, err := client.Reconnect(cfg); err != nil {
+			t.Fatal(err)
+		}
+		client.Disconnect()
+		gw.mu.Lock()
+		received := gw.identityHeaders
+		gw.identityHeaders = nil
+		gw.mu.Unlock()
+		if len(received) != 4 {
+			t.Fatalf("got %d requests, want two auth POSTs and two CONNECTs", len(received))
+		}
+		for i, h := range received {
+			const key = "X-AnyConnect-Identifier-Platform"
+			if h.Get("X-AnyConnect-Identifier-DeviceType") != "iPad" || !strings.HasSuffix(h.Get("User-Agent"), "XDial/1.2.3 (iPadOS)") {
+				t.Fatalf("request %d lost device or UA", i)
+			}
+			if (enabled && h.Get(key) != "apple-ios") || (!enabled && h.Values(key) != nil) {
+				t.Fatalf("enabled=%v request %d: Platform=%q", enabled, i, h.Values(key))
+			}
+		}
 	}
 }
