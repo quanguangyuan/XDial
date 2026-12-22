@@ -1,3 +1,5 @@
+import { ExtensionBinding } from './ExtensionBinding';
+import { SessionKeepAlive, SessionStatus } from './SessionKeepAlive';
 import { appManager } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { Diagnostics, trafficTotal } from './Diagnostics';
@@ -84,6 +86,7 @@ export class SessionHost {
   private update: (s: ViewState) => void;
   private generation: string = '';
   private pending: string = '';
+  private sentAt: number = 0;
   private visible: boolean = false;
   private disposed: boolean = false;
   private ready: boolean = false;
@@ -169,11 +172,34 @@ export class SessionHost {
     this.afterStop = undefined;
     this.invalidate();
     this.render('正在核对会话');
+    if (this.stopping) this.verifyStop();
+    else this.query();
+  }
+
+  private releaseBackground(): void {
+    ExtensionBinding.release();
+    SessionKeepAlive.release();
+  }
+
+  private background(state: Snapshot): void {
+    if (state.phase === 'failed' || state.phase === 'closing' || state.phase === 'disconnected' ||
+        !this.intent.confirmed(this.generation) || this.intent.current() !== this.generation) {
+      this.releaseBackground();
+      return;
+    }
+    if (state.phase === 'connected') this.restarted = false;
+    ExtensionBinding.sync(this.generation, this.sentAt);
+    const status = new SessionStatus();
+    status.connected = state.phase === 'connected';
+    status.up = state.upload;
+    status.down = state.download;
+    SessionKeepAlive.sync(this.generation, status);
   }
 
   close(): void {
     this.disposed = true;
-    this.hide();
+    this.invalidate();
+    this.releaseBackground();
     this.bus.close();
   }
 
@@ -202,7 +228,7 @@ export class SessionHost {
   }
 
   private query(index?: number): void {
-    if (!this.visible || this.disposed || !this.ready || this.busy || !this.generation || this.pending) return;
+    if (this.disposed || this.stopping || !this.ready || this.busy || !this.generation || this.pending) return;
     clearTimeout(this.check);
     const cmd = command(this.generation);
     if (index !== undefined) {
@@ -211,12 +237,13 @@ export class SessionHost {
       cmd.epoch = this.epoch;
     }
     this.pending = cmd.request;
+    this.sentAt = Date.now();
     this.deadline = setTimeout(() => this.missing(cmd.request), 2000);
     this.bus.send(QUERY, JSON.stringify(cmd));
   }
 
   private receive(raw: string): void {
-    if (this.stopping || !this.visible || this.disposed || this.busy || !this.generation) return;
+    if (this.stopping || this.disposed || this.busy || !this.generation) return;
     let state: Snapshot;
     try { state = JSON.parse(raw) as Snapshot; } catch { return; }
     if (!state || state.generation !== this.generation) return;
@@ -242,9 +269,14 @@ export class SessionHost {
     }
     this.invalidate();
     this.epoch = state.epoch;
-    this.render(title, state);
+    try {
+      this.background(state);
+    } catch {
+      // A platform service failure must not interrupt session reconciliation.
+    }
+    if (this.visible) this.render(title, state);
     const fast = state.phase === 'connected' || state.phase === 'closing' || state.phase === 'failed';
-    this.check = setTimeout(() => this.query(), fast ? 1000 : 10000);
+    this.check = setTimeout(() => this.query(), fast ? (this.visible ? 1000 : 5000) : 10000);
   }
 
   private async missing(request: string): Promise<void> {
@@ -259,6 +291,13 @@ export class SessionHost {
           !list.some(p => p.processName === this.bundle + ':vpn')) {
         const recover = !this.stopping && this.intent.current() === this.generation &&
           this.intent.confirmed(this.generation) && !this.restarted;
+        this.releaseBackground();
+        // Never open a permission prompt in the background. Keep the verified
+        // intent for show() to reconcile when the user returns.
+        if (recover && !this.visible) {
+          this.invalidate();
+          return;
+        }
         this.intent.clear(this.generation);
         this.generation = '';
         this.stopping = false;
@@ -337,6 +376,7 @@ export class SessionHost {
     this.render('正在断开');
     try {
       this.intent.requestStop(id);
+      this.releaseBackground();
       this.stopping = true;
       await vpnExtension.stopVpnExtensionAbility(vpnWant(this.bundle, command(id)));
     } catch {

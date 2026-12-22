@@ -43,7 +43,9 @@ function loadModule(name, imports) {
   new Function('exports', 'require', js)(output, () => imports);
   return output;
 }
-Object.assign(kit, loadModule('Diagnostics', {}));
+for (const name of ['Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
+  Object.assign(kit, loadModule(name, kit));
+}
 const source = fs.readFileSync('harmony/app/entry/src/main/ets/SessionHost.ets', 'utf8');
 const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
@@ -113,7 +115,7 @@ async function open() {
   sample(3665500, 0, 0);
   assert.equal(view.down, '0.0 B/s');
   host.hide();
-  assert.equal(timers.size, 0);
+  assert.equal(timers.size, 1); // UI paused, one background ownership poll
   assert.equal(view.connected, false);
   assert.equal(view.diagnostics, undefined);
   host.show();
@@ -191,7 +193,7 @@ async function open() {
   await tick();
   const hidden = tick();
   host.hide();
-  assert.equal(timers.size, 0);
+  assert.equal(timers.size, 1); // UI paused, one background ownership poll
   resolveLookup([{ processName: 'app' }]);
   await hidden;
   assert.equal(starts, 1);
@@ -263,6 +265,45 @@ async function open() {
     host.close();
   }
   console.log('Harmony exclusive scenario reconnect confirmation passed');
+
+  // A confirmed session owns its background resources. Losing the process
+  // while hidden must neither launch a permission dialog nor discard intent.
+  const held = [];
+  const originalBind = kit.ExtensionBinding.sync;
+  const originalTask = kit.SessionKeepAlive.sync;
+  kit.ExtensionBinding.sync = token => held.push('bind:' + token);
+  kit.SessionKeepAlive.sync = token => held.push('task:' + token);
+  host = await open();
+  await host.start();
+  sample(1002, 1, 2);
+  assert.deepEqual(held, [], 'no successful connection receipt');
+  receipt = current;
+  const owner = current;
+  const priorStarts = starts;
+  host.hide();
+  sample(1003, 2, 3);
+  assert.deepEqual(held, ['bind:' + owner, 'task:' + owner]);
+  assert.equal(view.connected, false);
+  await tick(5000);
+  await tick(2000);
+  assert.equal(current, owner);
+  assert.equal(starts, priorStarts);
+  assert.equal(timers.size, 0);
+  host.show();
+  await tick(2000);
+  assert.equal(starts, priorStarts + 1);
+  receipt = current;
+  sample(1004, 5, 6);
+  assert.notEqual(current, owner);
+  // A later, independent loss can recover after a successful reconnect.
+  await tick(1000);
+  await tick(2000);
+  assert.equal(starts, priorStarts + 2);
+  await host.stop();
+  host.close();
+  kit.ExtensionBinding.sync = originalBind;
+  kit.SessionKeepAlive.sync = originalTask;
+  console.log('Harmony background ownership and repeated recovery passed');
 
   const scene = fs.readFileSync('harmony/app/entry/src/main/ets/vpn/ScenarioSession.ets', 'utf8');
   let attempts = 0, commits = 0, fail = true;
@@ -336,6 +377,15 @@ async function open() {
     release: () => new Promise(resolve => { release = resolve; })
   });
   new Function('exports', 'require', code)(api, () => kit);
+  const idle = new api.default();
+  kit.rpc = { RemoteObject: class {} };
+  let bindStops = 0;
+  kit.vpnExtension.stopVpnExtensionAbility = async () => bindStops++;
+  idle.onCreate({ parameters: { bindOnly: true } });
+  assert.equal(idle.onConnect({}), idle.onConnect({}));
+  idle.onDestroy();
+  assert.equal(bindStops, 1);
+  assert.equal(idle.handle, 0);
   const vpn = new api.default();
   vpn.context = { filesDir: '' };
   vpn.session = 'active';

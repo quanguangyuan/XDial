@@ -44,6 +44,13 @@ export function dataUseSections(en: boolean): NoticeSection[] {
       ]
     },
     {
+      title: t('后台连接', 'Background connection'),
+      points: [
+        t('连接期间，XDial 会申请后台运行，并在系统实况窗显示连接状态和累计上传、下载流量。系统可能因长时间空闲暂停任务。',
+          'While connected, XDial requests a background task and displays connection status and total traffic in a live view. The system may suspend the task after prolonged inactivity.')
+      ]
+    },
+    {
       title: t('数据存储', 'Storage'),
       points: [
         t('配置保存在本机，并用系统密钥库加密；XDial 不会把配置、VPN 账号或密码同步到云端。',

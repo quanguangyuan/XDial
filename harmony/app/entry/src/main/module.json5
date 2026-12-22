@@ -13,6 +13,7 @@
     "abilities": [
       {
         "name": "EntryAbility",
+        "backgroundModes": ["dataTransfer"],
         "orientation": "auto_rotation",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "icon": "$media:app_icon",
@@ -41,6 +42,7 @@
       }
     ],
     "requestPermissions": [
+      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
       {
         "name": "ohos.permission.INTERNET"
       },

@@ -1,3 +1,5 @@
+import { rpc } from '@kit.IPCKit';
+import { BIND_ONLY_PARAM } from '../ExtensionBinding';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { ScenarioSession } from './ScenarioSession';
 import { Scenarios, Intent, QUERY, REPLY, Request, Snapshot } from '../Session';
@@ -87,8 +89,21 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
 
   private startupStage: string = 'session';
 
+  private stub?: rpc.RemoteObject;
+
+  onConnect(_want: Want): rpc.RemoteObject {
+    if (!this.stub) this.stub = new rpc.RemoteObject('com.xd.xdial.vpn.bind');
+    return this.stub;
+  }
+
   onCreate(want: Want): void {
     if (this.want || this.closed) return;
+    // A late bind can cold-start an extension. It must never create a tunnel.
+    if (want.parameters?.[BIND_ONLY_PARAM] === true) {
+      this.closed = true;
+      vpnExtension.stopVpnExtensionAbility(want).catch((): void => {});
+      return;
+    }
     this.want = want;
     this.open(want).catch((error: Error) => this.fail(this.startupStage, error));
   }
@@ -96,13 +111,14 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
   private async open(want: Want): Promise<void> {
     this.intent = new Intent(this.context.filesDir);
     const id = String(want.parameters?.['generation'] ?? '');
+    this.session = id;
     if (!id || !want.parameters?.['request'] || id !== this.intent.current()) {
       throw new Error('invalid session');
     }
-    this.session = id;
     this.bus = new SessionChannel(this.context.applicationInfo.name);
     await this.bus.listen(QUERY, raw => this.answer(raw));
     if (this.closed) return;
+    if (this.intent.current() !== id) throw new Error('session cancelled');
     this.changed();
     await this.connect();
   }
@@ -149,7 +165,8 @@ export default class XDialVpnAbility extends VpnExtensionAbility {
     record(this.context.filesDir, 'failed ' + stage + (reason === stage ? '' : ' ' + reason));
     await this.close().catch(() => hilog.error(0, 'XDialVPN', 'release failed'));
     try {
-      if (this.want && (!this.session || this.intent?.current() === this.session)) {
+      const current = this.intent?.current();
+      if (this.want && (!current || current === this.session)) {
         await vpnExtension.stopVpnExtensionAbility(this.want);
       }
     } catch {

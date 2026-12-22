@@ -27,3 +27,4 @@ clang++ -std=c++17 -DSOCK_CLOEXEC=0 -bundle -undefined dynamic_lookup -I"$out" -
     harmony/bridge/module.cpp "$out/libxdialcore.dylib" -o "$out/bridge.node"
 DYLD_LIBRARY_PATH="$out" "$node/bin/node" harmony/tests/device/bridge.cjs "$out/bridge.node"
 "$node/bin/node" harmony/tests/device/session.cjs "$studio/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript"
+"$node/bin/node" harmony/tests/device/background.cjs "$studio/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript"
