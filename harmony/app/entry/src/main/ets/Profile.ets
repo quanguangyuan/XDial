@@ -87,13 +87,13 @@ export async function importProfile(dir: string, uri: string): Promise<void> {
   const source = await readBounded(uri, MAX);
   try {
     const raw = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(source);
-    await storeProfile(dir, raw);
+    await storeProfile(dir, bridge.document(raw, 'import', '', 0));
   } finally {
     source.fill(0);
   }
 }
 
-export async function storeProfile(dir: string, profile: string): Promise<void> {
+export async function storeProfile(dir: string, profile: string, current: () => boolean = () => true): Promise<void> {
   const bytes = new util.TextEncoder().encodeInto(profile);
   try {
     if (bytes.length > MAX) throw new Error('Profile too large');
@@ -112,7 +112,11 @@ export async function storeProfile(dir: string, profile: string): Promise<void> 
     } finally {
       await fileIo.close(file);
     }
-    await fileIo.rename(tmp, path);
+    if (!current()) {
+      fileIo.unlinkSync(tmp);
+      throw new Error('Profile changed');
+    }
+    fileIo.renameSync(tmp, path);
   } finally {
     bytes.fill(0);
   }
@@ -174,5 +178,23 @@ export async function saveSelection(dir: string, version: Uint8Array, selection:
     if (current()) fileIo.renameSync(tmp, dir + CHOICE);
   } finally {
     if (fileIo.accessSync(tmp)) fileIo.unlinkSync(tmp);
+  }
+}
+
+export function clearProfile(dir: string): void {
+  if (fileIo.accessSync(dir + FILE)) fileIo.unlinkSync(dir + FILE);
+  if (fileIo.accessSync(dir + CHOICE)) fileIo.unlinkSync(dir + CHOICE);
+}
+
+export async function exportProfile(dir: string, uri: string): Promise<void> {
+  const stored = await loadSessionProfile(dir);
+  const text = bridge.document(stored.profile, 'export', '', stored.selection);
+  const bytes = new util.TextEncoder().encodeInto(text);
+  const file = await fileIo.open(uri, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+  try {
+    if (await fileIo.write(file.fd, bytes.buffer) !== bytes.length) throw new Error('Short export');
+    await fileIo.fsync(file.fd);
+  } finally {
+    await fileIo.close(file);
   }
 }

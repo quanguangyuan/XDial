@@ -10,6 +10,7 @@ export interface Card {
   icon: string;
   target: string;
   count: number;
+  bindingCount: number;
   account: string;
 }
 
@@ -20,6 +21,8 @@ export class Account {
 }
 
 export class Catalog {
+  lineCount: number = 0;
+  ruleCount: number = 0;
   cards: Card[] = [];
   accounts: Account[] = [];
   scenarios: Choice[] = [];

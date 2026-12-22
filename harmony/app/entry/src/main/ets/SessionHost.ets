@@ -1,14 +1,17 @@
+import { localize } from './Language';
+import { Option, enabled } from './ConnectionSettings';
 import { ExtensionBinding } from './ExtensionBinding';
 import { SessionKeepAlive, SessionStatus } from './SessionKeepAlive';
 import { appManager } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
-import { Diagnostics, trafficTotal } from './Diagnostics';
+import { Diagnostics, trafficTotal, EgressResult, parseEgress } from './Diagnostics';
 import { Scenarios, command, Intent, QUERY, REPLY, Snapshot, vpnWant } from './Session';
 import { SessionChannel } from './SessionChannel';
 
 export class ViewState {
   title: string = '正在核对会话';
   connected: boolean = false;
+  dialPhase: string = 'idle';
   switching: number = 0;
   reconnect: number = 0;
   reconnectTicket: string = '';
@@ -26,15 +29,18 @@ export class ViewState {
 
 // Only local status labels and measured counters are shareable. Never include
 // scenario names, account fields, notices, paths or raw SDK errors.
-export function diagnosticReport(view: ViewState): string {
-  const lines = ['XDial', '会话状态：' + view.title];
+export function diagnosticReport(view: ViewState, lang: string = 'zh'): string {
+  const en = lang === 'en';
+  const lines = [en ? 'XDial Diagnostics' : 'XDial 诊断', (en ? 'Status: ' : '会话状态：') + localize(view.title, lang)];
   const info = view.diagnostics;
   if (info) {
-    lines.push('网络：' + info.network, '连接代次：' + info.epoch.toString());
+    lines.push((en ? 'Network: ' : '网络：') + localize(info.network, lang),
+      (en ? 'Generation: ' : '连接代次：') + info.epoch.toString());
     if (view.connected) {
       const selected = view.scenarios.selected;
-      if (Number.isSafeInteger(selected) && selected > 0) lines.push('场景序号：' + selected.toString());
-      lines.push('连接时长：' + (view.duration || '—'), '下载：' + info.downloaded, '上传：' + info.uploaded);
+      if (Number.isSafeInteger(selected) && selected > 0) lines.push((en ? 'Scenario #: ' : '场景序号：') + selected.toString());
+      lines.push((en ? 'Duration: ' : '连接时长：') + (view.duration || '—'),
+        (en ? 'Download: ' : '下载：') + info.downloaded, (en ? 'Upload: ' : '上传：') + info.uploaded);
     }
   }
   return lines.join('\n');
@@ -58,6 +64,37 @@ function clockPart(n: number): string {
 
 export class SessionHost {
   private previous?: Snapshot;
+  private probeRequest: string = '';
+  private probeTimer: number = -1;
+  onProbe: (result: EgressResult) => void = () => {};
+
+  private resetProbe(): void {
+    clearTimeout(this.probeTimer);
+    this.probeRequest = '';
+    this.onProbe(new EgressResult());
+  }
+
+  probeEgress(): void {
+    if (!this.visible || this.disposed || this.busy || this.stopping || !this.generation ||
+      !this.ticket || !this.view.connected || this.probeRequest) return;
+    const cmd = command(this.generation);
+    cmd.probe = true;
+    cmd.ticket = this.ticket;
+    cmd.epoch = this.epoch;
+    this.probeRequest = cmd.request;
+    const pending = new EgressResult();
+    pending.pending = true;
+    this.onProbe(pending);
+    this.probeTimer = setTimeout(() => {
+      if (this.probeRequest !== cmd.request) return;
+      this.probeRequest = '';
+      const timeout = new EgressResult();
+      timeout.failed = true;
+      this.onProbe(timeout);
+    }, 10000);
+    this.bus.send(QUERY, JSON.stringify(cmd));
+  }
+
 
   private traffic(view: ViewState, state: Snapshot): void {
     const last = this.previous;
@@ -80,6 +117,8 @@ export class SessionHost {
     view.upBits = rate(state.upload - last.upload, elapsed, true);
   }
 
+  private launchTimer: number = -1;
+  private dir: string;
   private bundle: string;
   private intent: Intent;
   private bus: SessionChannel;
@@ -102,6 +141,7 @@ export class SessionHost {
   private restarted: boolean = false;
 
   constructor(dir: string, bundle: string, update: (s: ViewState) => void) {
+    this.dir = dir;
     this.bundle = bundle;
     this.intent = new Intent(dir);
     this.bus = new SessionChannel(bundle);
@@ -118,12 +158,14 @@ export class SessionHost {
       this.ready = true;
       if (this.visible) this.show();
     } catch {
-      this.render('无法核对会话');
+      this.render('无法核对会话', undefined, 'attention');
     }
   }
 
-  private render(title: string, state?: Snapshot): void {
+  private render(title: string, state?: Snapshot, phase: string = 'idle'): void {
     if (this.disposed) return;
+    if (this.ticket && (state?.phase !== 'connected' || state.ticket !== this.ticket ||
+      state.epoch !== this.view.diagnostics?.epoch)) this.resetProbe();
     const view = new ViewState();
     this.ticket = '';
     if (!this.generation) this.confirmedScenarios = new Scenarios();
@@ -149,6 +191,14 @@ export class SessionHost {
     }
     if (state?.phase !== 'connected') this.previous = undefined;
     view.title = title;
+    view.dialPhase = phase;
+    if (state?.phase === 'failed' || state?.phase === 'waiting_network' || state?.phase === 'backoff') {
+      view.dialPhase = 'attention';
+    } else if (state?.phase === 'connecting' || state?.phase === 'closing') {
+      view.dialPhase = 'working';
+    } else if (state?.phase === 'connected') {
+      view.dialPhase = 'connected';
+    }
     view.connected = state?.phase === 'connected';
     view.canStart = this.ready && !this.busy && !this.generation;
     view.canStop = !this.busy && !!this.generation;
@@ -199,7 +249,9 @@ export class SessionHost {
   }
 
   close(): void {
+    clearTimeout(this.probeTimer);
     this.disposed = true;
+    clearTimeout(this.launchTimer);
     this.invalidate();
     this.releaseBackground();
     this.bus.close();
@@ -217,11 +269,13 @@ export class SessionHost {
         !Number.isSafeInteger(index) || index < 1 || index > active.scenarios.labels.length ||
         index === active.scenarios.selected) return;
     this.invalidate();
+    this.resetProbe();
     this.query(index);
     this.ticket = '';
     const pending = new ViewState();
     pending.title = '正在切换场景';
     pending.connected = true;
+    pending.dialPhase = 'connected';
     pending.duration = active.duration;
     pending.scenarios = active.scenarios;
     pending.switching = index;
@@ -249,6 +303,15 @@ export class SessionHost {
     let state: Snapshot;
     try { state = JSON.parse(raw) as Snapshot; } catch { return; }
     if (!state || state.generation !== this.generation) return;
+    // Probe replies have their own request and timeout, independent of the status poll.
+    if (state.probe) {
+      if (!this.probeRequest || state.request !== this.probeRequest || state.epoch !== this.epoch ||
+        state.ticket !== this.ticket || !this.view.connected) return;
+      clearTimeout(this.probeTimer);
+      this.probeRequest = '';
+      this.onProbe(parseEgress(state.egress || ''));
+      return;
+    }
     // An unsolicited change can only request a fresh read, never set UI state.
     if (state.request === '') {
       this.invalidate();
@@ -291,7 +354,7 @@ export class SessionHost {
 
   private async missing(request: string): Promise<void> {
     if (this.pending !== request) return;
-    this.render(this.stopping ? '正在断开' : '正在核对会话');
+    this.render(this.stopping ? '正在断开' : '正在核对会话', undefined, 'working');
     // A slow process query cannot prove that the extension exited.
     this.deadline = setTimeout(() => this.uncertain(request), 2000);
     try {
@@ -300,7 +363,7 @@ export class SessionHost {
       if (list.some(p => p.processName === this.bundle) &&
           !list.some(p => p.processName === this.bundle + ':vpn')) {
         const recover = !this.stopping && this.intent.current() === this.generation &&
-          this.intent.confirmed(this.generation) && !this.restarted;
+          this.intent.confirmed(this.generation) && !this.restarted && enabled(this.dir, Option.OnDrop);
         this.releaseBackground();
         // Never open a permission prompt in the background. Keep the verified
         // intent for show() to reconcile when the user returns.
@@ -333,10 +396,10 @@ export class SessionHost {
     if (this.pending !== request) return;
     this.invalidate();
     if (this.stopping) {
-      this.render('断开结果待确认');
+      this.render('正在断开', undefined, 'working');
       this.check = setTimeout(() => this.verifyStop(), 1500);
     } else {
-      this.render('会话状态待确认');
+      this.render('会话状态待确认', undefined, 'attention');
       this.check = setTimeout(() => this.query(), 5000);
     }
   }
@@ -350,23 +413,48 @@ export class SessionHost {
 
   async start(recover: boolean = false): Promise<void> {
     if (this.disposed || !this.ready || this.busy || this.generation) return;
-    if (!recover) this.restarted = false;
+    if (!recover) {
+      this.restarted = false;
+    }
     this.busy = true;
     this.invalidate();
     this.epoch = -1;
-    this.render(recover ? '正在恢复连接' : '正在连接');
+    this.render(recover ? '正在恢复连接' : '正在连接', undefined, 'working');
+    let id = '';
     try {
-      this.generation = this.intent.begin();
+      id = this.intent.begin();
+      this.generation = id;
+      // A system authorization dialog may never settle its promise. A fresh
+      // reply or a durable receipt wins over a late timeout.
+      this.launchTimer = setTimeout(() => {
+        if (this.disposed || this.generation !== id || this.stopping) return;
+        this.busy = false;
+        this.invalidate();
+        try {
+          if (this.intent.confirmed(id)) {
+            this.query();
+            return;
+          }
+          this.intent.clear(id);
+          this.generation = '';
+          this.render('连接超时，请检查 VPN 授权', undefined, 'attention');
+        } catch {
+          this.render('会话状态待确认', undefined, 'attention');
+          this.query();
+        }
+      }, 45000);
       await vpnExtension.startVpnExtensionAbility(vpnWant(this.bundle, command(this.generation)));
     } catch {
-      if (this.disposed) return;
+      if (this.disposed || this.generation !== id || !this.busy) return;
+      clearTimeout(this.launchTimer);
       this.busy = false;
       try { this.intent.clear(this.generation); this.generation = ''; } catch {}
-      this.render('未获得 VPN 授权或启动失败');
+      this.render('未获得 VPN 授权或启动失败', undefined, 'attention');
       return;
     }
-    if (this.disposed) return;
+    if (this.disposed || this.generation !== id || !this.busy || this.stopping) return;
     this.busy = false;
+    clearTimeout(this.launchTimer);
     this.render('正在核对会话');
     this.query();
   }
@@ -383,7 +471,7 @@ export class SessionHost {
     const id = this.generation;
     this.busy = true;
     this.invalidate();
-    this.render('正在断开');
+    this.render('正在断开', undefined, 'working');
     try {
       this.intent.requestStop(id);
       this.releaseBackground();
@@ -398,7 +486,7 @@ export class SessionHost {
       this.verifyStop();
     } else {
       this.afterStop = undefined;
-      this.render('断开请求失败');
+      this.render('断开请求失败', undefined, 'attention');
       this.query();
     }
   }

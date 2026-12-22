@@ -142,13 +142,21 @@ func activeCall(id uint32, fn func(*vpnRun, *libbox.Libbox, snapshot, func() boo
 	return err
 }
 
+// A capability refresh on the same underlay is not a network switch.
+func (r *vpnRun) applyNetworkPreference(link snapshot, allow bool) {
+	if !allow && link.identity() != r.identity {
+		r.intent.RequestConnection(false)
+	}
+}
+
 //export XDialRecover
-func XDialRecover(handle C.uint, status **C.char) *C.char {
+func XDialRecover(handle C.uint, allow C.int, status **C.char) *C.char {
 	if status == nil {
 		return result(errors.New("missing status"))
 	}
 	var data []byte
 	err := activeCall(uint32(handle), func(r *vpnRun, core *libbox.Libbox, link snapshot, live func() bool) error {
+		r.applyNetworkPreference(link, allow != 0)
 		if err := r.drive(core, link, live); err != nil {
 			return err
 		}

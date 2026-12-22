@@ -4,36 +4,7 @@ import { ViewState } from '../SessionHost';
 import { Accounts } from './Accounts';
 import { dialSize, homeInset, spaciousHome } from '../HomeLayout';
 import { Catalog, Choice, Account, Card } from '../Catalog';
-
-// Same 13.2-unit rotary disc as the other XDial clients.
-@Component
-struct RotaryDial {
-  @Prop connected: boolean;
-  @Prop diameter: number;
-  private step: number = 2 * Math.asin(3.39 / 9.3);
-  private first: number = 47.5 * Math.PI / 180 + Math.asin(2.89 / 4.65);
-  private angles: number[] = [0, 1, 2, 3, 4, 5].map((n: number) => this.first + n * this.step);
-
-  build() {
-    Stack() {
-      ForEach(this.angles, (a: number) => {
-        Row().width(this.diameter / 6).height(this.diameter / 6).borderRadius(this.diameter / 12)
-          .backgroundColor(this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink'))
-          .translate({ x: this.diameter * 4.65 / 13.2 * Math.cos(a), y: this.diameter * 4.65 / 13.2 * Math.sin(a) })
-      })
-      Row().width(this.diameter * 2.82 / 13.2).height(this.diameter / 11).borderRadius(this.diameter / 22)
-        .backgroundColor(this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink'))
-        .rotate({ angle: 47.5 }).translate({ x: this.diameter * 0.248, y: this.diameter * 0.270 })
-      Stack() {
-        SymbolGlyph($r('sys.symbol.power')).fontSize(this.diameter * 0.16)
-          .fontColor([this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink')])
-      }.width(this.diameter * 0.36).height(this.diameter * 0.36).borderRadius(this.diameter / 2)
-      .backgroundColor(this.connected ? '#33FFFFFF' : $r('app.color.surface_muted'))
-    }.width(this.diameter).height(this.diameter).borderRadius(this.diameter / 2)
-    .backgroundColor(this.connected ? $r('app.color.success') : $r('app.color.dial_face'))
-    .border({ width: 2, color: this.connected ? $r('app.color.success') : $r('app.color.hairline') })
-  }
-}
+import { RotaryDial } from './RotaryDial';
 
 @Component
 export struct Home {
@@ -91,12 +62,15 @@ export struct Home {
     return card.target === '直连' ? this.tr('全部流量直连', 'All traffic direct') : this.tr('全部流量走', 'All traffic via ') + card.target;
   }
 
-  private glyph(icon: string): string {
+  // Same 24-unit paths and icon keys as Android HomeCard and drawable/home_*.xml.
+  private scenarioIcon(icon: string): Resource {
     switch (icon) {
-      case 'office': return '▦';
-      case 'travel': return '✈';
-      case 'harbor': case 'hongkong': return '⚓';
-      default: return '◎';
+      case 'office': return $r('app.media.home_office');
+      case 'regional': return $r('app.media.home_regional');
+      case 'travel': return $r('app.media.home_travel');
+      case 'harbor': case 'hongkong': return $r('app.media.home_harbor');
+      case 'home': return $r('app.media.home_house');
+      default: return $r('app.media.home_wifi');
     }
   }
 
@@ -115,12 +89,12 @@ export struct Home {
   connection() {
     Column({ space: 18 }) {
       Column() {
-        Button({ type: ButtonType.Circle }) {
-          RotaryDial({ connected: this.session.connected, diameter: this.diameter() })
-        }.width(this.diameter()).height(this.diameter()).backgroundColor(Color.Transparent)
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          RotaryDial({ phase: this.session.dialPhase, diameter: this.diameter() })
+        }.width(this.diameter()).height(this.diameter()).padding(0).backgroundColor(Color.Transparent)
         .enabled(this.enabledDial).onClick(this.dial)
         .accessibilityText(this.session.canStop ? this.tr('断开 VPN', 'Disconnect VPN') : this.tr('连接 VPN', 'Connect VPN'))
-      }.padding({ top: this.diameter() < 200 ? 10 : 26, bottom: this.diameter() < 200 ? 4 : 14 })
+      }.padding({ top: this.diameter() < 200 ? 10 : 8, bottom: 0 })
       Column({ space: 6 }) {
         Text(this.local(this.session.title)).fontSize(30).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           .textAlign(TextAlign.Center).maxLines(2).minFontSize(22).maxFontSize(30)
@@ -145,10 +119,13 @@ export struct Home {
   @Builder
   scenario(label: string, index: number, selected: boolean) {
     Row({ space: 14 }) {
-      Text(this.glyph(this.saved.cards[index - 1]?.icon || '')).width(44).height(44)
-        .textAlign(TextAlign.Center).fontSize(18).borderRadius(13)
-        .fontColor(selected ? $r('app.color.surface') : $r('app.color.accent'))
-        .backgroundColor(selected ? $r('app.color.accent') : $r('app.color.surface_muted'))
+      Stack() {
+        if (!selected) {
+          Row().width(44).height(44).borderRadius(13).backgroundColor($r('app.color.accent')).opacity(0.12)
+        }
+        Image(this.scenarioIcon(this.saved.cards[index - 1]?.icon || '')).width(18).height(18)
+          .fillColor(selected ? $r('app.color.surface') : $r('app.color.accent')).accessibilityLevel('no')
+      }.width(44).height(44).borderRadius(13).backgroundColor(selected ? $r('app.color.accent') : Color.Transparent)
       Column({ space: 3 }) {
         Text(label).fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         Text(this.summary(this.saved.cards[index - 1])).fontSize(14).fontColor($r('app.color.ink_secondary'))
@@ -156,13 +133,14 @@ export struct Home {
       if (index === this.session.switching) {
         LoadingProgress().width(22).height(22)
       } else {
-        Radio({ value: index.toString(), group: 'scenario' }).checked(selected)
-          .radioStyle({ checkedBackgroundColor: $r('app.color.accent'), uncheckedBorderColor: $r('app.color.hairline'),
-            indicatorColor: $r('app.color.surface') }).hitTestBehavior(HitTestMode.None)
+        Image(selected ? $r('app.media.home_checked') : $r('app.media.home_circle'))
+          .width(21).height(21).fillColor(selected ? $r('app.color.accent') : $r('app.color.hairline'))
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
       }
     }.width('100%').padding(16).backgroundColor($r('app.color.surface')).borderRadius(22)
     .border({ width: selected ? 1.5 : 0, color: $r('app.color.accent') })
-    .accessibilityGroup(true).enabled(!this.busy && this.session.switching === 0 && (this.session.connected || this.session.canStart))
+    .accessibilityGroup(true).accessibilityRole(AccessibilityRoleType.RADIO).accessibilityChecked(selected)
+    .enabled(!this.busy && this.session.switching === 0 && (this.session.connected || this.session.canStart))
     .onClick(() => this.chooseScene(index, label))
   }
 

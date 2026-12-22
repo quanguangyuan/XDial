@@ -10,6 +10,8 @@ export interface Request {
   request: string;
   ticket?: string;
   selection?: number;
+  probe?: boolean;
+  egress?: string;
   epoch?: number;
 }
 

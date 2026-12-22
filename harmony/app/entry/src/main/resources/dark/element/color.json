@@ -29,12 +29,16 @@
       "value": "#363C40"
     },
     {
+      "name": "account_chevron",
+      "value": "#6C777C"
+    },
+    {
       "name": "dial_ink",
-      "value": "#C9D3D8"
+      "value": "#FFFFFF"
     },
     {
       "name": "dial_face",
-      "value": "#2B3033"
+      "value": "#39464A"
     },
     {
       "name": "surface_muted",

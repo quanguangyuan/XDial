@@ -33,8 +33,12 @@
       "value": "#D3DADD"
     },
     {
+      "name": "account_chevron",
+      "value": "#8D989D"
+    },
+    {
       "name": "dial_ink",
-      "value": "#34464F"
+      "value": "#000000"
     },
     {
       "name": "dial_face",

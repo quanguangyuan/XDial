@@ -1,11 +1,14 @@
+import { Preferences } from './Preferences';
+import { SpeedMode, writeSetting } from '../DisplaySettings';
+import { initializeSeed } from '../Seed';
+import { ENTERPRISE } from '../PackageMode';
 import { localize } from '../Language';
 import { dataUseIntro, dataUseSections, NoticeSection } from '../DataUse';
-import { Accounts, AccountEditor } from './Accounts';
+import { Accounts } from './Accounts';
 import { picker } from '@kit.CoreFileKit';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { Account, Catalog } from '../Catalog';
-import { importProfile } from '../Profile';
-import { OfflineRules } from './OfflineRules';
+import { exportProfile, importProfile } from '../Profile';
 import { ViewState } from '../SessionHost';
 
 class RowArgs {
@@ -18,11 +21,11 @@ class RowArgs {
 }
 class NoteArgs { text: string = ''; }
 
+export enum SettingsSheet { None, Resources, Diagnostics, Account }
+
 export enum Pane {
   Home = '首页',
-  Account = 'VPN 账号',
   General = '设置',
-  Resources = '离线规则',
   Privacy = '数据使用说明'
 }
 
@@ -36,18 +39,22 @@ export struct Settings {
   private openSettingsGroup(group: string): void {
     if (this.busy) return;
     this.notice = '';
-    if (group === 'lines') this.pane = Pane.Resources;
+    if (group === 'lines') this.openSheet(SettingsSheet.Resources);
+    else if (group === 'diagnostics') this.openSheet(SettingsSheet.Diagnostics);
     else this.pane = Pane.General;
   }
 
   private isSettingsGroupSelected(group: string): boolean {
-    return (group === 'general' && this.pane === Pane.General) ||
-      (group === 'lines' && this.pane === Pane.Resources);
+    return (group === 'general' && this.pane === Pane.General && this.sheet === SettingsSheet.None) ||
+      (group === 'diagnostics' && this.sheet === SettingsSheet.Diagnostics) ||
+      (group === 'lines' && this.sheet === SettingsSheet.Resources);
   }
 
-  @Prop account: Account;
   openAccount: (item: Account) => void = () => {};
   back: () => void = () => {};
+  @Prop sheet: SettingsSheet;
+  openSheet: (sheet: SettingsSheet) => void = () => {};
+  @Link mode: SpeedMode;
   @Link pane: Pane;
   @Link busy: boolean;
   @Link notice: string;
@@ -91,6 +98,57 @@ export struct Settings {
       primaryButton: { value: this.tr('取消', 'Cancel'), action: () => {} },
       secondaryButton: { value: this.tr('选择文件', 'Choose file'), action: () => this.importFile() }
     });
+  }
+
+  private async exportFile(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.notice = '';
+    try {
+      const pickerView = new picker.DocumentViewPicker(this.getUIContext().getHostContext()!);
+      const files = await pickerView.save({ newFileNames: ['XDial.json'] });
+      if (!files.length) return;
+      await exportProfile(this.dir, files[0]);
+      this.notice = this.tr('已导出配置', 'Configuration exported');
+    } catch {
+      this.notice = this.tr('无法导出配置', 'Could not export configuration');
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async reset(): Promise<void> {
+    if (this.busy || !this.session.canStart) return;
+    this.busy = true;
+    this.notice = '';
+    try {
+      await initializeSeed(this.getUIContext().getHostContext() as common.UIAbilityContext, true);
+      await this.reload();
+    } catch {
+      this.notice = this.tr('恢复失败，请重试', 'Could not reset. Try again.');
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private confirmReset(): void {
+    this.getUIContext().showAlertDialog({
+      title: this.tr('恢复默认配置？', 'Reset configuration?'),
+      message: ENTERPRISE ? this.tr('清除已保存的账号和修改，恢复公司预置。', 'Remove saved accounts and edits and restore the company preset.') :
+        this.tr('删除本机配置及已保存的账号，保留偏好设置。', 'Delete the configuration and accounts. Keep preferences.'),
+      primaryButton: { value: this.tr('取消', 'Cancel'), action: () => {} },
+      secondaryButton: { value: this.tr('恢复', 'Reset'), action: () => this.reset() }
+    });
+  }
+
+  private setLanguage(language: string): void {
+    try {
+      writeSetting(this.dir + '/pref-language', language);
+      this.lang = language;
+      this.notice = '';
+    } catch {
+      this.notice = '保存失败，已保留原设置';
+    }
   }
 
   private async privacy(): Promise<void> {
@@ -157,15 +215,31 @@ export struct Settings {
         Accounts({ items: this.saved.accounts, compact: true, blocked: this.busy, open: this.openAccount })
       }
       Column({ space: 8 }) {
+        this.settingsHeading({ text: this.tr('连接', 'Connection') })
+        Preferences({ mode: $mode, notice: $notice, status: this.local(this.session.title), wide: this.wide })
+        this.footnote({ text: this.tr('打开 XDial 时连接一次。手动断开后，切到后台再回来不会重新连接。',
+          'Connect once at launch. Returning after a manual disconnect will not reconnect.') })
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      Column({ space: 8 }) {
         this.settingsHeading({ text: this.tr('高级', 'Advanced') })
         Column() {
-          if (!this.wide && this.saved.scenarios.length) {
-            this.settingsRow({ title: this.tr('离线规则', 'Offline rules'), icon: $r('sys.symbol.slider_horizontal_2'), active: !this.busy,
-              action: () => this.openSettingsGroup('lines') })
+          if (this.saved.scenarios.length) {
+            if (!this.wide) {
+              this.settingsRow({ title: this.tr('线路与规则', 'Lines & Rules'), icon: $r('sys.symbol.slider_horizontal_2'),
+                active: !this.busy, action: () => this.openSettingsGroup('lines') })
+              this.settingsDivider()
+            }
+            this.settingsRow({ title: this.tr('导出配置', 'Export Configuration'), glyph: this.wide ? undefined : '⇧',
+              hideChevron: !this.wide, active: !this.busy, action: () => this.exportFile() })
             this.settingsDivider()
           }
-          this.settingsRow({ title: this.tr('导入配置', 'Import Configuration'), glyph: this.wide ? undefined : '⇩', hideChevron: !this.wide, active: !this.busy && this.session.canStart, action: () => { this.replace(); } })
+          this.settingsRow({ title: this.tr('导入配置', 'Import Configuration'), glyph: this.wide ? undefined : '⇩',
+            hideChevron: !this.wide, active: !this.busy && this.session.canStart, action: () => this.replace() })
         }.backgroundColor($r('app.color.surface')).borderRadius(this.wide ? 16 : 22)
+        if (this.saved.scenarios.length) {
+          this.footnote({ text: this.tr('导出保留服务器地址和规则内容，移除凭据、Wi-Fi 名称和规则来源。部分线路或规则需重新配置。',
+            'Exports include server addresses and rules, but omit credentials, Wi-Fi names and rule URLs. Some routes may need reconfiguration.') })
+        }
         if (!this.session.canStart) {
           this.footnote({ text: this.tr('断开连接后可导入配置和离线规则。', 'Disconnect to import configurations or offline rules.') })
         }
@@ -173,6 +247,11 @@ export struct Settings {
       Column({ space: 8 }) {
         this.settingsHeading({ text: this.tr('帮助', 'Help') })
         Column() {
+          if (!this.wide) {
+            this.settingsRow({ title: this.tr('诊断信息', 'Diagnostics'), icon: $r('sys.symbol.stethoscope'), active: !this.busy,
+              action: () => this.openSettingsGroup('diagnostics') })
+            this.settingsDivider()
+          }
           this.settingsRow({ title: this.tr('数据使用说明', 'How XDial Uses Data'), glyph: this.wide ? undefined : '☞',
             hideChevron: !this.wide, active: true, action: () => { this.pane = Pane.Privacy; } })
           this.settingsDivider()
@@ -182,12 +261,33 @@ export struct Settings {
             this.settingsDivider()
           }
           Row({ space: 8 }) {
+            if (!this.wide) { this.settingsGlyph('◎') }
+            Text(this.tr('语言', 'Language')).fontColor($r('app.color.ink')).layoutWeight(1)
+            Text(this.tr('简体中文', 'English')).fontColor($r('app.color.ink_secondary'))
+            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
+          }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16 })
+            .accessibilityGroup(true).accessibilityText(this.tr('语言', 'Language'))
+            .bindMenu([
+              { value: '简体中文', action: () => this.setLanguage('zh') } as MenuElement,
+              { value: 'English', action: () => this.setLanguage('en') } as MenuElement
+            ], { placement: Placement.BottomRight })
+          this.settingsDivider()
+          Row({ space: 8 }) {
             if (!this.wide) { this.settingsGlyph('ⓘ') }
             Text(this.tr('版本', 'Version')).fontColor($r('app.color.ink')).layoutWeight(1)
             Text(this.version).fontColor($r('app.color.ink_secondary'))
           }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16, top: 8, bottom: 8 })
         }.backgroundColor($r('app.color.surface')).borderRadius(this.wide ? 16 : 22)
       }.alignItems(HorizontalAlign.Start).width('100%')
+      if (this.saved.scenarios.length) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 8 }) {
+            Text('↶').width(28).fontSize(20).fontColor($r('app.color.danger'))
+            Text(this.tr('恢复默认配置', 'Restore Default Configuration')).layoutWeight(1).fontColor($r('app.color.danger'))
+          }.width('100%')
+        }.width('100%').constraintSize({ minHeight: 48 }).backgroundColor($r('app.color.surface')).borderRadius(22)
+          .enabled(!this.busy && this.session.canStart).onClick(() => this.confirmReset())
+      }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -195,18 +295,11 @@ export struct Settings {
   detail() {
     Scroll() {
       Column({ space: 14 }) {
-        if (this.notice) {
+        if (this.notice && this.sheet === SettingsSheet.None) {
           Text(this.local(this.notice)).fontSize(15).fontColor($r('app.color.warning'))
         }
         if (this.pane === Pane.General) {
           this.settingsContent()
-        } else if (this.pane === Pane.Resources) {
-          OfflineRules({ idle: this.session.canStart, busy: $busy, notice: $notice })
-        } else if (this.pane === Pane.Account) {
-          AccountEditor({ version: this.saved.version, item: this.account, idle: this.session.canStart, busy: $busy, done: async () => {
-            await this.reload();
-            this.back();
-          } })
         } else {
           Column({ space: 20 }) {
             Text(dataUseIntro(this.lang === 'en')).fontColor($r('app.color.ink'))
@@ -227,25 +320,18 @@ export struct Settings {
 
   @Builder
   header() {
-    Row() {
-      if (this.pane === Pane.Account) {
-        Text(this.tr('VPN 账号', 'VPN Account')).fontSize(18).fontWeight(FontWeight.Bold).layoutWeight(1).fontColor($r('app.color.ink'))
-        Button(this.tr('取消', 'Cancel')).height(44).backgroundColor($r('app.color.surface')).fontColor($r('app.color.accent'))
-          .enabled(!this.busy).onClick(this.back)
-      } else {
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 4 }) {
-            if (this.pane !== Pane.General) {
-              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(16).fontColor([$r('app.color.accent')])
-            }
-            Text(this.pane === Pane.General ? this.tr('完成', 'Done') : this.tr('设置', 'Settings')).fontSize(15).fontColor($r('app.color.accent'))
-          }
-        }.width(84).height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy).onClick(this.back)
-        Text(this.pane === Pane.Resources ? this.tr('离线规则', 'Offline rules') : this.local(this.pane)).fontWeight(FontWeight.Bold)
-          .fontSize(18).fontColor($r('app.color.ink')).textAlign(TextAlign.Center).layoutWeight(1)
-        Blank().width(84)
-      }
-    }.width('100%').padding({ left: 16, right: 16, top: 8 })
+    Row({ space: 8 }) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_left')).fontSize(24).fontColor([$r('app.color.ink')])
+          .accessibilityLevel('no')
+      }.width(48).height(48).backgroundColor(Color.Transparent).enabled(!this.busy)
+        .accessibilityText(this.pane === Pane.General ? this.tr('返回首页', 'Back to Home') :
+          this.tr('返回设置', 'Back to Settings')).onClick(this.back)
+      Text(this.wide && this.pane === Pane.General ? this.tr('通用', 'General') : this.local(this.pane))
+        .layoutWeight(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        .fontSize(19).minFontSize(15).maxFontSize(19).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }.width('100%').constraintSize({ minHeight: 56 })
+      .padding({ left: 8, right: 16 })
   }
 
   @Builder
@@ -279,10 +365,11 @@ export struct Settings {
       }
       Column({ space: this.wide ? 2 : 0 }) {
         this.settingsCategory('general', '⚙', '通用', 'General')
+        this.settingsCategory('diagnostics', 'ⓘ', '诊断信息', 'Diagnostics')
       }.width('100%').borderRadius(16)
         .backgroundColor(this.wide ? Color.Transparent : $r('app.color.surface'))
       if (this.saved.scenarios.length) {
-        this.settingsCategory('lines', '☷', '离线规则', 'Offline rules')
+        this.settingsCategory('lines', '☷', '线路与规则', 'Lines & Rules')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding(this.wide ? (this.shortSettings ? 8 : 14) : 20)
@@ -291,7 +378,7 @@ export struct Settings {
 
   build() {
     Row() {
-      if (this.wide && this.pane !== Pane.Account) {
+      if (this.wide) {
         Scroll() { this.settingsGroups() }
           .width('25%').constraintSize({ minWidth: 156, maxWidth: 235 }).height('100%')
           .align(Alignment.Top).backgroundColor($r('app.color.surface_muted'))

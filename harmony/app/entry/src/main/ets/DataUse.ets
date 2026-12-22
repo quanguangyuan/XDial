@@ -55,6 +55,8 @@ export function dataUseSections(en: boolean): NoticeSection[] {
       points: [
         t('配置保存在本机，并用系统密钥库加密；XDial 不会把配置、VPN 账号或密码同步到云端。',
           'Your configuration is stored on this device, encrypted with the system keystore. XDial does not sync your configuration, VPN accounts or passwords to the cloud.'),
+        t('导出的配置文件保留服务器地址和规则内容。请只与信任的人共享。文件不含账号、密码、Wi-Fi 名称或远程规则地址。',
+          'Exports retain server addresses and rules. Share only with people you trust. Accounts, passwords, Wi-Fi names and remote rule URLs are omitted.'),
         t('连接日志和诊断信息保存在本机，只有你主动分享时才会离开设备。',
           'Connection logs and diagnostics stay on the device and leave it only when you share them.')
       ]

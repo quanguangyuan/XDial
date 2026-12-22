@@ -24,6 +24,7 @@ class SessionChannel {
   close() {}
 }
 const kit = {
+  fileIo: { accessSync: () => false },
   hilog: { info() {}, warn() {}, error() {} },
   Intent, SessionChannel, Scenarios: class { labels = []; selected = 0; },
   command: generation => ({ generation, request: String(++serial) }),
@@ -43,7 +44,17 @@ function loadModule(name, imports) {
   new Function('exports', 'require', js)(output, () => imports);
   return output;
 }
-for (const name of ['Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
+const { ResourceDraft } = loadModule('pages/ResourceDraft', {});
+for (const lines of [true, false]) {
+  for (const name of [undefined, '', 'Named']) {
+    const item = { id: 'test', type: lines ? 'vpn' : 'manual', enabled: true, name };
+    const profile = JSON.parse(JSON.stringify({ lines: lines ? [item] : [], rule_sets: lines ? [] : [item] }));
+    const draft = new ResourceDraft();
+    assert.equal(draft.load(profile, lines, item.id), true);
+    assert.equal(draft.name.trim(), name ?? '');
+  }
+}
+for (const name of ['Language', 'ConnectionSettings', 'Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
   Object.assign(kit, loadModule(name, kit));
 }
 const source = fs.readFileSync('harmony/app/entry/src/main/ets/SessionHost.ets', 'utf8');
@@ -81,6 +92,7 @@ async function open() {
   assert.equal(view.title, '正在核对会话');
   answer(query);
   assert.equal(view.title, '已连接');
+  assert.equal(view.dialPhase, 'connected');
   host.close();
   host = await open();
   assert.equal(view.title, '正在核对会话');
@@ -96,6 +108,30 @@ async function open() {
   sample(3662000, 100, 100, { phase: 'private-value', epoch: 9 });
   assert.equal(view.diagnostics.downloaded, '2 B');
   sample(3662000, 100, 100);
+  let result;
+  host.onProbe = value => { result = value; };
+  const poll = query;
+  host.probeEgress();
+  const probe = query;
+  assert.equal(probe.probe, true);
+  host.probeEgress();
+  assert.equal(query, probe);
+  const egress = JSON.stringify({readings: [{kind:'direct', address:'203.0.113.72', elapsed_ms:23}], omitted:0});
+  reply(JSON.stringify({...probe, epoch: 8, egress}));
+  reply(JSON.stringify({...probe, ticket: 'old', egress}));
+  assert.equal(result.pending, true);
+  reply(JSON.stringify({...probe, egress}));
+  assert.equal(result.readings[0].address, '203.0.113.72');
+  assert.doesNotMatch(api.diagnosticReport(view), /203\.0\.113/);
+  host.probeEgress();
+  const late = query;
+  const [timeoutID, timeout] = [...timers].find(([, value]) => value.delay === 10000);
+  timers.delete(timeoutID);
+  timeout.fn();
+  reply(JSON.stringify({...late, egress}));
+  assert.equal(result.failed, true);
+  assert.equal(kit.parseEgress('invalid').failed, true);
+  query = poll;
   assert.equal(view.duration, '01:01:01');
   assert.equal(view.down, '—');
   tick(1000);
@@ -130,6 +166,7 @@ async function open() {
   assert.equal(query.selection, 2);
   assert.equal(query.ticket, 'one');
   assert.equal(view.switching, 2);
+  assert.equal(view.dialPhase, 'connected');
   assert.equal(view.diagnostics, undefined);
   assert.equal(view.scenarios.selected, 1);
   host.select(2);
@@ -230,10 +267,12 @@ async function open() {
   await stopping;
   assert.equal(view.title, '正在断开');
   await tick(2000);
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   assert.equal(view.canStart, false);
   answer(query);
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   host.close();
   resolveLookup([{ processName: 'app' }]);
   processes.push('app:vpn');
@@ -241,7 +280,8 @@ async function open() {
   assert.equal(starts, 2);
   assert.equal(stops, 1);
   host = await open();
-  assert.equal(view.title, '断开结果待确认');
+  assert.equal(view.title, '正在断开');
+  assert.equal(view.dialPhase, 'working');
   assert.equal(view.canStart, false);
   assert.equal(view.canStop, true);
   processes.pop();
@@ -256,6 +296,33 @@ async function open() {
   assert.equal(starts, 3);
   host.close();
   console.log('Harmony session lifecycle passed');
+
+  host = await open();
+  const launch = kit.vpnExtension.startVpnExtensionAbility;
+  let settle;
+  kit.vpnExtension.startVpnExtensionAbility = () => new Promise(resolve => { settle = resolve; });
+  const blocked = host.start();
+  await tick(45000);
+  assert.equal(view.canStart, true);
+  assert.equal(current, '');
+  kit.vpnExtension.startVpnExtensionAbility = launch;
+  await host.start();
+  const next = current;
+  settle();
+  await blocked;
+  assert.equal(current, next);
+  receipt = current;
+  answer(query);
+  const beforeLoss = starts;
+  const enabled = kit.enabled;
+  kit.enabled = () => false;
+  await tick(1000);
+  await tick(2000);
+  assert.equal(starts, beforeLoss);
+  assert.equal(view.canStart, true);
+  kit.enabled = enabled;
+  host.close();
+  console.log('Harmony late authorization and disabled reconnect passed');
 
   let resumed = 0;
   for (const action of ['hide', 'stop', 'confirm']) {
@@ -405,6 +472,22 @@ async function open() {
   vpn.handle = 1;
   vpn.intent = { current: () => 'active', confirm() {}, retire() {} };
   vpn.vpn = { destroy() { order.push('destroy'); } };
+  let finishProbe;
+  kit.default.probeEgress = () => new Promise(resolve => { finishProbe = resolve; });
+  const reports = [];
+  vpn.bus = {send: (_, data) => reports.push(JSON.parse(data)), close() {}};
+  vpn.lease = { phase: 'connected', epoch };
+  const request = {generation: 'active', request: 'probe', probe: true, ticket: vpn.scenes.ticket, epoch};
+  const firstCheck = vpn.answer(JSON.stringify(request));
+  vpn.lease.epoch++;
+  finishProbe(egress);
+  await firstCheck;
+  assert.equal(reports.length, 0);
+  vpn.lease.epoch = epoch;
+  kit.default.probeEgress = async () => egress;
+  await vpn.answer(JSON.stringify(request));
+  assert.equal(reports[0].egress, egress);
+  vpn.bus = undefined;
   const before = commits;
   const active = vpn.reconcile('check');
   const selection = vpn.reconcile('selection', { epoch, ticket: vpn.scenes.ticket, selection: 2 });
@@ -493,6 +576,13 @@ function testSettings() {
       assert.deepEqual(fs.readdirSync(dir), ['speed-mode.v1']);
       assert.equal(settings.readMode(dir), 'bytes');
     }
+    const prefs = loadModule('ConnectionSettings', { fileIo, ...settings });
+    assert.equal(prefs.enabled(dir, prefs.Option.OnDrop), true);
+    prefs.setOption(dir, prefs.Option.OnNetwork, false);
+    prefs.setOption(dir, prefs.Option.OnOpen, true);
+    assert.equal(prefs.takeColdLaunch(dir), true);
+    assert.equal(prefs.takeColdLaunch(dir), false);
+    assert.equal(loadModule('ConnectionSettings', {fileIo}).enabled(dir, prefs.Option.OnNetwork), false);
     fs.writeFileSync(dir + '/speed-mode.v1', 'unknown');
     assert.throws(() => settings.readMode(dir));
     settings.saveMode(dir, 'bits');
@@ -526,11 +616,48 @@ testSettings();
 testRedaction();
 console.log('Harmony settings persistence and diagnostic redaction passed');
 
+const history = new kit.SessionHistory();
+history.observe('未连接', 1);
+history.observe('private-value', 2);
+assert.deepEqual(history.recent(), []);
+history.observe('正在连接', 3);
+history.observe('正在连接', 4);
+assert.deepEqual(history.recent().map(event => event.time), [3]);
+for (let i = 0; i < 20; i++) history.observe(i % 2 ? '未连接' : '已连接', 5 + i);
+assert.equal(history.recent().length, 12);
+assert.equal(history.recent()[0].time, 24);
+assert.doesNotMatch(api.diagnosticReport(view), /private-value|时间线|对象计数/);
+
+const { DialMotion } = loadModule('DialMotion', {});
+const wheel = new DialMotion();
+wheel.begin(0, 0);
+wheel.drag(4, 2);
+assert.equal(wheel.rotation, 0);
+for (const [index, angle] of wheel.angles.entries()) {
+  wheel.begin(4.65 * Math.cos(angle), 4.65 * Math.sin(angle));
+  assert.equal(wheel.active, index);
+  for (let n = 1; n <= 12; n++) {
+    wheel.drag(4.65 * Math.cos(angle + n / 2), 4.65 * Math.sin(angle + n / 2));
+  }
+  const stopAngle = (angle * 180 / Math.PI + wheel.rotation) % 360;
+  assert.ok(stopAngle > 24 && stopAngle < 25);
+  wheel.release();
+  for (let frame = 0; frame < 60; frame++) wheel.advance(1 / 60, false);
+  assert.equal(wheel.rotation, 0);
+}
+const pulls = [];
+for (let frame = 0; frame < 600 && pulls.length < 6; frame++) {
+  const before = wheel.active;
+  wheel.advance(1 / 60, true);
+  if (before < 0 && wheel.active >= 0) pulls.push(wheel.active);
+}
+assert.deepEqual(pulls, [1, 0, 3, 2, 0, 4]);
+console.log('Harmony rotary dial limits, return and working sequence passed');
 const layout = loadModule('HomeLayout', {});
 assert.equal(layout.splitHome(390, 840), false);
 assert.equal(layout.splitHome(840, 390), true);
 assert.equal(layout.splitHome(1024, 1366), true);
-assert.ok(layout.dialSize(390, 840) <= 216);
+assert.equal(layout.dialSize(390, 840), 250);
 assert.ok(layout.dialSize(840, 390) <= 180);
 const language = loadModule('Language', {});
 assert.equal(language.localize('已连接', 'en'), 'Connected');

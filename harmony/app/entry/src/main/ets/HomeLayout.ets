@@ -20,5 +20,5 @@ export function dialSize(width: number, height: number): number {
       Math.min(256, Math.max(204, height * 0.23));
   }
   if (wide) return Math.min(240, Math.max(170, height * 0.36));
-  return Math.min(216, Math.max(160, height * 0.26));
+  return Math.min(250, Math.max(172, Math.floor(height * 0.30)));
 }

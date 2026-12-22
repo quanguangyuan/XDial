@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { ENTERPRISE } from './PackageMode';
-import { hasProfile, storeProfile } from './Profile';
+import { clearProfile, hasProfile, storeProfile } from './Profile';
 
 interface Seed {
   format: string;
@@ -12,8 +12,12 @@ interface Seed {
 
 // Both the UI and VPN extension use Profile's package-specific encrypted files.
 // Installing a newer HAP must never reset edits, selections or credentials.
-export async function initializeSeed(ctx: common.UIAbilityContext): Promise<void> {
-  if (!ENTERPRISE || hasProfile(ctx.filesDir)) return;
+export async function initializeSeed(ctx: common.UIAbilityContext, reset: boolean = false): Promise<void> {
+  if (!ENTERPRISE) {
+    if (reset) clearProfile(ctx.filesDir);
+    return;
+  }
+  if (!reset && hasProfile(ctx.filesDir)) return;
   const bytes = ctx.resourceManager.getRawFileContentSync('PrivateConfig/Seed.json');
   try {
     const seed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes)) as Seed;
@@ -22,7 +26,7 @@ export async function initializeSeed(ctx: common.UIAbilityContext): Promise<void
     }
     if (seed.region_scenarios) seed.profile['region_scenarios'] = seed.region_scenarios;
     const profile = JSON.stringify(seed.profile);
-    if (!hasProfile(ctx.filesDir)) await storeProfile(ctx.filesDir, profile);
+    if (reset || !hasProfile(ctx.filesDir)) await storeProfile(ctx.filesDir, profile);
   } finally {
     bytes.fill(0);
   }

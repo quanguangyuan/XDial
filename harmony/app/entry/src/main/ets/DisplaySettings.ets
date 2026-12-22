@@ -22,7 +22,10 @@ export function readMode(dir: string): SpeedMode {
 
 // A single UI writer. Publish the new value only after a complete write.
 export function saveMode(dir: string, mode: SpeedMode): void {
-  const path = dir + FILE;
+  writeSetting(dir + FILE, mode);
+}
+
+export function writeSetting(path: string, mode: string): void {
   const tmp = path + '.tmp';
   const file = fileIo.openSync(tmp, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
   try {

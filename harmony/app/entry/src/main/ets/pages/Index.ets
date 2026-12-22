@@ -1,3 +1,5 @@
+import { takeColdLaunch } from '../ConnectionSettings';
+import { Intent } from '../Session';
 import { common } from '@kit.AbilityKit';
 import { initializeSeed } from '../Seed';
 import { readLanguage } from '../Language';
@@ -8,7 +10,11 @@ import { hasProfile, saveSelection } from '../Profile';
 import { SessionHost, ViewState } from '../SessionHost';
 import { Monitor, Network } from '../Network';
 import { Home } from './Home';
-import { Settings, Pane } from './Settings';
+import { AccountEditor } from './Accounts';
+import { Scenes } from './Scenes';
+import { DiagnosticSheet } from './DiagnosticSheet';
+import { SessionHistory, EgressResult } from '../Diagnostics';
+import { Settings, Pane, SettingsSheet } from './Settings';
 
 @Entry
 @Component
@@ -18,11 +24,17 @@ struct Index {
   @State busy: boolean = false;
   @State notice: string = '';
   @State mode: SpeedMode = SpeedMode.Bytes;
+  @State sheetVisible: boolean = false;
+  @State sheet: SettingsSheet = SettingsSheet.Resources;
+  @State egress: EgressResult = new EgressResult();
+  private history: SessionHistory = new SessionHistory();
+  @State editing: boolean = false;
   @State pane: Pane = Pane.Home;
   @State widthVp: number = 390;
   @State heightVp: number = 800;
   @State account: Account = new Account();
-  private fromHome: boolean = false;
+  private autoStart: boolean = false;
+  private accountVersion: Uint8Array = new Uint8Array(0);
   @State net: Network = new Network();
   @State error: string = '';
   @State session: ViewState = new ViewState();
@@ -34,14 +46,21 @@ struct Index {
   private foreground: number = 0;
 
   private openAccount(item: Account): void {
-    this.fromHome = this.pane === Pane.Home;
+    this.autoStart = false;
+    this.accountVersion = this.saved.version;
     this.account = item;
-    this.pane = Pane.Account;
+    this.sheet = SettingsSheet.Account;
+    this.sheetVisible = true;
   }
 
   private back(): void {
     this.notice = '';
-    this.pane = this.pane === Pane.General || (this.pane === Pane.Account && this.fromHome) ? Pane.Home : Pane.General;
+    if (this.sheetVisible) {
+      if (this.editing) this.editing = false;
+      else this.sheetVisible = false;
+      return;
+    }
+    this.pane = this.pane === Pane.General ? Pane.Home : Pane.General;
   }
 
   private required(): Account {
@@ -56,13 +75,14 @@ struct Index {
   }
 
   onPageHide(): void {
+    this.autoStart = false;
     this.visible = false;
     ++this.foreground;
     this.host?.hide();
   }
 
   onBackPress(): boolean {
-    if (this.pane === Pane.Home) return false;
+    if (this.pane === Pane.Home && !this.sheetVisible) return false;
     if (!this.busy) this.back();
     return true;
   }
@@ -80,6 +100,7 @@ struct Index {
     } finally {
       if (revision === this.revision) {
         this.busy = false;
+        this.tryLaunch();
       }
     }
   }
@@ -87,6 +108,12 @@ struct Index {
   aboutToAppear(): void {
     const ctx = this.getUIContext().getHostContext()!;
     this.dir = ctx.filesDir;
+    const intent = new Intent(this.dir);
+    try {
+      this.autoStart = takeColdLaunch(this.dir) && !intent.current() && !intent.stopping();
+    } catch {
+      this.autoStart = false;
+    }
     this.lang = readLanguage(this.dir);
     try {
       this.mode = readMode(this.dir);
@@ -95,9 +122,12 @@ struct Index {
     }
     this.host = new SessionHost(this.dir, ctx.applicationInfo.name, state => {
       const stopped = state.canStart && !this.session.canStart;
+      this.history.observe(state.title, Date.now());
       this.session = state;
       if (stopped && !this.busy) this.refresh();
+      this.tryLaunch();
     });
+    this.host.onProbe = (result: EgressResult) => { this.egress = result; };
     this.busy = true;
     const revision = ++this.revision;
     initializeSeed(ctx as common.UIAbilityContext).catch(() => {
@@ -109,14 +139,22 @@ struct Index {
     this.monitor.start((_event, net) => {
       this.net = net;
       this.error = '';
+      this.tryLaunch();
     }, () => { this.error = '无法读取网络状态'; });
   }
 
   aboutToDisappear(): void {
     ++this.revision;
+    this.autoStart = false;
     this.visible = false;
     this.host?.close();
     this.monitor.stop();
+  }
+
+  private tryLaunch(): void {
+    if (!this.autoStart || !this.visible || !this.session.canStart || this.busy || this.net.index <= 0) return;
+    this.autoStart = false;
+    if (this.pane === Pane.Home && !this.notice && this.canDial()) this.dial();
   }
 
   private canDial(): boolean {
@@ -126,6 +164,7 @@ struct Index {
   }
 
   private dial(): void {
+    this.autoStart = false;
     if (!this.canDial()) return;
     this.notice = '';
     if (this.session.canStop) this.host?.stop();
@@ -161,6 +200,7 @@ struct Index {
   }
 
   private async choose(index: number): Promise<void> {
+    this.autoStart = false;
     if (this.busy || this.session.switching || index < 1 || index > this.saved.scenarios.length) return;
     this.notice = '';
     if (this.session.connected) {
@@ -194,6 +234,36 @@ struct Index {
     return this.session.canStop ? '轻点拨盘取消' : '';
   }
 
+  @Builder
+  settingsSheet() {
+    if (this.sheet === SettingsSheet.Account) {
+      AccountEditor({ item: this.account, version: this.accountVersion, idle: this.session.canStart,
+        busy: $busy, cancel: () => this.back(), done: async () => {
+          await this.refresh();
+          this.sheetVisible = false;
+        } })
+    } else if (this.sheet === SettingsSheet.Diagnostics) {
+      DiagnosticSheet({ session: this.session, saved: this.saved, history: this.history,
+        egress: this.egress, probe: () => this.host?.probeEgress(), back: () => this.back() })
+    } else if (this.sheet === SettingsSheet.Resources) {
+      Scenes({ editing: $editing, back: () => this.back(), choose: (index: number) => this.choose(index),
+        idle: this.session.canStart, selected: this.session.scenarios.selected, saved: this.saved,
+        busy: $busy, notice: $notice, reload: () => this.refresh() })
+    }
+  }
+
+  private dismissSheet(action: DismissSheetAction): void {
+    if (this.busy) return;
+    this.notice = '';
+    if (action.reason === DismissReason.PRESS_BACK && this.editing) {
+      this.editing = false;
+      return;
+    }
+    this.editing = false;
+    this.sheetVisible = false;
+    action.dismiss();
+  }
+
   build() {
     Column() {
       if (this.pane === Pane.Home) {
@@ -203,15 +273,29 @@ struct Index {
           enabledDial: this.canDial(), busy: this.busy, message: this.notice, dial: () => this.dial(),
           reconnect: (index: number, ticket: string) => this.reconnect(index, ticket),
           select: (index: number) => this.choose(index), settings: () => {
+            this.autoStart = false;
             this.pane = Pane.General;
           } })
       } else {
-        Settings({ pane: $pane, busy: $busy, notice: $notice,
+        Settings({ sheet: this.sheetVisible ? this.sheet : SettingsSheet.None,
+          openSheet: (sheet: SettingsSheet) => {
+            this.sheet = sheet;
+            this.sheetVisible = true;
+          }, mode: $mode, pane: $pane, busy: $busy, notice: $notice,
           saved: this.saved, session: this.session, wide: this.widthVp >= 700, shortSettings: this.heightVp < 430,
-          account: this.account, openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
+          openAccount: (item: Account) => this.openAccount(item), back: () => this.back(),
           reload: () => this.refresh() })
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.canvas'))
     .onAreaChange((_, area) => { this.widthVp = Number(area.width); this.heightVp = Number(area.height); })
+      .bindSheet(this.sheetVisible, this.settingsSheet(), {
+        height: '96%',
+        preferType: SheetType.BOTTOM,
+        backgroundColor: $r('app.color.canvas'),
+        maskColor: '#66000000',
+        showClose: false,
+        dragBar: false,
+        onWillDismiss: (action: DismissSheetAction) => { this.dismissSheet(action); }
+      })
   }
 }
