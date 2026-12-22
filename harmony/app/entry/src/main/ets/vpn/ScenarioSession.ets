@@ -8,6 +8,7 @@ export class ScenarioSession {
   view: Scenarios = new Scenarios();
   ticket: string = util.generateRandomUUID();
   message: string = '';
+  reconnect: number = 0;
   version: Uint8Array = new Uint8Array(0);
   private timer: number = -1;
   private serial: number = 0;
@@ -18,10 +19,17 @@ export class ScenarioSession {
     if (cmd.ticket !== this.ticket || index === undefined || !Number.isSafeInteger(index) ||
         index < 1 || index > this.view.labels.length || index === this.view.selected || !current()) return;
     this.ticket = util.generateRandomUUID();
+    this.reconnect = 0;
     try {
       await bridge.selectScenario(handle, index);
       if (!current()) return;
-    } catch {
+    } catch (error) {
+      if (!current()) return;
+      if ((error as Error)?.message === 'scenario requires reconnect') {
+        this.message = '';
+        this.reconnect = index;
+        return;
+      }
       this.message = '切换失败，已保留原场景';
       return;
     }

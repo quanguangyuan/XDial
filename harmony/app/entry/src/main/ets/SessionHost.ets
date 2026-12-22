@@ -1,25 +1,92 @@
+import { ExtensionBinding } from './ExtensionBinding';
+import { SessionKeepAlive, SessionStatus } from './SessionKeepAlive';
 import { appManager } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { Diagnostics, trafficTotal } from './Diagnostics';
 import { Scenarios, command, Intent, QUERY, REPLY, Snapshot, vpnWant } from './Session';
 import { SessionChannel } from './SessionChannel';
 
 export class ViewState {
   title: string = '正在核对会话';
-  detail: string = '';
+  connected: boolean = false;
+  switching: number = 0;
+  reconnect: number = 0;
+  reconnectTicket: string = '';
+  duration: string = '';
+  down: string = '—';
+  up: string = '—';
+  downBits: string = '—';
+  upBits: string = '—';
+  diagnostics?: Diagnostics;
   scenarios: Scenarios = new Scenarios();
   notice: string = '';
   canStart: boolean = false;
   canStop: boolean = false;
 }
 
+// Only local status labels and measured counters are shareable. Never include
+// scenario names, account fields, notices, paths or raw SDK errors.
+export function diagnosticReport(view: ViewState): string {
+  const lines = ['XDial', '会话状态：' + view.title];
+  const info = view.diagnostics;
+  if (info) {
+    lines.push('网络：' + info.network, '连接代次：' + info.epoch.toString());
+    if (view.connected) {
+      const selected = view.scenarios.selected;
+      if (Number.isSafeInteger(selected) && selected > 0) lines.push('场景序号：' + selected.toString());
+      lines.push('连接时长：' + (view.duration || '—'), '下载：' + info.downloaded, '上传：' + info.uploaded);
+    }
+  }
+  return lines.join('\n');
+}
+
+function rate(bytes: number, millis: number, bits: boolean = false): string {
+  const base = bits ? 1000 : 1024;
+  const units = bits ? ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'] : ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  let value = bytes * (bits ? 8000 : 1000) / millis;
+  let unit = 0;
+  while (value >= base && unit < units.length - 1) {
+    value /= base;
+    unit++;
+  }
+  return value.toFixed(1) + ' ' + units[unit];
+}
+
+function clockPart(n: number): string {
+  return Math.floor(n).toString().padStart(2, '0');
+}
+
 export class SessionHost {
+  private previous?: Snapshot;
+
+  private traffic(view: ViewState, state: Snapshot): void {
+    const last = this.previous;
+    this.previous = undefined;
+    if (!Number.isSafeInteger(state.sampledAt) || !Number.isSafeInteger(state.connectedAt) ||
+        state.connectedAt < 0 || state.sampledAt < state.connectedAt) return;
+    const seconds = Math.floor((state.sampledAt - state.connectedAt) / 1000);
+    view.duration = clockPart(seconds / 3600) + ':' + clockPart(seconds / 60 % 60) + ':' + clockPart(seconds % 60);
+    if (!Number.isSafeInteger(state.upload) || !Number.isSafeInteger(state.download) ||
+        state.upload < 0 || state.download < 0) return;
+    this.previous = state;
+    if (!last || last.epoch !== state.epoch || last.connectedAt !== state.connectedAt ||
+        last.network !== state.network || last.ticket !== state.ticket ||
+        state.upload < last.upload || state.download < last.download) return;
+    const elapsed = state.sampledAt - last.sampledAt;
+    if (elapsed < 250 || elapsed > 5000) return;
+    view.down = rate(state.download - last.download, elapsed);
+    view.up = rate(state.upload - last.upload, elapsed);
+    view.downBits = rate(state.download - last.download, elapsed, true);
+    view.upBits = rate(state.upload - last.upload, elapsed, true);
+  }
+
   private bundle: string;
   private intent: Intent;
   private bus: SessionChannel;
   private update: (s: ViewState) => void;
   private generation: string = '';
   private pending: string = '';
+  private sentAt: number = 0;
   private visible: boolean = false;
   private disposed: boolean = false;
   private ready: boolean = false;
@@ -27,8 +94,11 @@ export class SessionHost {
   private deadline: number = -1;
   private check: number = -1;
   private ticket: string = '';
+  private view: ViewState = new ViewState();
+  private confirmedScenarios: Scenarios = new Scenarios();
   private epoch: number = -1;
   private stopping: boolean = false;
+  private afterStop?: () => void;
   private restarted: boolean = false;
 
   constructor(dir: string, bundle: string, update: (s: ViewState) => void) {
@@ -52,19 +122,37 @@ export class SessionHost {
     }
   }
 
-  private render(title: string, detail: string = '', state?: Snapshot): void {
+  private render(title: string, state?: Snapshot): void {
     if (this.disposed) return;
     const view = new ViewState();
     this.ticket = '';
+    if (!this.generation) this.confirmedScenarios = new Scenarios();
+    view.scenarios = this.confirmedScenarios;
     if (state?.phase === 'connected' && state.scenarios && state.ticket) {
-      view.scenarios = state.scenarios;
       view.notice = state.notice;
+      const target = state.reconnect ?? 0;
+      if (Number.isSafeInteger(target) && target > 0 && target <= state.scenarios.labels.length &&
+          target !== state.scenarios.selected) {
+        view.reconnect = target;
+        view.reconnectTicket = state.ticket;
+      }
       this.ticket = state.ticket;
     }
+    if (state) {
+      const info = new Diagnostics(state.network, state.epoch);
+      if (state.phase === 'connected') {
+        info.uploaded = trafficTotal(state.upload);
+        info.downloaded = trafficTotal(state.download);
+        this.traffic(view, state);
+      }
+      view.diagnostics = info;
+    }
+    if (state?.phase !== 'connected') this.previous = undefined;
     view.title = title;
-    view.detail = detail;
+    view.connected = state?.phase === 'connected';
     view.canStart = this.ready && !this.busy && !this.generation;
     view.canStop = !this.busy && !!this.generation;
+    this.view = view;
     this.update(view);
   }
 
@@ -83,13 +171,37 @@ export class SessionHost {
 
   hide(): void {
     this.visible = false;
+    this.afterStop = undefined;
     this.invalidate();
     this.render('正在核对会话');
+    if (this.stopping) this.verifyStop();
+    else this.query();
+  }
+
+  private releaseBackground(): void {
+    ExtensionBinding.release();
+    SessionKeepAlive.release();
+  }
+
+  private background(state: Snapshot): void {
+    if (state.phase === 'failed' || state.phase === 'closing' || state.phase === 'disconnected' ||
+        !this.intent.confirmed(this.generation) || this.intent.current() !== this.generation) {
+      this.releaseBackground();
+      return;
+    }
+    if (state.phase === 'connected') this.restarted = false;
+    ExtensionBinding.sync(this.generation, this.sentAt);
+    const status = new SessionStatus();
+    status.connected = state.phase === 'connected';
+    status.up = state.upload;
+    status.down = state.download;
+    SessionKeepAlive.sync(this.generation, status);
   }
 
   close(): void {
     this.disposed = true;
-    this.hide();
+    this.invalidate();
+    this.releaseBackground();
     this.bus.close();
   }
 
@@ -100,14 +212,25 @@ export class SessionHost {
   }
 
   select(index: number): void {
-    if (!this.ticket || !this.visible || this.busy || this.disposed) return;
+    const active = this.view;
+    if (!this.ticket || !this.visible || this.busy || this.disposed ||
+        !Number.isSafeInteger(index) || index < 1 || index > active.scenarios.labels.length ||
+        index === active.scenarios.selected) return;
     this.invalidate();
     this.query(index);
-    this.render('正在切换场景');
+    this.ticket = '';
+    const pending = new ViewState();
+    pending.title = '正在切换场景';
+    pending.connected = true;
+    pending.duration = active.duration;
+    pending.scenarios = active.scenarios;
+    pending.switching = index;
+    pending.canStop = true;
+    this.update(pending);
   }
 
   private query(index?: number): void {
-    if (!this.visible || this.disposed || !this.ready || this.busy || !this.generation || this.pending) return;
+    if (this.disposed || this.stopping || !this.ready || this.busy || !this.generation || this.pending) return;
     clearTimeout(this.check);
     const cmd = command(this.generation);
     if (index !== undefined) {
@@ -116,12 +239,13 @@ export class SessionHost {
       cmd.epoch = this.epoch;
     }
     this.pending = cmd.request;
+    this.sentAt = Date.now();
     this.deadline = setTimeout(() => this.missing(cmd.request), 2000);
     this.bus.send(QUERY, JSON.stringify(cmd));
   }
 
   private receive(raw: string): void {
-    if (this.stopping || !this.visible || this.disposed || this.busy || !this.generation) return;
+    if (this.stopping || this.disposed || this.busy || !this.generation) return;
     let state: Snapshot;
     try { state = JSON.parse(raw) as Snapshot; } catch { return; }
     if (!state || state.generation !== this.generation) return;
@@ -133,22 +257,36 @@ export class SessionHost {
       return;
     }
     if (!this.pending || state.request !== this.pending ||
-        !Number.isSafeInteger(state.epoch) || state.epoch < this.epoch) return;
-    this.invalidate();
-    this.epoch = state.epoch;
-    let title = '正在连接';
+        !Number.isSafeInteger(state.epoch) || state.epoch < 0 || state.epoch < this.epoch) return;
+    let title: string;
     switch (state.phase) {
+      case 'connecting': title = '正在连接'; break;
+      case 'disconnected': title = '未连接'; break;
       case 'connected': title = '已连接'; break;
       case 'waiting_network': title = '等待网络'; break;
       case 'backoff': title = '正在重试'; break;
       case 'closing': title = '正在断开'; break;
       case 'failed': title = '连接失败'; break;
+      default: return;
     }
-    const detail = state.phase === 'connected' ?
-      state.network + ' · 上行 ' + state.upload + ' B · 下行 ' + state.download + ' B' : '';
-    this.render(title, detail, state);
-    hilog.info(0, 'XDialIPC', 'snapshot %{public}s #%{public}d', state.phase, state.epoch);
-    this.check = setTimeout(() => this.query(), state.phase === 'closing' || state.phase === 'failed' ? 1000 : 10000);
+    this.invalidate();
+    this.epoch = state.epoch;
+    // The extension reports the committed profile even during network recovery.
+    // Keep its selection across status-only renders, never its switch ticket.
+    const scenes = state.scenarios;
+    if ((state.phase === 'connected' || state.phase === 'waiting_network' || state.phase === 'backoff') &&
+        scenes && Array.isArray(scenes.labels) && Number.isSafeInteger(scenes.selected) &&
+        scenes.selected > 0 && scenes.selected <= scenes.labels.length) {
+      this.confirmedScenarios = scenes;
+    }
+    try {
+      this.background(state);
+    } catch {
+      // A platform service failure must not interrupt session reconciliation.
+    }
+    if (this.visible) this.render(title, state);
+    const fast = state.phase === 'connected' || state.phase === 'closing' || state.phase === 'failed';
+    this.check = setTimeout(() => this.query(), fast ? (this.visible ? 1000 : 5000) : 10000);
   }
 
   private async missing(request: string): Promise<void> {
@@ -163,6 +301,13 @@ export class SessionHost {
           !list.some(p => p.processName === this.bundle + ':vpn')) {
         const recover = !this.stopping && this.intent.current() === this.generation &&
           this.intent.confirmed(this.generation) && !this.restarted;
+        this.releaseBackground();
+        // Never open a permission prompt in the background. Keep the verified
+        // intent for show() to reconcile when the user returns.
+        if (recover && !this.visible) {
+          this.invalidate();
+          return;
+        }
         this.intent.clear(this.generation);
         this.generation = '';
         this.stopping = false;
@@ -171,7 +316,10 @@ export class SessionHost {
           this.restarted = true;
           await this.start(true);
         } else {
+          const confirmed = this.afterStop;
+          this.afterStop = undefined;
           this.render('未连接');
+          confirmed?.();
         }
         return;
       }
@@ -223,14 +371,22 @@ export class SessionHost {
     this.query();
   }
 
-  async stop(): Promise<void> {
+  async reconnect(index: number, ticket: string, confirmed: () => void): Promise<void> {
+    if (!this.visible || !ticket || this.ticket !== ticket || this.view.reconnect !== index ||
+        !this.view.connected || !this.view.canStop || this.stopping) return;
+    await this.stop(confirmed);
+  }
+
+  async stop(confirmed?: () => void): Promise<void> {
     if (this.disposed || this.busy || !this.generation) return;
+    this.afterStop = confirmed;
     const id = this.generation;
     this.busy = true;
     this.invalidate();
     this.render('正在断开');
     try {
       this.intent.requestStop(id);
+      this.releaseBackground();
       this.stopping = true;
       await vpnExtension.stopVpnExtensionAbility(vpnWant(this.bundle, command(id)));
     } catch {
@@ -241,6 +397,7 @@ export class SessionHost {
     if (this.stopping) {
       this.verifyStop();
     } else {
+      this.afterStop = undefined;
       this.render('断开请求失败');
       this.query();
     }

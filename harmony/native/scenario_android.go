@@ -38,7 +38,10 @@ func scenarioProfile(raw string, selection int) (string, error) {
 	return controller.ProfileForProposal(proposal.Pending.Token)
 }
 
+var errReconnect = errors.New("scenario requires reconnect")
+
 type switchEngine interface {
+	AndroidSwitchRequiresReconnect(string) (bool, error)
 	PrepareAndroidSwitch(string, string, string, string, string, int, libbox.AndroidServerResolver) error
 	AndroidPreparedSwitchReady(string, int) (bool, error)
 	AbortPreparedSwitch() error
@@ -55,12 +58,20 @@ func (r *vpnRun) selectScenario(core switchEngine, link snapshot, selection int)
 	if err != nil || target == p.Profile {
 		return err
 	}
-	if err = validateAcceptanceProfile(target); err != nil {
+	if err = validateProfile(target); err != nil {
 		return err
+	}
+	// The active runtime owns the exclusive identity, including retained lines.
+	reconnect, err := core.AndroidSwitchRequiresReconnect(target)
+	if err != nil {
+		return err
+	}
+	if reconnect {
+		return errReconnect
 	}
 	dns, _ := json.Marshal(link.DNS)
 	interfaces, _ := json.Marshal([]snapshot{link})
-	if err = core.PrepareAndroidSwitch(target, string(dns), p.Base, string(interfaces), link.Name, int(link.Index), nil); err != nil {
+	if err = core.PrepareAndroidSwitch(target, string(dns), p.Base, string(interfaces), link.Name, int(link.Index), link.NetID); err != nil {
 		return err
 	}
 	ready, err := core.AndroidPreparedSwitchReady(target, 10000)
@@ -85,6 +96,9 @@ func XDialSelectScenario(handle C.uint, selection C.int) *C.char {
 	err := activeCall(uint32(handle), func(r *vpnRun, core *libbox.Libbox, link snapshot, _ func() bool) error {
 		return r.selectScenario(core, link, int(selection))
 	})
+	if errors.Is(err, errReconnect) {
+		return result(errReconnect)
+	}
 	if err != nil {
 		return result(errors.New("scenario switch failed"))
 	}
