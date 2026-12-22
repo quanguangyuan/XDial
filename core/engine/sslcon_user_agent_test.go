@@ -2,7 +2,6 @@ package engine
 
 import (
 	"net/http"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -43,8 +42,6 @@ func TestConfigureAnyConnectClientSetsXDialUserAgent(t *testing.T) {
 		}
 	})
 
-	platform := utils.FirstUpper(runtime.GOOS + "_" + runtime.GOARCH)
-
 	cases := []struct {
 		name           string
 		defaultVersion string
@@ -58,21 +55,21 @@ func TestConfigureAnyConnectClientSetsXDialUserAgent(t *testing.T) {
 			setVersion:     true,
 			runtimeVersion: "0.9.15",
 			agentVersion:   "",
-			wantUA:         "AnyConnect " + platform + " 4.10.07062 XDial/0.9.15",
+			wantUA:         "AnyConnect XDial/0.9.15",
 		},
 		{
 			name:           "prefixed tag version",
 			setVersion:     true,
 			runtimeVersion: "v0.9.15",
 			agentVersion:   "4.10.07062",
-			wantUA:         "AnyConnect " + platform + " 4.10.07062 XDial/0.9.15",
+			wantUA:         "AnyConnect XDial/0.9.15",
 		},
 		{
 			name:           "build time default version",
 			defaultVersion: "v0.9.16-beta.1",
 			setVersion:     false,
 			agentVersion:   "",
-			wantUA:         "AnyConnect " + platform + " 4.10.07062 XDial/0.9.16-beta.1",
+			wantUA:         "AnyConnect XDial/0.9.16-beta.1",
 		},
 		{
 			name:           "empty version falls back to XDial",
@@ -80,14 +77,14 @@ func TestConfigureAnyConnectClientSetsXDialUserAgent(t *testing.T) {
 			setVersion:     true,
 			runtimeVersion: "",
 			agentVersion:   "",
-			wantUA:         "AnyConnect " + platform + " 4.10.07062 XDial",
+			wantUA:         "AnyConnect XDial",
 		},
 		{
 			name:           "malformed header injection falls back to XDial",
 			setVersion:     true,
 			runtimeVersion: "0.9.15\r\nX-Injected: 1",
 			agentVersion:   "",
-			wantUA:         "AnyConnect " + platform + " 4.10.07062 XDial",
+			wantUA:         "AnyConnect XDial",
 		},
 	}
 
@@ -104,7 +101,7 @@ func TestConfigureAnyConnectClientSetsXDialUserAgent(t *testing.T) {
 
 			base.Cfg.AgentName = ""
 			base.Cfg.AgentVersion = tc.agentVersion
-			if err := configureAnyConnectClient(false); err != nil {
+			if err := configureAnyConnectClient(false, false); err != nil {
 				t.Fatalf("configureAnyConnectClient() error = %v", err)
 			}
 

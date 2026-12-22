@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/kafeifei/xdial/core/engine"
 )
@@ -10,7 +11,15 @@ import (
 var version = "dev"
 
 func main() {
-	engine.SetClientVersion(version)
+	engine.SetAnyConnectPlatformHeader(os.Getenv("XDIAL_ANYCONNECT_PLATFORM_HEADER") == "1")
+	switch runtime.GOOS {
+	case "linux":
+		engine.SetClientIdentity(version, "Linux", "", engine.DeviceDesktop)
+	case "darwin":
+		engine.SetClientIdentity(version, "macOS", "", engine.DeviceDesktop)
+	default:
+		engine.SetClientVersion(version)
+	}
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(1)
@@ -50,6 +59,9 @@ func versionLine() string {
 
 func printUsage() {
 	fmt.Fprintf(os.Stderr, `Usage: xdial <command> [options]
+
+Environment:
+  XDIAL_ANYCONNECT_PLATFORM_HEADER=1  Send the optional AnyConnect platform header
 
 Commands:
   start    Connect VPN in foreground (Ctrl+C to disconnect)

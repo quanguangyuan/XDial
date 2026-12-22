@@ -95,6 +95,18 @@ func DetectUnderlayInterface() (string, error) {
 	return engine.DetectUnderlayInterface(context.Background())
 }
 
+// SetAnyConnectPlatformHeader opts into the gateway's platform policy on
+// subsequent AnyConnect handshakes. It does not change an active tunnel.
+func SetAnyConnectPlatformHeader(enabled bool) {
+	engine.SetAnyConnectPlatformHeader(enabled)
+}
+
+// SetClientIdentity publishes one snapshot before starting or preparing a line.
+// PlatformVersion is local metadata and is not sent as a new HTTP header.
+func SetClientIdentity(version, platform, platformVersion, deviceType string) {
+	engine.SetClientIdentity(version, platform, platformVersion, engine.DeviceType(deviceType))
+}
+
 // SetClientVersion configures the XDial client version appended to AnyConnect
 // HTTP User-Agent headers (XDial/<version>, falling back to XDial when empty
 // or invalid).

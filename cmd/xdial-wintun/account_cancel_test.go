@@ -68,6 +68,9 @@ func TestAccountCancel(t *testing.T) {
 					want = 2
 				}
 				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.UserAgent() != "AnyConnect XDial (Windows)" || r.Header.Get("X-AnyConnect-Identifier-DeviceType") != "PC" || r.Header.Get("X-AnyConnect-Identifier-Platform") != "" {
+						t.Error("unexpected Wintun client identity")
+					}
 					n := calls.Add(1)
 					body, _ := io.ReadAll(io.LimitReader(r.Body, 16384))
 					if r.Method != "POST" || strings.Contains(string(body), "synthetic-password") || n > want {
