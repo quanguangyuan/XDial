@@ -128,3 +128,12 @@ func TestAboutRows(t *testing.T) {
 		t.Fatal(rows[1])
 	}
 }
+
+func TestDialogAccepted(t *testing.T) {
+	// IDOK, IDCANCEL, IDABORT, IDRETRY, IDIGNORE, IDYES, IDNO, failure.
+	for r, want := range map[uintptr]bool{1: true, 2: false, 3: false, 4: false, 5: false, 6: true, 7: false, 0: false} {
+		if dialogAccepted(r) != want {
+			t.Fatalf("dialogAccepted(%d) = %v", r, !want)
+		}
+	}
+}

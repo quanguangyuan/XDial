@@ -189,6 +189,11 @@ func updateRow(st updateState, support updateSupport) generalRow {
 	return r
 }
 
+// dialogAccepted reports whether a MessageBox result means the user agreed:
+// IDOK (1) for OK/Cancel boxes, IDYES (6) for Yes/No boxes. Before this, an
+// OK/Cancel box treated OK as Cancel, so 安装更新 did nothing.
+func dialogAccepted(r uintptr) bool { return r == 1 || r == 6 }
+
 // updateConfirm is the text shown before the installer starts.
 func updateConfirm(r updateRelease) string {
 	body := tr("将安装 XDial "+r.version.label()+"。", "XDial "+r.version.label()+" will be installed.")

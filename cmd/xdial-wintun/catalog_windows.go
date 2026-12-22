@@ -28,7 +28,7 @@ func catalogFor(dir string) (catalog, error) {
 	return projectLibrary(lib)
 }
 func message(title, body string, flags uintptr) bool {
-	return messageResult(title, body, flags) == 6
+	return dialogAccepted(messageResult(title, body, flags))
 }
 func messageResult(title, body string, flags uintptr) uintptr {
 	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(uiText(body)))), uintptr(unsafe.Pointer(wide(uiText(title)))), flags)
