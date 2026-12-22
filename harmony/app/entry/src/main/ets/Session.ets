@@ -21,9 +21,12 @@ export class Scenarios {
 export interface Snapshot extends Request {
   scenarios: Scenarios;
   notice: string;
+  reconnect?: number;
   phase: string;
   epoch: number;
   network: string;
+  sampledAt: number;
+  connectedAt: number;
   upload: number;
   download: number;
 }
