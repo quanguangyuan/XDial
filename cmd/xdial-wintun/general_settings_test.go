@@ -37,8 +37,11 @@ func TestGeneralPagesFollowMac(t *testing.T) {
 		t.Fatal("auto-connect footnote")
 	}
 	for _, r := range rows {
-		if (r.key == keySOCKSShare || r.key == keySOCKSPort) && !r.disabled {
-			t.Fatal("SOCKS5 is not provided on Windows yet")
+		if (r.key == keySOCKSShare || r.key == keySOCKSPort) && r.disabled {
+			t.Fatal("local SOCKS5 sharing is available on Windows")
+		}
+		if r.key == keySOCKSPort && (r.state != "5181" || !r.act) {
+			t.Fatal("SOCKS5 port row", r)
 		}
 	}
 	if generalRows(generalNone, st) != nil {

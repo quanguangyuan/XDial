@@ -31,9 +31,18 @@ type trayView struct {
 	phase  trayPhase
 	detail string
 	since  time.Time
+	// live marks a connected home session. Its worker compiled the plan
+	// from one reviewed library revision before reporting ready, so later
+	// saves cannot reach it and apply on the next connect.
+	live bool
 }
 
 func (v trayView) canStart() bool { return v.phase == trayIdle || v.phase == trayFailed }
+
+// canEdit follows the Mac policy: library editors save while connected and
+// the running session keeps its plan. Starting and stopping stay locked,
+// because the worker may still be reading the library.
+func (v trayView) canEdit() bool { return v.canStart() || v.live && v.phase == trayOnline }
 func (v *trayView) start() bool {
 	if !v.canStart() {
 		return false

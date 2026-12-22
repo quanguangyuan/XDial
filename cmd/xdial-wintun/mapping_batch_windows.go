@@ -21,7 +21,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 	}
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	title, action := "批量更换出口", "为已选 %d 条映射选择出口…"
 	if removing {
@@ -148,7 +148,7 @@ func reviewBindingBatch(c catalog, sc sceneRow, all, scope []memberChoice, menu 
 func editMappingBatch(c catalog, sc sceneRow, all, scope []memberChoice, adding bool, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canEdit() && phase == tray.phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	m, exists := c.mappings[sc.id]
 	if !current() || !exists || m.remote || adding && m.interleaved {
@@ -249,7 +249,7 @@ func reviewRuleBatch(c catalog, sc sceneRow, menu func([]menuItem) int, search f
 	}
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && sample == previewOnly() && c.revision == tray.catalog.revision
 	}
 	return reviewBatch(options, func(items []menuItem) int {
 		if !current() {

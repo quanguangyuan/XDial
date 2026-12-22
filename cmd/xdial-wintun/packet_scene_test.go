@@ -126,7 +126,7 @@ func TestPacketProfileIgnoresUnusedResources(t *testing.T) {
 		t.Fatal("fetch line pulled an unrelated outbound into the engine")
 	}
 
-	// A resource the active scene does use is still checked.
+	// Native and combined rules used by the scene now reach the engine.
 	p.Scenarios[0].Bindings[1].RuleSetID = "native"
 	lib, e = initialLibrary(string(editJSON(p)))
 	if e != nil {
@@ -135,7 +135,69 @@ func TestPacketProfileIgnoresUnusedResources(t *testing.T) {
 	if c, e = projectLibrary(lib); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = packetProfile(lib, c.systemSelection(false)); e != errSceneUnsupported {
-		t.Fatal("referenced native rule accepted", e)
+	if raw, e = packetProfile(lib, c.systemSelection(false)); e != nil || !strings.Contains(raw, "unused.invalid") {
+		t.Fatal("referenced native rule refused", e)
+	}
+
+	// Application rules need a process identity and stay refused, even nested.
+	p.RuleSets = append(p.RuleSets, config.RuleSet{ID: "apps", Name: "apps", Enabled: true, Type: config.RuleSetTypeApplication, Processes: []string{"chrome.exe"}})
+	p.Scenarios[0].Bindings[1].RuleSetID = "apps"
+	if lib, e = initialLibrary(string(editJSON(p))); e != nil {
+		t.Fatal(e)
+	}
+	c, _ = projectLibrary(lib)
+	if _, e = packetProfile(lib, c.systemSelection(false)); e != errPacketScene {
+		t.Fatal("application rule accepted", e)
+	}
+	nested := config.RuleSet{Type: config.RuleSetTypeManual, Conditions: []config.RuleSet{{Type: config.RuleSetTypeURL, FetchLineID: "spare"}, {Type: config.RuleSetTypeApplication}}}
+	if packetRule(&nested) {
+		t.Fatal("nested application rule accepted")
+	}
+	nested.Conditions = nested.Conditions[:1]
+	if !packetRule(&nested) || nested.Conditions[0].FetchLineID != "" {
+		t.Fatal("nested remote rule kept its fetch line")
+	}
+}
+
+func TestPacketProfileFollowsLineGroups(t *testing.T) {
+	p := scopedFixture()
+	trojan := func(id string) config.Line {
+		return config.Line{ID: id, Name: id, Type: config.LineTypeTrojan, Enabled: true, TrojanServer: id + ".invalid", TrojanPort: 443, TrojanPassword: "synthetic-only"}
+	}
+	p.Lines = append(p.Lines, trojan("a"), trojan("b"), trojan("unused"),
+		config.Line{ID: "auto", Name: "auto", Type: config.LineTypeURLTest, Enabled: true, GroupMembers: []string{"a", "b"}},
+		config.Line{ID: "pick", Name: "pick", Type: config.LineTypeSelector, Enabled: true, GroupMembers: []string{"auto", "direct"}, GroupDefault: "auto"})
+	p.Scenarios[0].Bindings[0].LineID = "pick"
+	lib, e := initialLibrary(string(editJSON(p)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := projectLibrary(lib)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := packetProfile(lib, c.systemSelection(false))
+	if e != nil {
+		t.Fatal("scene using a line group refused:", e)
+	}
+	got, e := config.ParseRuntimeProfile([]byte(raw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []string{"one", "pick", "auto", "a", "b"} {
+		if got.FindLine(id) == nil {
+			t.Fatal("group member missing from the engine:", id)
+		}
+	}
+	if got.FindLine("unused") != nil {
+		t.Fatal("unrelated line compiled")
+	}
+
+	// An insecure member still blocks the scene, even behind a group.
+	p.Lines[2].AllowInsecure = true
+	lib, _ = initialLibrary(string(editJSON(p)))
+	c, _ = projectLibrary(lib)
+	if _, e = packetProfile(lib, c.systemSelection(false)); e != errPacketScene {
+		t.Fatal("insecure group member accepted", e)
 	}
 }

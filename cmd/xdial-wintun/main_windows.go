@@ -44,10 +44,26 @@ func run() error {
 	if trayBuild == "1" && len(os.Args) >= 2 {
 		switch os.Args[1] {
 		case "-install-adapter", "-remove-adapter":
+			// The uninstaller adds -delete-data when its option is checked.
+			if len(os.Args) == 3 && os.Args[1] == "-remove-adapter" && os.Args[2] == "-delete-data" {
+				os.Exit(brokerRemoveWithData())
+			}
 			if len(os.Args) != 2 {
 				return errLease
 			}
 			return brokerInstall(os.Args[1] == "-remove-adapter")
+		case "-remove-user-data":
+			// Run by the per-user uninstaller as the user.
+			if len(os.Args) != 2 {
+				os.Exit(1)
+			}
+			os.Exit(removeOwnData())
+		case "-upgrade-adapter":
+			// Run by the service installer from its staged payload.
+			if len(os.Args) != 3 {
+				os.Exit(upgradeRefused)
+			}
+			os.Exit(upgradeAdapter(os.Args[2]))
 		case "-adapter-service":
 			if len(os.Args) != 3 || !installedHome() {
 				return errLease

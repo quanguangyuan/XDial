@@ -20,9 +20,17 @@ var errLease = errors.New("网卡服务不可用，请检查安装版本和服�
 
 // The broker only accepts negotiated IPv4 facts. No library, account, device
 // selector or network command can be supplied by a worker.
+//
+// Session names the variant and is always required. An AnyConnect lease
+// carries the gateway's negotiated facts and no proxy servers. A proxy lease
+// has no gateway or split lists; its address, MTU and DNS must be one of the
+// fixed adapter choices, and Servers lists every proxy address the engine may
+// dial. Each variant is re-planned by the broker and bound by the digest.
 type leaseFacts struct {
+	Session               string
 	Local                 string
 	Gateway               netip.Addr
+	Servers               []netip.Addr
 	MTU                   int
 	DNS, Include, Exclude []string
 	Scope                 []netip.Prefix
@@ -30,22 +38,58 @@ type leaseFacts struct {
 	Digest                [32]byte
 }
 
+const (
+	leaseAnyConnect = "anyconnect"
+	leaseProxy      = "proxy"
+)
+
 func planDigest(p systemPlan) [32]byte {
-	b, _ := json.Marshal([]any{p.local, p.mtu, p.dns, p.routes, p.v6})
+	b, _ := json.Marshal([]any{p.local, p.mtu, p.dns, p.routes, p.v6, p.proxy, p.servers})
 	return sha256.Sum256(b)
 }
 func newFacts(s *session.ConnSession, g netip.Addr, scope []netip.Prefix, internet bool, p systemPlan) leaseFacts {
-	return leaseFacts{s.VPNAddress, g, s.MTU, s.DNS, s.SplitInclude, s.SplitExclude, scope, internet, p.v6, planDigest(p)}
+	return leaseFacts{Session: leaseAnyConnect, Local: s.VPNAddress, Gateway: g, MTU: s.MTU, DNS: s.DNS, Include: s.SplitInclude, Exclude: s.SplitExclude, Scope: scope, Internet: internet, IPv6: p.v6, Digest: planDigest(p)}
+}
+
+// newProxyFacts describes a lease with no VPN session. The servers are the
+// canonical exclusion list the plan was built from.
+func newProxyFacts(p systemPlan) leaseFacts {
+	dns := make([]string, len(p.dns))
+	for i, a := range p.dns {
+		dns[i] = a.String()
+	}
+	return leaseFacts{Session: leaseProxy, Local: p.local.String(), Servers: p.servers, MTU: p.mtu, DNS: dns, Internet: true, IPv6: p.v6, Digest: planDigest(p)}
 }
 func checkFacts(data []byte, existing []netip.Prefix) (systemPlan, error) {
 	var f leaseFacts
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if len(data) > 65535 || d.Decode(&f) != nil || d.Decode(new(any)) != io.EOF || !f.Gateway.Is4() || !f.Gateway.IsGlobalUnicast() || len(f.DNS) > 64 || len(f.Scope) > maxScenePrefixes {
+	if len(data) > 65535 || d.Decode(&f) != nil || d.Decode(new(any)) != io.EOF || len(f.DNS) > 64 || len(f.Scope) > maxScenePrefixes || len(f.Servers) > maxProxyServers {
 		return systemPlan{}, errLease
 	}
-	s := &session.ConnSession{VPNAddress: f.Local, MTU: f.MTU, DNS: f.DNS, SplitInclude: f.Include, SplitExclude: f.Exclude}
-	p, e := planDial(s, f.Gateway, existing, f.Scope, f.Internet)
+	var p systemPlan
+	var e error
+	switch f.Session {
+	case leaseAnyConnect:
+		if !f.Gateway.Is4() || !f.Gateway.IsGlobalUnicast() || len(f.Servers) != 0 {
+			return systemPlan{}, errLease
+		}
+		s := &session.ConnSession{VPNAddress: f.Local, MTU: f.MTU, DNS: f.DNS, SplitInclude: f.Include, SplitExclude: f.Exclude}
+		p, e = planDial(s, f.Gateway, existing, f.Scope, f.Internet)
+	case leaseProxy:
+		// Full capture only: no gateway, scope or gateway split lists.
+		if f.Gateway.IsValid() || !f.Internet || f.Scope != nil || f.Include != nil || f.Exclude != nil || len(f.DNS) != 1 || f.MTU != proxyMTU {
+			return systemPlan{}, errLease
+		}
+		local, le := netip.ParseAddr(f.Local)
+		dns, de := netip.ParseAddr(f.DNS[0])
+		if le != nil || de != nil {
+			return systemPlan{}, errLease
+		}
+		p, e = planProxyAt(proxyAddress{local, dns}, f.Servers, existing)
+	default:
+		return systemPlan{}, errLease
+	}
 	p.v6 = f.IPv6 && f.Internet
 	if e != nil || f.IPv6 != p.v6 || planDigest(p) != f.Digest {
 		return systemPlan{}, errLease

@@ -28,15 +28,15 @@ func catalogFor(dir string) (catalog, error) {
 	return projectLibrary(lib)
 }
 func message(title, body string, flags uintptr) bool {
-	return messageResult(title, body, flags) == 6
+	return dialogAccepted(messageResult(title, body, flags))
 }
 func messageResult(title, body string, flags uintptr) uintptr {
-	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(body))), uintptr(unsafe.Pointer(wide(title))), flags)
+	r, _, _ := user32.NewProc("MessageBoxW").Call(dialogOwner(), uintptr(unsafe.Pointer(wide(uiText(body)))), uintptr(unsafe.Pointer(wide(uiText(title)))), flags)
 	return r
 }
 func showError(e error) { message("XDial", e.Error(), 0x30) }
 func reloadCatalog() {
-	if previewOnly() || !tray.canStart() {
+	if previewOnly() || !tray.canEdit() {
 		return
 	}
 	c, e := catalogFor(tray.options.dir)
@@ -49,7 +49,7 @@ func reloadCatalog() {
 	refreshTray()
 }
 func applyChange(change catalogEdit) error {
-	if !tray.canStart() {
+	if !tray.canEdit() {
 		return errLocked
 	}
 	if previewOnly() {
@@ -79,7 +79,11 @@ func applyChange(change catalogEdit) error {
 	if !tray.catalog.automatic {
 		resetWifi()
 	}
-	tray.trayView = trayView{}
+	if tray.canStart() {
+		tray.trayView = trayView{}
+	} else {
+		noteLiveEdit()
+	}
 	refreshTray()
 	return nil
 }
@@ -110,7 +114,7 @@ func createTrayMenu(items []menuItem) uintptr {
 		if item.title == "" {
 			flags |= 0x800
 		}
-		caption := wide(strings.ReplaceAll(item.title, "&", "&&"))
+		caption := wide(strings.ReplaceAll(uiText(item.title), "&", "&&"))
 		if ok, _, _ := user32.NewProc("AppendMenuW").Call(m, flags, uintptr(i+1), uintptr(unsafe.Pointer(caption))); ok == 0 {
 			user32.NewProc("DestroyMenu").Call(m)
 			return 0
@@ -148,7 +152,7 @@ func catalogMenu(lines bool) {
 	tray.menu = true
 	defer func() { tray.menu = false; refreshTray() }()
 	if lines {
-		sel := browseLines(tray.catalog, !tray.canStart(), pick, lineBrowserSearch, showSceneForm)
+		sel := browseLines(tray.catalog, !tray.canEdit(), pick, lineBrowserSearch, showSceneForm)
 		if sel.server != "" {
 			showLineAccount(sel)
 		}
@@ -242,7 +246,7 @@ func showSceneForm(sc sceneRow) {
 func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []formField) bool, confirm func(string) bool, save func(catalogEdit) error) {
 	phase, sample := tray.phase, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.catalog.revision == c.revision && previewOnly() == sample
 	}
 	if !current() || c.mappings[sc.id].remote {
 		return
@@ -262,7 +266,7 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 	fields := []formField{{Label: "场景名称", Value: sc.name}}
 	rows := c.outletChoices(sc.defaultID)
 	if sc.subscriptionDefault {
-		hint = "沿用订阅默认出口，仅修改场景名称。"
+		hint = "沿用订阅默认出口，仅修改场景名称和图标。"
 	} else {
 		if len(rows) == 0 {
 			return
@@ -270,17 +274,24 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 		fields = outletFields(fields[0], "默认线路", rows, selected, sc.id == "")
 		if sc.id == "" && c.scene(c.active).id != "" {
 			choice := 0
-			if sc.defaultID != "" {
+			// A live session keeps its scene; select it after disconnecting.
+			if sc.defaultID != "" || !tray.canStart() {
 				choice = 1
 			}
 			fields = append(fields, formField{Label: "保存后", Selected: choice, Choices: []string{"选中新场景，关闭自动选择", "仅新建，保留当前场景和自动选择设置"}})
 		}
 	}
+	// The icon picker uses the Mac catalog and is the last field, so the
+	// positions of the name, outlet and 保存后 fields stay unchanged.
+	iconChoices, iconKeys, iconSelected := sceneIconChoices(sc)
+	fields = append(fields, formField{Label: "图标", Selected: iconSelected, Choices: iconChoices})
+	iconField := len(fields) - 1
 	for current() && form(tray.hwnd, title, hint, fields) {
 		if !current() {
 			return
 		}
 		edit := catalogEdit{op: "scene", id: sc.id, name: fields[0].Value, previousLineID: sc.defaultID, lineID: sc.defaultID}
+		edit.icon, edit.iconSet = sceneIconEdit(sc, iconKeys, fields[iconField].Selected)
 		if sc.id == "" {
 			edit.previousLineID = ""
 		}
@@ -290,7 +301,7 @@ func editSceneForm(c catalog, sc sceneRow, form func(uintptr, string, string, []
 				return
 			}
 			edit.lineID = rows[j].id
-			if sc.id == "" && len(fields) == 4 {
+			if sc.id == "" && iconField == 4 {
 				if fields[3].Selected < 0 || fields[3].Selected > 1 {
 					return
 				}

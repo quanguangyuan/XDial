@@ -81,3 +81,22 @@ func NewWintunPacketSession(s *session.ConnSession, dns []string, allowed func([
 	l.SetTunOpener(open)
 	return l
 }
+
+// noWintunVPN stands in for the AnyConnect client of a proxy-only scene.
+// It never dials, so no credential can be requested or replayed.
+type noWintunVPN struct{}
+
+func (noWintunVPN) Connect(engine.VPNConfig) (*engine.VPNInfo, error) {
+	return nil, errors.New("no AnyConnect session in a proxy-only scene")
+}
+func (noWintunVPN) Session() *session.ConnSession { return nil }
+func (noWintunVPN) Disconnect()                   {}
+
+// NewWintunStandalone runs a scene without AnyConnect. Start it only with
+// StartStandalone; direct and proxy outbounds own their sockets.
+func NewWintunStandalone(open TunOpener) *Libbox {
+	l := New(nil)
+	l.vpn = noWintunVPN{}
+	l.SetTunOpener(open)
+	return l
+}

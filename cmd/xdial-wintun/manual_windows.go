@@ -31,7 +31,7 @@ func manualMenu() {
 	if previewOnly() {
 		hint = "临时示例 · 退出后丢弃 · F6 映射 · F7 预览"
 	}
-	if !tray.canStart() {
+	if !tray.canEdit() {
 		hint = "连接期间只读"
 	}
 	r, ok := chooseRule(c, "", hint, pick, ruleSearch)
@@ -42,10 +42,10 @@ func manualMenu() {
 		manualForm(catalogEdit{op: "manualRule", enabled: true}, 0)
 		return
 	}
-	locked := !tray.canStart() || !r.editable
+	locked := !tray.canEdit() || !r.editable
 	actions := []menuItem{{title: "编辑手动规则…", disabled: locked}, {title: "查看引用场景…"}, {title: "删除规则…", disabled: locked || r.refs > 0}, {title: "复制手动规则…", disabled: locked}}
-	actions = append(actions, menuItem{title: "添加到场景映射…", disabled: !tray.canStart() || !r.enabled})
-	actions = append(actions, menuItem{title: "跨场景更换出口…", disabled: !tray.canStart() || r.refs == 0})
+	actions = append(actions, menuItem{title: "添加到场景映射…", disabled: !tray.canEdit() || !r.enabled})
+	actions = append(actions, menuItem{title: "跨场景更换出口…", disabled: !tray.canEdit() || r.refs == 0})
 	switch pick(actions) {
 	case 5:
 		changeRuleOutlets(c, r, pick, outletReferenceSearch, actionForm, message, changeOnce)
@@ -128,7 +128,7 @@ func showRuleCopy(c catalog, r ruleRow, form func(uintptr, string, string, []for
 func addRuleMapping(c catalog, r ruleRow, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	dir, phase := tray.options.dir, tray.phase
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	if !current() || r.id == "" || !r.enabled {
 		return

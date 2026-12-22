@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -32,13 +33,39 @@ func (s *surface) drawHome(view trayView, title, hint, status string) []panelTex
 		account = l.name
 	}
 	if path, e := accountPath(sel.slot()); e == nil {
-		if _, e = os.Stat(path); e == nil {
-			sub = "账号已保存"
+		if st, e := os.Stat(path); e == nil {
+			// Like the Mac account card, show the saved user name.
+			sub = savedUser(sel.slot(), st.ModTime())
 		}
+	}
+	// A proxy-only scene connects without any account.
+	if tray.catalog.proxySelection().scene != "" {
+		account, sub = "无需账号", "当前场景只用直连和代理线路"
 	}
 	animateDial(time.Now(), view.phase)
 	return s.homeView(home, tray.catalog, view, title, hint, status, account, sub, tray.traffic, time.Now())
 }
+
+// accountUser caches the user name of one saved account so the panel does
+// not decrypt it on every paint. Only the name is kept.
+var accountUser struct {
+	slot, user string
+	mod        time.Time
+}
+
+func savedUser(slot string, mod time.Time) string {
+	if accountUser.slot != slot || !accountUser.mod.Equal(mod) {
+		accountUser.slot, accountUser.mod, accountUser.user = slot, mod, ""
+		if a, e := readAccount(slot); e == nil {
+			accountUser.user = strings.TrimSpace(a.User)
+		}
+	}
+	if accountUser.user == "" {
+		return "账号已保存"
+	}
+	return accountUser.user
+}
+
 func homeClick(x, y int) {
 	if tray.menu || tray.quitting {
 		return
@@ -55,7 +82,12 @@ func homeClick(x, y int) {
 	case (x-264)*(x-264)+(y-129)*(y-129) <= 62*62:
 		homeDial()
 		return
-	case y >= 212 && y < 247 && x >= 253:
+	case home.bandButton(x, y):
+		if !home.health.retrying {
+			retestFailingLines()
+		}
+		return
+	case y >= 212+home.band() && y < 247+home.band() && x >= 253:
 		if !tray.canStart() {
 			showError(errLocked)
 			return
@@ -69,12 +101,12 @@ func homeClick(x, y int) {
 		}
 		resetWifi()
 		wifi.armed = !c.automatic
-	case y >= 249 && y < 309 && x >= 16 && x < 344:
+	case y >= 249+home.band() && y < 309+home.band() && x >= 16 && x < 344:
 		home.expanded = !home.expanded
 		home.offset = 0
 		home.details = false
-	case home.expanded && y >= 317 && y < 317+55*home.rows(c) && x >= 16 && x < 344:
-		sc := c.scenes[(home.offset+(y-317)/55)%len(c.scenes)]
+	case home.expanded && y >= 317+home.band() && y < 317+home.band()+55*home.rows(c) && x >= 16 && x < 344:
+		sc := c.scenes[(home.offset+(y-317-home.band())/55)%len(c.scenes)]
 		if sc.id != c.active || c.automatic {
 			if sceneEntryAction(true, tray.trayView, false) == sceneDisconnectFirst {
 				message("切换场景", errSceneConnected.Error(), 0x40)
@@ -86,11 +118,19 @@ func homeClick(x, y int) {
 	case y >= a && y < a+58:
 		showAccount()
 		return
-	case y >= a+68:
-		home.details = !home.details
-		home.expanded = false
 	default:
-		return
+		switch hit, i := home.footerHit(c, x, y); hit {
+		case "details":
+			home.details = !home.details
+			home.expanded = false
+		case "retest":
+			retestLine(home.lines[i].id)
+			return
+		case "rules":
+			home.rules = !home.rules
+		default:
+			return
+		}
 	}
 	layoutPanel()
 	refreshTray()

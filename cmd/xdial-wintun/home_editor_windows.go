@@ -113,11 +113,11 @@ func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w,
 				border = panelAccent
 				stroke = 1.5
 			}
-			panelRect(w, r, panelPaper, 0xffffff, border, float64(margin), stroke)
+			panelRect(w, r, panelPaper, panelCard, border, float64(margin), stroke)
 		}
 		return 1
 	case 0x133:
-		return settingsBrush(w, 0xffffff)
+		return editColors(w, settingsInk)
 	case 0x138, 0x136:
 		gdi.NewProc("SetBkMode").Call(w, 1)
 		ink := uintptr(settingsInk)
@@ -164,7 +164,7 @@ func (e *accountEditor) handle(d *loginDialog, ui settingsDialog, msg uint32, w,
 			ui.label(loginReveal, label)
 			user32.NewProc("InvalidateRect").Call(ui.ctrl(loginPassword), 0, 1)
 		case accountForget:
-			result, _, _ := user32.NewProc("MessageBoxW").Call(h, uintptr(unsafe.Pointer(wide("删除此线路保存在本机的用户名和密码？"))), uintptr(unsafe.Pointer(wide("退出账号"))), 0x134)
+			result, _, _ := user32.NewProc("MessageBoxW").Call(h, uintptr(unsafe.Pointer(wide(uiText("删除此线路保存在本机的用户名和密码？")))), uintptr(unsafe.Pointer(wide(uiText("退出账号")))), 0x134)
 			if result != 6 {
 				return 1
 			}
@@ -231,7 +231,7 @@ func drawAccountItem(ptr uintptr) uintptr {
 		tile.flushAt(item.r.left, item.r.top)
 		return 1
 	case loginReveal:
-		return item.button(0xffffff, false, true)
+		return item.button(settingsCard, false, true)
 	default:
 		return item.button(settingsCanvas, item.id == formSave, false)
 	}

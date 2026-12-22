@@ -26,6 +26,12 @@ type sceneRow struct {
 	activation                 activationSummary
 	id, name, defaultID, vpnID string
 	bindings                   int
+	// routed is set when any traffic can leave through a line other than
+	// direct. A scene without it needs no connection at all.
+	routed bool
+	// icon is the saved Mac icon key ("" is automatic); autoIcon is the
+	// automatic match for the name and saved Wi-Fi names.
+	icon, autoIcon string
 }
 type sourceRow struct {
 	ID, Name     string
@@ -136,13 +142,17 @@ func projectLibrary(lib string) (catalog, error) {
 	c.autoConsent = src.RuntimeMetadata.AutoConsent
 	summaries := activationSummaries(p.Scenarios, src.RuntimeMetadata.Regions)
 	for _, sc := range p.Scenarios {
-		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings)}
+		row := sceneRow{subscriptionDefault: sc.DefaultSubscriptionID != "", activation: summaries[sc.ID], id: sc.ID, name: safeLabel(sc.Name), defaultID: sc.DefaultLineID, bindings: len(sc.Bindings), icon: sc.Icon, autoIcon: automaticSceneIcon(sc.Name, sc.MatchSSIDs).id}
 		// Match the same selection order as the worker, including VPN bindings.
 		single := *p
 		single.Scenarios = []config.Scenario{sc}
 		single.ActiveScenarioID = sc.ID
 		if v := single.ActiveVPNLine(); v != nil {
 			row.vpnID = v.ID
+		}
+		row.routed = sc.DefaultSubscriptionID != "" || (sc.DefaultLineID != "" && sc.DefaultLineID != "direct")
+		for _, b := range sc.Bindings {
+			row.routed = row.routed || b.SubscriptionID != "" || (b.LineID != "" && b.LineID != "direct")
 		}
 		c.hasRegions = c.hasRegions || row.activation.regions > 0
 		c.hasWifi = c.hasWifi || row.activation.wifi > 0
@@ -173,7 +183,7 @@ func (c catalog) checkSnapshot(lib string) error {
 	return nil
 }
 func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view trayView) (catalog, error) {
-	if !view.canStart() {
+	if !view.canEdit() {
 		return c, errLocked
 	}
 	lib, e := store.Text()
@@ -189,6 +199,9 @@ func (c catalog) commit(store *windowsdesktop.Store, change catalogEdit, view tr
 	}
 	updated, e := projectLibrary(next)
 	if e != nil {
+		return c, e
+	}
+	if e = liveEditAllowed(c, updated, view); e != nil {
 		return c, e
 	}
 	if next != lib {

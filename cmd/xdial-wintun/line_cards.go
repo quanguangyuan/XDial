@@ -201,10 +201,14 @@ func lockCardFields(l lineRow, fields []lineCardField, lock string) {
 type lineCard struct {
 	name, info, protocol, source string
 	enabled, locked, expandable  bool
-	draft                        bool
-	showSwitch, canToggle        bool
-	showCopy, canCopy            bool
-	showTrash, canTrash          bool
+	// The Mac row accessories: 运行中 while the connection uses the line,
+	// the latency label (失败 and 超时 in the danger color) and ↻.
+	running, latencyBad, canRetest bool
+	latency                        string
+	draft                          bool
+	showSwitch, canToggle          bool
+	showCopy, canCopy              bool
+	showTrash, canTrash            bool
 }
 
 func lineProtocolLabel(k config.LineType) string {
@@ -367,7 +371,7 @@ func lineItemHeight(it lineItem, f *lineCardField) int {
 // Header columns in 1/96 inch from the card edges. Hidden accessories
 // keep their slot so the columns of all cards line up.
 type lineHeaderLayout struct {
-	chevron, name, info, protocol, source, toggle, copy, trash [2]int32
+	chevron, status, name, info, latency, retest, protocol, source, toggle, copy, trash [2]int32
 }
 
 func layoutLineHeader(width int32, u float64) lineHeaderLayout {
@@ -387,12 +391,26 @@ func layoutLineHeader(width int32, u float64) lineHeaderLayout {
 	l.source = take(34)
 	right -= at(6)
 	l.protocol = take(70)
+	right -= at(2)
+	l.retest = take(24)
+	l.latency = take(58)
 	l.chevron = [2]int32{at(10), at(32)}
 	rest := right - at(8) - l.chevron[1]
-	l.name = [2]int32{l.chevron[1] + at(4), l.chevron[1] + rest*45/100}
+	l.name = [2]int32{l.chevron[1] + at(4), l.chevron[1] + rest*40/100}
 	l.info = [2]int32{l.name[1] + at(8), right - at(8)}
 	return l
 }
+
+// withStatus makes room for 运行中 before the name, as on the Mac.
+func (l lineHeaderLayout) withStatus(u float64) lineHeaderLayout {
+	w := int32(66*u + .5)
+	l.status = [2]int32{l.name[0], min(l.name[0]+w, l.name[1])}
+	l.name[0] = l.status[1]
+	return l
+}
+
+// latencyBad reports a label that the Mac shows in the danger color.
+func latencyBad(label string) bool { return label == "失败" || label == "超时" }
 
 // The label column and the control box of an expanded field row.
 func layoutLineField(width int32, u float64) (label, control [2]int32) {
@@ -428,7 +446,7 @@ func lineCardFooter(k config.LineType, draft bool, lock, err string) (string, bo
 	case lock != "":
 		return lock, false
 	case k == config.LineTypeTailscale:
-		return "仅保存出口与 DNS 设置，此版本尚不支持 Tailscale 注册和接入", false
+		return "仅保存出口节点与 MagicDNS 设置。Windows 版暂不支持 Tailscale 登录和接入，使用它的场景无法连接", false
 	case draft:
 		return "填写完整后按回车或离开卡片即保存", false
 	}

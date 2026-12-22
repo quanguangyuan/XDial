@@ -196,3 +196,70 @@ func TestWintunPacketFetchesOnlyMissingRules(t *testing.T) {
 		t.Fatal("remote rule URL left in the packet config")
 	}
 }
+
+// A proxy-only scene starts without AnyConnect: no session is borrowed and
+// both direct and proxy traffic leave only through protected sockets.
+func TestWintunPacketStandalone(t *testing.T) {
+	const ips = "https://rules.invalid/ips.srs"
+	resources := map[string][]byte{ips: encodeRuleSetBinary(t, []byte(`{"version":1,"rules":[{"ip_cidr":["198.51.100.0/24"]}]}`))}
+	p := config.Profile{
+		ActiveScenarioID: "scene",
+		Lines:            []config.Line{{ID: "tj", Name: "tj", Type: config.LineTypeTrojan, Enabled: true, TrojanServer: "192.0.2.77", TrojanPort: 443, TrojanPassword: "synthetic-only"}},
+		RuleSets:         []config.RuleSet{{ID: "ips", Name: "ips", Enabled: true, Type: config.RuleSetTypeURL, URL: ips, Format: "binary"}},
+		Scenarios:        []config.Scenario{{ID: "scene", Name: "test", DefaultLineID: "direct", Bindings: []config.RuleBinding{{RuleSetID: "ips", LineID: "tj"}}}},
+	}
+	raw, _ := json.Marshal(p)
+	cfg, e := CompileWintunPacket(string(raw), t.TempDir(), "XDial-test", 1400, []string{"192.0.2.53"}, resources, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(cfg, `"type":"vpn"`) {
+		t.Fatal("proxy-only scene compiled an AnyConnect outbound")
+	}
+	for _, tc := range []struct {
+		name string
+		dst  []byte
+	}{{"direct", []byte{203, 0, 113, 9}}, {"proxy", []byte{198, 51, 100, 9}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeGVisorTun(1400)
+			opened := false
+			client := NewWintunStandalone(func(o *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+				if opened || o.Name != "XDial-test" || o.MTU != 1400 || o.AutoRoute || o.StrictRoute || o.DNSMode != tun.DNSModeDisabled {
+					return nil, errors.New("unexpected tun settings")
+				}
+				opened = true
+				return fake, nil
+			})
+			guard := make(blockedPacketSocket, 1)
+			if e := client.SetSocketProtector(guard); e != nil {
+				t.Fatal(e)
+			}
+			nics, err := net.Interfaces()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, nic := range nics {
+				if nic.Flags&net.FlagLoopback != 0 && nic.Flags&net.FlagUp != 0 {
+					client.SetDefaultInterface(nic.Name, nic.Index)
+					break
+				}
+			}
+			if e := client.StartStandalone(cfg); e != nil || !opened || !client.IsRunning() {
+				t.Fatal("standalone start", e)
+			}
+			defer client.Stop()
+			fake.injectInbound(buildUDPPacket(tcpip.AddrFromSlice([]byte{172, 19, 0, 1}), tcpip.AddrFromSlice(tc.dst), 40000, 12345, []byte("test")))
+			select {
+			case <-guard:
+			case <-time.After(4 * time.Second):
+				t.Fatal("no protected socket")
+			}
+		})
+	}
+	// The stand-in never dials AnyConnect, so no credential path exists.
+	client := NewWintunStandalone(func(*tun.Options, option.TunPlatformOptions) (tun.Tun, error) { return nil, errors.New("unused") })
+	if e := client.StartResolved("vpn.invalid", "192.0.2.1", "", "", cfg); e == nil {
+		client.Stop()
+		t.Fatal("standalone engine dialed AnyConnect")
+	}
+}
