@@ -16,25 +16,16 @@ export struct Accounts {
         .fontColor($r('app.color.ink_secondary')).padding({ left: this.compact ? 12 : 0 })
       ForEach(this.items, (item: Account) => {
         Row({ space: 14 }) {
-          if (this.compact) {
-            Stack({ alignContent: Alignment.Center }) {
-              Row().width(32).height(32).borderRadius(16).backgroundColor($r('app.color.accent'))
-              Column({ space: 2 }) {
-                Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.surface'))
-                Row().width(15).height(9).borderRadius(6).backgroundColor($r('app.color.surface'))
-              }.alignItems(HorizontalAlign.Center)
-            }.width(36).height(36).accessibilityLevel('no')
-          } else {
-            Text(item.user ? '●' : '+').width(44).height(44).textAlign(TextAlign.Center).fontSize(20)
-              .fontWeight(FontWeight.Bold).borderRadius(22)
-              .fontColor($r('app.color.surface')).backgroundColor($r('app.color.accent'))
-          }
+          Stack() {
+            Image(this.compact || item.user ? $r('app.media.home_account') : $r('app.media.home_account_add'))
+              .width(26).height(26).fillColor($r('app.color.accent')).accessibilityLevel('no')
+          }.width(this.compact ? 30 : 44).height(this.compact ? 30 : 44)
           Column({ space: 3 }) {
             Text(item.name || this.tr('VPN 账号', 'VPN Account')).fontWeight(FontWeight.Bold).fontSize(17).fontColor($r('app.color.ink'))
             Text(item.user || this.tr('未登录', 'Not signed in')).fontSize(14).fontColor($r('app.color.ink_secondary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
+          Image($r('app.media.home_chevron')).width(14).height(14).fillColor($r('app.color.account_chevron')).accessibilityLevel('no')
         }.width('100%').padding(16).backgroundColor($r('app.color.surface')).borderRadius(22)
         .enabled(!this.blocked).opacity(this.blocked ? 0.5 : 1)
         .accessibilityGroup(true).accessibilityText((item.name || this.tr('VPN 账号', 'VPN Account')) + '，' + (item.user || this.tr('未登录', 'Not signed in'))).onClick(() => this.open(item))

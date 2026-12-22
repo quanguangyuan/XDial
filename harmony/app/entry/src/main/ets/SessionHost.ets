@@ -11,6 +11,7 @@ import { SessionChannel } from './SessionChannel';
 export class ViewState {
   title: string = '正在核对会话';
   connected: boolean = false;
+  dialPhase: string = 'idle';
   switching: number = 0;
   reconnect: number = 0;
   reconnectTicket: string = '';
@@ -126,11 +127,11 @@ export class SessionHost {
       this.ready = true;
       if (this.visible) this.show();
     } catch {
-      this.render('无法核对会话');
+      this.render('无法核对会话', undefined, 'attention');
     }
   }
 
-  private render(title: string, state?: Snapshot): void {
+  private render(title: string, state?: Snapshot, phase: string = 'idle'): void {
     if (this.disposed) return;
     const view = new ViewState();
     this.ticket = '';
@@ -157,6 +158,14 @@ export class SessionHost {
     }
     if (state?.phase !== 'connected') this.previous = undefined;
     view.title = title;
+    view.dialPhase = phase;
+    if (state?.phase === 'failed' || state?.phase === 'waiting_network' || state?.phase === 'backoff') {
+      view.dialPhase = 'attention';
+    } else if (state?.phase === 'connecting' || state?.phase === 'closing') {
+      view.dialPhase = 'working';
+    } else if (state?.phase === 'connected') {
+      view.dialPhase = 'connected';
+    }
     view.connected = state?.phase === 'connected';
     view.canStart = this.ready && !this.busy && !this.generation;
     view.canStop = !this.busy && !!this.generation;
@@ -231,6 +240,7 @@ export class SessionHost {
     const pending = new ViewState();
     pending.title = '正在切换场景';
     pending.connected = true;
+    pending.dialPhase = 'connected';
     pending.duration = active.duration;
     pending.scenarios = active.scenarios;
     pending.switching = index;
@@ -300,7 +310,7 @@ export class SessionHost {
 
   private async missing(request: string): Promise<void> {
     if (this.pending !== request) return;
-    this.render(this.stopping ? '正在断开' : '正在核对会话');
+    this.render(this.stopping ? '正在断开' : '正在核对会话', undefined, 'working');
     // A slow process query cannot prove that the extension exited.
     this.deadline = setTimeout(() => this.uncertain(request), 2000);
     try {
@@ -342,10 +352,10 @@ export class SessionHost {
     if (this.pending !== request) return;
     this.invalidate();
     if (this.stopping) {
-      this.render('断开结果待确认');
+      this.render('断开结果待确认', undefined, 'attention');
       this.check = setTimeout(() => this.verifyStop(), 1500);
     } else {
-      this.render('会话状态待确认');
+      this.render('会话状态待确认', undefined, 'attention');
       this.check = setTimeout(() => this.query(), 5000);
     }
   }
@@ -365,7 +375,7 @@ export class SessionHost {
     this.busy = true;
     this.invalidate();
     this.epoch = -1;
-    this.render(recover ? '正在恢复连接' : '正在连接');
+    this.render(recover ? '正在恢复连接' : '正在连接', undefined, 'working');
     let id = '';
     try {
       id = this.intent.begin();
@@ -383,9 +393,9 @@ export class SessionHost {
           }
           this.intent.clear(id);
           this.generation = '';
-          this.render('连接超时，请检查 VPN 授权');
+          this.render('连接超时，请检查 VPN 授权', undefined, 'attention');
         } catch {
-          this.render('会话状态待确认');
+          this.render('会话状态待确认', undefined, 'attention');
           this.query();
         }
       }, 45000);
@@ -395,7 +405,7 @@ export class SessionHost {
       clearTimeout(this.launchTimer);
       this.busy = false;
       try { this.intent.clear(this.generation); this.generation = ''; } catch {}
-      this.render('未获得 VPN 授权或启动失败');
+      this.render('未获得 VPN 授权或启动失败', undefined, 'attention');
       return;
     }
     if (this.disposed || this.generation !== id || !this.busy || this.stopping) return;
@@ -417,7 +427,7 @@ export class SessionHost {
     const id = this.generation;
     this.busy = true;
     this.invalidate();
-    this.render('正在断开');
+    this.render('正在断开', undefined, 'working');
     try {
       this.intent.requestStop(id);
       this.releaseBackground();
@@ -432,7 +442,7 @@ export class SessionHost {
       this.verifyStop();
     } else {
       this.afterStop = undefined;
-      this.render('断开请求失败');
+      this.render('断开请求失败', undefined, 'attention');
       this.query();
     }
   }

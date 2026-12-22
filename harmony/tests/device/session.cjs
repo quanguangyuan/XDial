@@ -82,6 +82,7 @@ async function open() {
   assert.equal(view.title, '正在核对会话');
   answer(query);
   assert.equal(view.title, '已连接');
+  assert.equal(view.dialPhase, 'connected');
   host.close();
   host = await open();
   assert.equal(view.title, '正在核对会话');
@@ -131,6 +132,7 @@ async function open() {
   assert.equal(query.selection, 2);
   assert.equal(query.ticket, 'one');
   assert.equal(view.switching, 2);
+  assert.equal(view.dialPhase, 'connected');
   assert.equal(view.diagnostics, undefined);
   assert.equal(view.scenarios.selected, 1);
   host.select(2);
@@ -561,11 +563,36 @@ testSettings();
 testRedaction();
 console.log('Harmony settings persistence and diagnostic redaction passed');
 
+const { DialMotion } = loadModule('DialMotion', {});
+const wheel = new DialMotion();
+wheel.begin(0, 0);
+wheel.drag(4, 2);
+assert.equal(wheel.rotation, 0);
+for (const [index, angle] of wheel.angles.entries()) {
+  wheel.begin(4.65 * Math.cos(angle), 4.65 * Math.sin(angle));
+  assert.equal(wheel.active, index);
+  for (let n = 1; n <= 12; n++) {
+    wheel.drag(4.65 * Math.cos(angle + n / 2), 4.65 * Math.sin(angle + n / 2));
+  }
+  const stopAngle = (angle * 180 / Math.PI + wheel.rotation) % 360;
+  assert.ok(stopAngle > 24 && stopAngle < 25);
+  wheel.release();
+  for (let frame = 0; frame < 60; frame++) wheel.advance(1 / 60, false);
+  assert.equal(wheel.rotation, 0);
+}
+const pulls = [];
+for (let frame = 0; frame < 600 && pulls.length < 6; frame++) {
+  const before = wheel.active;
+  wheel.advance(1 / 60, true);
+  if (before < 0 && wheel.active >= 0) pulls.push(wheel.active);
+}
+assert.deepEqual(pulls, [1, 0, 3, 2, 0, 4]);
+console.log('Harmony rotary dial limits, return and working sequence passed');
 const layout = loadModule('HomeLayout', {});
 assert.equal(layout.splitHome(390, 840), false);
 assert.equal(layout.splitHome(840, 390), true);
 assert.equal(layout.splitHome(1024, 1366), true);
-assert.ok(layout.dialSize(390, 840) <= 216);
+assert.equal(layout.dialSize(390, 840), 250);
 assert.ok(layout.dialSize(840, 390) <= 180);
 const language = loadModule('Language', {});
 assert.equal(language.localize('已连接', 'en'), 'Connected');

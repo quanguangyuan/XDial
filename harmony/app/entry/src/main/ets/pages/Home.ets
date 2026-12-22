@@ -4,36 +4,7 @@ import { ViewState } from '../SessionHost';
 import { Accounts } from './Accounts';
 import { dialSize, homeInset, spaciousHome } from '../HomeLayout';
 import { Catalog, Choice, Account, Card } from '../Catalog';
-
-// Same 13.2-unit rotary disc as the other XDial clients.
-@Component
-struct RotaryDial {
-  @Prop connected: boolean;
-  @Prop diameter: number;
-  private step: number = 2 * Math.asin(3.39 / 9.3);
-  private first: number = 47.5 * Math.PI / 180 + Math.asin(2.89 / 4.65);
-  private angles: number[] = [0, 1, 2, 3, 4, 5].map((n: number) => this.first + n * this.step);
-
-  build() {
-    Stack() {
-      ForEach(this.angles, (a: number) => {
-        Row().width(this.diameter / 6).height(this.diameter / 6).borderRadius(this.diameter / 12)
-          .backgroundColor(this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink'))
-          .translate({ x: this.diameter * 4.65 / 13.2 * Math.cos(a), y: this.diameter * 4.65 / 13.2 * Math.sin(a) })
-      })
-      Row().width(this.diameter * 2.82 / 13.2).height(this.diameter / 11).borderRadius(this.diameter / 22)
-        .backgroundColor(this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink'))
-        .rotate({ angle: 47.5 }).translate({ x: this.diameter * 0.248, y: this.diameter * 0.270 })
-      Stack() {
-        SymbolGlyph($r('sys.symbol.power')).fontSize(this.diameter * 0.16)
-          .fontColor([this.connected ? $r('app.color.dial_face') : $r('app.color.dial_ink')])
-      }.width(this.diameter * 0.36).height(this.diameter * 0.36).borderRadius(this.diameter / 2)
-      .backgroundColor(this.connected ? '#33FFFFFF' : $r('app.color.surface_muted'))
-    }.width(this.diameter).height(this.diameter).borderRadius(this.diameter / 2)
-    .backgroundColor(this.connected ? $r('app.color.success') : $r('app.color.dial_face'))
-    .border({ width: 2, color: this.connected ? $r('app.color.success') : $r('app.color.hairline') })
-  }
-}
+import { RotaryDial } from './RotaryDial';
 
 @Component
 export struct Home {
@@ -118,12 +89,12 @@ export struct Home {
   connection() {
     Column({ space: 18 }) {
       Column() {
-        Button({ type: ButtonType.Circle }) {
-          RotaryDial({ connected: this.session.connected, diameter: this.diameter() })
-        }.width(this.diameter()).height(this.diameter()).backgroundColor(Color.Transparent)
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          RotaryDial({ phase: this.session.dialPhase, diameter: this.diameter() })
+        }.width(this.diameter()).height(this.diameter()).padding(0).backgroundColor(Color.Transparent)
         .enabled(this.enabledDial).onClick(this.dial)
         .accessibilityText(this.session.canStop ? this.tr('断开 VPN', 'Disconnect VPN') : this.tr('连接 VPN', 'Connect VPN'))
-      }.padding({ top: this.diameter() < 200 ? 10 : 26, bottom: this.diameter() < 200 ? 4 : 14 })
+      }.padding({ top: this.diameter() < 200 ? 10 : 8, bottom: 0 })
       Column({ space: 6 }) {
         Text(this.local(this.session.title)).fontSize(30).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           .textAlign(TextAlign.Center).maxLines(2).minFontSize(22).maxFontSize(30)

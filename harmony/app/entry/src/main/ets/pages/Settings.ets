@@ -347,14 +347,16 @@ export struct Settings {
         Button(this.tr('取消', 'Cancel')).height(44).backgroundColor($r('app.color.surface')).fontColor($r('app.color.accent'))
           .enabled(!this.busy).onClick(this.back)
       } else {
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 4 }) {
-            if (this.pane !== Pane.General) {
+        if (this.pane === Pane.General) {
+          Blank().width(84).height(44)
+        } else {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(16).fontColor([$r('app.color.accent')])
+              Text(this.tr('设置', 'Settings')).fontSize(15).fontColor($r('app.color.accent'))
             }
-            Text(this.pane === Pane.General ? this.tr('完成', 'Done') : this.tr('设置', 'Settings')).fontSize(15).fontColor($r('app.color.accent'))
-          }
-        }.width(84).height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy).onClick(this.back)
+          }.width(84).height(44).padding(0).backgroundColor(Color.Transparent).enabled(!this.busy).onClick(this.back)
+        }
         Text(this.local(this.pane)).fontWeight(FontWeight.Bold)
           .fontSize(18).fontColor($r('app.color.ink')).textAlign(TextAlign.Center).layoutWeight(1)
         if (this.pane === Pane.Diagnostics) {
