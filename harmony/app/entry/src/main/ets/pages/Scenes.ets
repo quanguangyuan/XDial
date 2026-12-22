@@ -1,10 +1,19 @@
-import { util } from '@kit.ArkTS';
+import { url, util } from '@kit.ArkTS';
 import { ResourceEditor, ResourceDraft } from './ResourceEditor';
 import bridge from 'libxdialbridge.so';
 import { OfflineRules } from './OfflineRules';
 import { Catalog, Choice } from '../Catalog';
 import { loadSessionProfile, storeProfile } from '../Profile';
 
+class ResourceRowArgs {
+  title: string = '';
+  subtitle: string = '';
+  icon: Resource | string = $r('sys.symbol.circle');
+  tint: Resource = $r('app.color.accent');
+  enabled: boolean = true;
+  disclosure?: boolean;
+}
+interface RuleSummary extends Line { domains: number; cidrs: number; host: string }
 interface Line extends Choice { enabled: boolean; type?: string }
 interface StoredLine extends Line {
   vpn_server?: string; vpn_username?: string; ss_server?: string; ss_port?: number; ss_method?: string
@@ -28,7 +37,7 @@ export struct Scenes {
   @Prop selected: number;
   @State draft: ResourceDraft = new ResourceDraft();
   @State tab: string = 'lines';
-  @State resources: Line[] = [];
+  @State resources: RuleSummary[] = [];
   private scroller: Scroller = new Scroller();
   back: () => void = () => {};
   choose: (index: number) => Promise<void> = async () => {};
@@ -71,9 +80,12 @@ export struct Scenes {
       const view = JSON.parse(bridge.document(stored.profile, 'editor', id, stored.selection)) as Editor;
       const profile = JSON.parse(stored.profile) as StoredProfile;
       for (const line of view.lines) line.type = profile.lines.find(item => item.id === line.id)?.type ?? 'direct';
-      for (const rule of view.rules) rule.type = profile.rule_sets?.find(item => item.id === rule.id)?.type;
       this.lines = view.lines;
-      this.resources = view.rules;
+      this.resources = view.rules.map((rule: Line): RuleSummary => {
+        const source = profile.rule_sets?.find(item => item.id === rule.id);
+        return { id: rule.id, name: rule.name || rule.id, enabled: rule.enabled, type: source?.type,
+          domains: source?.domains?.length ?? 0, cidrs: source?.cidrs?.length ?? 0, host: this.resourceHost(source?.url) };
+      });
       if (list) return;
       const bound = view.scenario?.bindings ?? [];
       const rows: Line[] = [];
@@ -267,7 +279,7 @@ export struct Scenes {
     const card = this.saved.cards[index];
     if (!card?.target) return this.tr('还没有设置出口', 'No exit set yet');
     const target = card.target === '直连' ? this.tr('直连', 'Direct') : card.target;
-    return card.count ? card.count.toString() + this.tr(' 条分流规则，其余走', ' rules, otherwise via ') + target :
+    return card.bindingCount ? card.bindingCount.toString() + this.tr(' 条分流规则，其余走', ' rules, otherwise via ') + target :
       this.tr('全部流量走', 'All traffic via ') + target;
   }
 
@@ -349,15 +361,10 @@ export struct Scenes {
       ForEach(this.saved.scenarios, (item: Choice, index: number) => {
         if (index) { Divider().margin({ left: 50, right: 16 }) }
         Button({ type: ButtonType.Normal }) {
-          Row({ space: 12 }) {
-            SymbolGlyph(this.current() === item.id ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
-              .fontSize(20).fontColor([this.current() === item.id ? $r('app.color.success') : $r('app.color.ink_secondary')])
-            Column({ space: 4 }) {
-              Text(item.name || item.id).fontSize(16).fontColor($r('app.color.ink'))
-              Text(this.summary(index)).fontSize(14).fontColor($r('app.color.ink_secondary'))
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
-          }.padding(16).width('100%')
+          this.resourceRow({ title: item.name || item.id, subtitle: this.summary(index),
+            icon: this.current() === item.id ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'),
+            tint: this.current() === item.id ? $r('app.color.success') : $r('app.color.ink_secondary'),
+            enabled: true, disclosure: true })
         }.width('100%').padding(0).backgroundColor(Color.Transparent).enabled(!this.busy)
           .accessibilityDescription(this.current() === item.id ? this.tr('当前场景', 'Current Scenario') : '')
           .onClick(() => this.open(item.id))
@@ -419,31 +426,127 @@ export struct Scenes {
     }
   }
 
+  private resourceHost(address?: string): string {
+    if (!address) return '';
+    try { return url.URL.parseURL(address).host; } catch (e) { return ''; }
+  }
+
   @Builder
-  inventory() {
-    Column() {
-      ForEach(this.tab === 'lines' ? this.lines : this.resources, (item: Line, index: number) => {
-        if (index) { Divider().margin({ left: 16, right: 16 }) }
-        Row({ space: 12 }) {
-          SymbolGlyph(this.tab === 'lines' ? $r('sys.symbol.link') : $r('sys.symbol.slider_horizontal_2'))
-            .fontSize(18).fontColor([$r('app.color.accent')])
-          Column({ space: 4 }) {
-            Text(item.name || item.id).fontColor($r('app.color.ink'))
-            Text(item.type === 'vpn' ? 'AnyConnect' : item.type === 'manual' ? this.tr('手动', 'Manual') :
-              item.type === 'direct' ? 'Direct' : item.type === 'shadowsocks' ? 'Shadowsocks' : 'URL')
-              .fontSize(14).fontColor($r('app.color.ink_secondary'))
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          if (!item.enabled) { Text(this.tr('已停用', 'Disabled')).fontColor($r('app.color.ink_secondary')) }
-          if (this.protectedRule(item.id)) {
-            SymbolGlyph($r('sys.symbol.lock_shield_fill')).fontSize(16).fontColor([$r('app.color.accent')])
-          } else if (item.type !== 'direct' && this.idle) {
-            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
-          }
-        }.padding(16).width('100%').accessibilityGroup(true)
-          .enabled(this.idle && !this.busy && item.type !== 'direct' && !this.protectedRule(item.id))
-          .onClick(() => this.editResource(item.id))
-      }, (item: Line) => JSON.stringify(item))
-    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(22)
+  resourceRow(args: ResourceRowArgs) {
+    Row({ space: 12 }) {
+      Row() {
+        if (typeof args.icon === 'string') {
+          Shape() {
+            Path().commands(args.icon).fill(Color.Transparent)
+              .stroke(args.tint).strokeWidth('1.6px').strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
+          }.width(20).height(20).viewPort({ width: '24px', height: '24px' }).accessibilityLevel('no')
+        } else {
+          SymbolGlyph(args.icon).fontSize(20).fontColor([args.tint]).accessibilityLevel('no')
+        }
+      }.width(22).justifyContent(FlexAlign.Center)
+      Column({ space: 4 }) {
+        Text(args.title).fontSize(16).fontColor($r('app.color.ink'))
+        if (args.subtitle) { Text(args.subtitle).fontSize(13).fontColor($r('app.color.ink_secondary')) }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if (!args.enabled) {
+        Text(this.tr('停用', 'Off')).fontSize(13).fontColor($r('app.color.ink_secondary'))
+      }
+      if (args.disclosure) {
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13)
+          .fontColor([$r('app.color.ink_secondary')]).accessibilityLevel('no')
+      }
+    }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 10, bottom: 10 })
+      .accessibilityGroup(true)
+  }
+
+  @Builder
+  resourceEmpty(icon: Resource, title: string) {
+    Column({ space: 12 }) {
+      SymbolGlyph(icon).fontSize(32).fontColor([$r('app.color.ink_secondary')]).accessibilityLevel('no')
+      Text(title).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+    }.width('100%').constraintSize({ minHeight: 176 }).justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.surface')).borderRadius(22)
+  }
+
+  private lineIcon(type: string): Resource | string {
+    switch (type) {
+      case 'direct': return $r('sys.symbol.arrow_right');
+      case 'vpn':
+        return 'M3 21V3h11v18H3z M14 9h7v12h-7 M7 7h3 M7 11h3 M7 15h3 M17 13h1 M17 17h1';
+      case 'tailscale': return $r('sys.symbol.arrowshape_3_triangle_path');
+      default:
+        return 'M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z ' +
+          'M12 2c-3 2-4.5 5.7-4.5 10S9 20 12 22 M12 2c3 2 4.5 5.7 4.5 10s-1.5 8-4.5 10 M3 8h18 M3 16h18';
+    }
+  }
+
+  private lineType(type: string): string {
+    switch (type) {
+      case 'direct': return 'Direct';
+      case 'vpn': return 'AnyConnect';
+      case 'shadowsocks': return 'Shadowsocks';
+      case 'trojan': return 'Trojan';
+      case 'tailscale': return 'Tailscale';
+      case 'vmess': return 'VMess';
+      default: return type;
+    }
+  }
+
+  @Builder
+  linesSettings() {
+    Column({ space: 12 }) {
+      if (this.lines.length) {
+        Column() {
+          ForEach(this.lines, (line: Line, index: number) => {
+            if (index) { Divider().margin({ left: 50, right: 16 }) }
+            if (line.type !== 'direct') {
+              Button({ type: ButtonType.Normal }) {
+                this.resourceRow({ title: line.name || line.id, subtitle: this.lineType(line.type ?? ''), icon: this.lineIcon(line.type ?? ''),
+                  tint: line.type === 'tailscale' ? $r('app.color.warning') : $r('app.color.accent'),
+                  enabled: line.enabled, disclosure: true })
+              }.width('100%').padding(0).backgroundColor(Color.Transparent).enabled(this.idle && !this.busy)
+                .onClick(() => { this.editResource(line.id); })
+            } else {
+              this.resourceRow({ title: line.type === 'direct' && (!line.name || line.name === 'direct') ? this.tr('直连', 'Direct') : line.name,
+                subtitle: this.lineType(line.type ?? ''), icon: this.lineIcon(line.type ?? ''),
+                tint: $r('app.color.accent'), enabled: line.enabled })
+            }
+          }, (line: Line) => JSON.stringify(line))
+        }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(22)
+      } else {
+        this.resourceEmpty($r('sys.symbol.arrowshape_3_triangle_path'), this.tr('暂无线路', 'No lines'))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  private ruleSummary(rule: RuleSummary): string {
+    if (rule.type === 'url') return rule.host || this.tr('远程规则集', 'Remote rule set');
+    return this.tr(rule.domains + ' 个域名 · ' + rule.cidrs + ' 个 CIDR',
+      rule.domains + ' domains · ' + rule.cidrs + ' CIDRs');
+  }
+
+  @Builder
+  rulesSettings() {
+    Column({ space: 18 }) {
+      if (this.resources.length) {
+        Column() {
+          ForEach(this.resources, (rule: RuleSummary, index: number) => {
+            if (index) { Divider().margin({ left: 50, right: 16 }) }
+            Button({ type: ButtonType.Normal }) {
+              this.resourceRow({ title: rule.name, subtitle: this.ruleSummary(rule), icon: this.protectedRule(rule.id) ? $r('sys.symbol.lock_shield_fill') :
+                  (rule.enabled ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle')),
+                tint: this.protectedRule(rule.id) ? $r('app.color.accent') :
+                  (rule.enabled ? $r('app.color.success') : $r('app.color.ink_secondary')),
+                enabled: rule.enabled, disclosure: !this.protectedRule(rule.id) })
+            }.width('100%').padding(0).backgroundColor(Color.Transparent).enabled(this.idle && !this.busy && !this.protectedRule(rule.id))
+              .onClick(() => { this.editResource(rule.id); })
+          }, (rule: RuleSummary) => JSON.stringify(rule))
+        }.width('100%').backgroundColor($r('app.color.surface')).borderRadius(22)
+      } else {
+        this.resourceEmpty($r('sys.symbol.list_bullet_square'), this.tr('暂无规则', 'No rules'))
+      }
+      OfflineRules({ idle: this.idle, busy: $busy, notice: $notice })
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -465,13 +568,15 @@ export struct Scenes {
           } else if (this.editing) {
             this.editor()
           } else if (this.tab === 'scenarios') {
-            this.list()
+            if (this.saved.scenarios.length) {
+              this.list()
+            } else {
+              this.resourceEmpty($r('sys.symbol.square_grid_2x2'), this.tr('暂无场景', 'No scenes'))
+            }
           } else if (this.tab === 'rules') {
-            this.inventory()
-            this.heading(this.tr('离线规则', 'Offline rules'))
-            OfflineRules({ idle: this.idle, busy: $busy, notice: $notice })
+            this.rulesSettings()
           } else {
-            this.inventory()
+            this.linesSettings()
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 8, bottom: 28 })
       }.width('100%').layoutWeight(1).align(Alignment.Top)

@@ -674,6 +674,25 @@ func TestSessionFailureRedactsCauses(t *testing.T) {
 	}
 }
 
+func TestSettingsCountsBindingsToDefaultLine(t *testing.T) {
+	const raw = `{"lines":[{"id":"direct","type":"direct","enabled":true}],
+ "rule_sets":[{"id":"local","type":"manual","domains":["example.org"],"enabled":true}],
+ "scenarios":[{"id":"home","default_line_id":"direct","bindings":[{"rule_set_id":"local","line_id":"direct"}]}],"active_scenario_id":"home"}`
+	view, err := documentAction(raw, "view", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Cards []homeScene `json:"cards"`
+	}
+	if err := json.Unmarshal([]byte(view), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Cards) != 1 || result.Cards[0].BindingCount != 1 || result.Cards[0].Rules != 0 {
+		t.Fatalf("expected one settings binding and no home overrides, got %+v", result.Cards)
+	}
+}
+
 func TestEnterpriseSelectionAndOfflineCompilation(t *testing.T) {
 	const raw = `{"lines":[{"id":"direct","type":"direct","enabled":true},{"id":"work","type":"vpn","vpn_server":"vpn.example.org","enabled":true}],
  "rule_sets":[{"id":"corp","type":"url","url":"https://rules.example.invalid/list.json","format":"source","enabled":true}],

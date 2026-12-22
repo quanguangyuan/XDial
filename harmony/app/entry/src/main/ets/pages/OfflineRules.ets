@@ -56,23 +56,28 @@ export struct OfflineRules {
     }
   }
 
+  private title(rule: Rule): string {
+    const state = rule.state === 'valid' ? this.tr('已缓存', 'Cached') :
+      rule.state === 'stale' ? this.tr('更新缓存', 'Update cache') : this.tr('导入文件', 'Import file');
+    return (rule.name || rule.id) + ' · ' + state;
+  }
+
   build() {
-    Column({ space: 12 }) {
-      ForEach(this.rules, (rule: Rule) => {
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 8 }) {
-            Text(rule.name || rule.id).fontSize(16).fontColor($r('app.color.ink')).layoutWeight(1)
-            Text(rule.state === 'valid' ? this.tr('已缓存', 'Cached') :
-              rule.state === 'stale' ? this.tr('更新缓存', 'Update cache') : this.tr('导入文件', 'Import file'))
-              .fontSize(14).fontColor($r('app.color.ink_secondary'))
-            Text('›').fontSize(20).fontColor($r('app.color.ink_secondary'))
-          }.width('100%').padding(16)
-        }.width('100%').padding(0).borderRadius(16).backgroundColor($r('app.color.surface'))
-          .enabled(this.idle && !this.busy).onClick(() => this.importRule(rule))
-      }, (rule: Rule) => rule.cache_key + rule.state)
-      Text(!this.rules.length ? this.tr('当前配置没有在线规则集', 'No remote rule sets in this configuration') :
-        this.idle ? this.tr('请选择与规则集来源匹配的文件，最大 1 MiB。', 'Choose a matching rule file up to 1 MiB.') :
-        this.tr('请先断开连接再导入。', 'Disconnect before importing.')).fontSize(14).fontColor($r('app.color.ink_secondary'))
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    if (this.rules.length) {
+      Column({ space: 8 }) {
+        Text(this.tr('离线规则', 'Offline Rules')).fontWeight(FontWeight.Bold)
+        Column() {
+          ForEach(this.rules, (rule: Rule, index: number) => {
+            if (index) { Divider() }
+            Row({ space: 8 }) {
+              Text(this.title(rule)).fontColor($r('app.color.ink')).layoutWeight(1)
+              Text('›').fontSize(20).fontColor($r('app.color.ink_secondary')).accessibilityLevel('no')
+            }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .enabled(this.idle && !this.busy).opacity(this.idle && !this.busy ? 1 : 0.5)
+              .accessibilityGroup(true).accessibilityText(this.title(rule)).onClick(() => this.importRule(rule))
+          }, (rule: Rule) => JSON.stringify(rule))
+        }.backgroundColor($r('app.color.surface')).borderRadius(16)
+      }.alignItems(HorizontalAlign.Start).width('100%')
+    }
   }
 }

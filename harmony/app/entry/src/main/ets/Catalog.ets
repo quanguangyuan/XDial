@@ -10,6 +10,7 @@ export interface Card {
   icon: string;
   target: string;
   count: number;
+  bindingCount: number;
   account: string;
 }
 

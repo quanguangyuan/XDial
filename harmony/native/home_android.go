@@ -9,10 +9,11 @@ import (
 )
 
 type homeScene struct {
-	Icon    string `json:"icon"`
-	Target  string `json:"target"`
-	Rules   int    `json:"count"`
-	Account string `json:"account"`
+	Icon         string `json:"icon"`
+	Target       string `json:"target"`
+	Rules        int    `json:"count"`
+	BindingCount int    `json:"bindingCount"` // Settings lists all bindings, including those matching the default line.
+	Account      string `json:"account"`
 }
 
 func homeAccounts(p *config.Profile) []homeAccount {
@@ -40,7 +41,7 @@ func homeView(p *config.Profile, accounts []homeAccount) (string, error) {
 	scenes := []choice{}
 	cards := []homeScene{}
 	for _, s := range p.Scenarios {
-		card := homeScene{Icon: s.Icon, Target: s.DefaultLineID}
+		card := homeScene{Icon: s.Icon, Target: s.DefaultLineID, BindingCount: len(s.Bindings)}
 		if line := p.FindLine(s.DefaultLineID); line != nil {
 			if line.Name != "" {
 				card.Target = line.Name
