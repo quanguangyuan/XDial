@@ -69,7 +69,10 @@ func mobileExport(raw string) (string, error) {
 		l.VPNServer, l.AnyTLSServer = publicServer(l.VPNServer), publicServer(l.AnyTLSServer)
 		l.SSServer, l.TrojanServer, l.VMessServer = publicServer(l.SSServer), publicServer(l.TrojanServer), publicServer(l.VMessServer)
 	}
-	// The iOS schema requires a subscriptions array even in a standalone Profile.
+	// iOS mobile v1 requires arrays even when rules and subscriptions are absent.
+	if p.RuleSets == nil {
+		p.RuleSets = []config.RuleSet{}
+	}
 	body, err := json.Marshal(struct {
 		*config.Profile
 		Subscriptions []config.Subscription `json:"subscriptions"`

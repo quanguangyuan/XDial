@@ -1,5 +1,6 @@
 import { url, util } from '@kit.ArkTS';
-import { ResourceEditor, ResourceDraft } from './ResourceEditor';
+import { ResourceEditor } from './ResourceEditor';
+import { ResourceDraft, StoredProfile } from './ResourceDraft';
 import bridge from 'libxdialbridge.so';
 import { OfflineRules } from './OfflineRules';
 import { Catalog, Choice } from '../Catalog';
@@ -15,11 +16,6 @@ class ResourceRowArgs {
 }
 interface RuleSummary extends Line { domains: number; cidrs: number; host: string }
 interface Line extends Choice { enabled: boolean; type?: string }
-interface StoredLine extends Line {
-  vpn_server?: string; vpn_username?: string; ss_server?: string; ss_port?: number; ss_method?: string
-}
-interface StoredRule extends Line { url?: string; format?: string; domains?: string[]; cidrs?: string[] }
-interface StoredProfile { lines: StoredLine[]; rule_sets?: StoredRule[] }
 interface Binding { rule_id: string; line_id: string; partial: number }
 interface Scene extends Choice { line_id: string; bindings: Binding[]; source_order: boolean }
 interface Editor { lines: Line[]; rules: Line[]; scenario?: Scene }
@@ -131,25 +127,7 @@ export struct Scenes {
         const stored = await loadSessionProfile(this.dir);
         if (!stored.version.every((v, i) => v === this.saved.version[i])) throw new Error('Stale');
         const profile = JSON.parse(stored.profile) as StoredProfile;
-        const line = lines ? profile.lines.find(item => item.id === id) : undefined;
-        const rule = lines ? undefined : profile.rule_sets?.find(item => item.id === id);
-        const item = line || rule;
-        if (!item?.type || item.type === 'direct') return;
-        draft.id = id;
-        draft.type = item.type;
-        draft.enabled = item.enabled;
-        draft.name = item.name;
-        if (line) {
-          draft.server = (line.type === 'vpn' ? line.vpn_server : line.ss_server) || '';
-          draft.username = line.vpn_username || '';
-          draft.port = line.ss_port?.toString() ?? '';
-          draft.method = line.ss_method || '';
-        } else if (rule) {
-          draft.url = rule.url || '';
-          draft.format = rule.format || 'auto';
-          draft.domains = (rule.domains || []).join('\n');
-          draft.cidrs = (rule.cidrs || []).join('\n');
-        }
+        if (!draft.load(profile, lines, id)) return;
       } catch {
         this.notice = this.tr('无法读取配置', 'Cannot load configuration');
         return;

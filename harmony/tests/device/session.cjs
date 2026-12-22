@@ -44,6 +44,16 @@ function loadModule(name, imports) {
   new Function('exports', 'require', js)(output, () => imports);
   return output;
 }
+const { ResourceDraft } = loadModule('pages/ResourceDraft', {});
+for (const lines of [true, false]) {
+  for (const name of [undefined, '', 'Named']) {
+    const item = { id: 'test', type: lines ? 'vpn' : 'manual', enabled: true, name };
+    const profile = JSON.parse(JSON.stringify({ lines: lines ? [item] : [], rule_sets: lines ? [] : [item] }));
+    const draft = new ResourceDraft();
+    assert.equal(draft.load(profile, lines, item.id), true);
+    assert.equal(draft.name.trim(), name ?? '');
+  }
+}
 for (const name of ['Language', 'ConnectionSettings', 'Diagnostics', 'ExtensionBinding', 'SessionKeepAlive']) {
   Object.assign(kit, loadModule(name, kit));
 }

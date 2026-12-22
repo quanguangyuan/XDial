@@ -1,3 +1,5 @@
+import { ResourceDraft } from './ResourceDraft';
+
 class RowArgs {
   title: string = '';
   active: boolean = true;
@@ -9,22 +11,6 @@ class RowArgs {
 class ToggleArgs { title: string = ''; on: boolean = false; change: (on: boolean) => void = () => {}; }
 class NoteArgs { text: string = ''; }
 class EditorValueArgs { label: string = ''; value: string = ''; picker?: boolean; }
-export class ResourceDraft {
-  id: string = '';
-  type: string = '';
-  creating: boolean = false;
-  enabled: boolean = true;
-  name: string = '';
-  server: string = '';
-  port: string = '';
-  username: string = '';
-  password: string = '';
-  method: string = '';
-  url: string = '';
-  format: string = 'auto';
-  domains: string = '';
-  cidrs: string = '';
-}
 class ResourceField {
   label: string = '';
   value: string = '';

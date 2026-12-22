@@ -48,6 +48,14 @@ const snapshot = JSON.stringify({
 
 const profile = '{"lines":[{"id":"direct","type":"direct","enabled":true}],"scenarios":[{"id":"d","default_line_id":"direct"}],"active_scenario_id":"d"}';
 native.validateProfile(profile);
+// iOS mobile v1 requires arrays even when a standalone profile has no rules.
+for (const rules of [undefined, null, []]) {
+  const raw = JSON.stringify({ ...JSON.parse(profile), rule_sets: rules });
+  const body = JSON.parse(native.document(raw, 'export', '', 0)).profile;
+  for (const key of ['lines', 'rule_sets', 'scenarios', 'subscriptions']) assert.ok(Array.isArray(body[key]), key);
+  assert.deepEqual(body.rule_sets, []);
+  assert.equal(body.active_scenario_id, 'd');
+}
 for (const input of [profile + '\0', 'secret', profile + ' '.repeat(65536),
   profile.replace('"active_scenario_id":"d"', '"active_scenario_id":"missing"')]) {
   assert.throws(() => native.validateProfile(input), error => !error.message.includes('secret'));
@@ -111,6 +119,7 @@ assert.throws(() => resource(scenes, 'line_delete', {...line, id:'two'}));
 assert.throws(() => resource(profile, 'line_delete', {id:'direct',type:'direct'}));
 const rule = {id:'trial', name:'Trial', type:'manual', domains:'example.org', enabled:true, creating:true};
 const withRule = resource(profile, 'rule_edit', rule);
+assert.equal(JSON.parse(native.document(withRule, 'export', '', 0)).profile.rule_sets[0].id, rule.id);
 assert.throws(() => resource(profile, 'rule_edit', {...rule, id:'xdial-connectivity-direct'}));
 const newScene = action(withRule, {action:'create', name:'Trial', line_id:'direct'});
 const sceneID = JSON.parse(newScene).scenarios.at(-1).id;
