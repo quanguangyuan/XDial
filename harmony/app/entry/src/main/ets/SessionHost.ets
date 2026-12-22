@@ -95,6 +95,7 @@ export class SessionHost {
   private check: number = -1;
   private ticket: string = '';
   private view: ViewState = new ViewState();
+  private confirmedScenarios: Scenarios = new Scenarios();
   private epoch: number = -1;
   private stopping: boolean = false;
   private afterStop?: () => void;
@@ -125,8 +126,9 @@ export class SessionHost {
     if (this.disposed) return;
     const view = new ViewState();
     this.ticket = '';
+    if (!this.generation) this.confirmedScenarios = new Scenarios();
+    view.scenarios = this.confirmedScenarios;
     if (state?.phase === 'connected' && state.scenarios && state.ticket) {
-      view.scenarios = state.scenarios;
       view.notice = state.notice;
       const target = state.reconnect ?? 0;
       if (Number.isSafeInteger(target) && target > 0 && target <= state.scenarios.labels.length &&
@@ -269,6 +271,14 @@ export class SessionHost {
     }
     this.invalidate();
     this.epoch = state.epoch;
+    // The extension reports the committed profile even during network recovery.
+    // Keep its selection across status-only renders, never its switch ticket.
+    const scenes = state.scenarios;
+    if ((state.phase === 'connected' || state.phase === 'waiting_network' || state.phase === 'backoff') &&
+        scenes && Array.isArray(scenes.labels) && Number.isSafeInteger(scenes.selected) &&
+        scenes.selected > 0 && scenes.selected <= scenes.labels.length) {
+      this.confirmedScenarios = scenes;
+    }
     try {
       this.background(state);
     } catch {

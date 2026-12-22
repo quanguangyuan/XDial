@@ -80,7 +80,7 @@ export struct Home {
   }
 
   private active(): number {
-    return this.session.connected ? this.session.scenarios.selected :
+    return this.session.scenarios.selected ||
       this.saved.scenarios.findIndex((s: Choice) => s.id === this.saved.selected) + 1;
   }
 
@@ -162,7 +162,7 @@ export struct Home {
       }
     }.width('100%').padding(16).backgroundColor($r('app.color.surface')).borderRadius(22)
     .border({ width: selected ? 1.5 : 0, color: $r('app.color.accent') })
-    .accessibilityGroup(true).enabled(!this.busy && this.session.switching === 0)
+    .accessibilityGroup(true).enabled(!this.busy && this.session.switching === 0 && (this.session.connected || this.session.canStart))
     .onClick(() => this.chooseScene(index, label))
   }
 
