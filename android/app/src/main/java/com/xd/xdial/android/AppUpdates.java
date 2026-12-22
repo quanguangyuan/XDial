@@ -22,7 +22,6 @@ final class AppUpdates {
     private Dialog dialog;
     private Button checkButton;
     private Thread task;
-    private boolean checkedOnLaunch;
     private boolean foreground;
     private File awaitingPermission;
     private static final String PENDING_APK = "pendingUpdateApk";
@@ -36,7 +35,6 @@ final class AppUpdates {
         String name = state.getString(PENDING_APK);
         if (name != null && name.matches("[0-9a-f]{64}[.]apk")) {
             awaitingPermission = new File(UpdateProvider.directory(activity), name);
-            checkedOnLaunch = true;
         }
     }
 
@@ -75,26 +73,12 @@ final class AppUpdates {
             else message(t("未获得安装权限", "Installation permission was not granted"));
             return;
         }
-        if (!checkedOnLaunch) {
-            dialog = UpdateNotes.afterUpgrade(activity, feed.installed, prefs);
-            if (dialog != null) {
-                checkedOnLaunch = true;
-                dialog.setOnDismissListener(d -> {
-                    if (!activity.isDestroyed() && !activity.isFinishing() && dialog == d) {
-                        dialog = null;
-                        if (foreground) check(false);
-                    }
-                });
-                return;
-            }
-        }
         if (UpdateJob.OPEN.equals(activity.getIntent().getAction())) {
             activity.getIntent().setAction(null);
             check(true);
         } else if (task == null && !UpdateReminder.snoozed(prefs.getString("laterDate", ""), LocalDate.now())) {
             check(false);
         }
-        checkedOnLaunch = true;
     }
 
     void close() {
@@ -194,7 +178,6 @@ final class AppUpdates {
                 File file = feed.download(release, percent -> activity.runOnUiThread(() -> {
                     if (task == downloading) progress.setMessage(percent == 100 ? t("正在验证…", "Verifying…") : percent + "%");
                 }));
-                UpdateNotes.remember(prefs, release);
                 finish(() -> dialog = new AlertDialog.Builder(activity)
                         .setTitle(t("更新已就绪", "Ready to install"))
                         .setMessage(t("安装时 XDial 会退出，当前 VPN 连接将中断。", "Installing closes XDial and interrupts any active VPN connection."))
