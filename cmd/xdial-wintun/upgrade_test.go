@@ -174,7 +174,7 @@ func TestDesktopShortcutContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setup, uninstall, ok := strings.Cut(string(data), "Section \"-Uninstall\"")
+	setup, uninstall, ok := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "Section \"-Uninstall\"")
 	if !ok {
 		t.Fatal("missing uninstall section")
 	}

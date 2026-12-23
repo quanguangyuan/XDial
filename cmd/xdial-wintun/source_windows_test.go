@@ -89,7 +89,7 @@ func TestCatalogCreateSourceWindows(t *testing.T) {
 		forms, reports, saves := 0, 0, 0
 		createLocalSource(c, func() bool { return valid }, func(_ uintptr, _, hint string, f []formField, action string) bool {
 			forms++
-			if forms > 2 || !strings.Contains(hint, "第 2 项") || action != "新建并选用" || forms == 1 && f[0].Value != "" {
+			if forms > 2 || !strings.Contains(hint, "第 2 项") || action != "创建" || forms == 1 && f[0].Value != "" {
 				t.Fatal(mode, hint)
 			}
 			if mode == "invalid" && forms == 1 {

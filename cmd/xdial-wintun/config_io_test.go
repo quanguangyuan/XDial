@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -215,7 +216,8 @@ func TestRestoreDefaults(t *testing.T) {
 		if old, _ := os.ReadFile(backup); !bytes.Equal(old, sealed) {
 			t.Fatal("backup is not the previous library")
 		}
-		if info, err := os.Stat(backup); err != nil || (info.Mode().Perm()&0o077 != 0) {
+		// Windows reports synthetic Unix permission bits. The encrypted copy must still be a regular file.
+		if info, err := os.Lstat(backup); err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 			t.Fatal("backup permissions")
 		}
 		// The backup opens with the same user key once renamed back.

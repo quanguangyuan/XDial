@@ -31,11 +31,19 @@ type latencyDone struct {
 
 type latencyProbeFunc func(line config.Line, target string) latencyResult
 
+type queuedLatency struct {
+	probe  *latencyProbe
+	line   config.Line
+	target string
+	run    latencyProbeFunc
+}
+
 type latencyRunner struct {
 	jobs     latencyJobs
 	revision [32]byte
 	done     chan latencyDone
-	slots    chan struct{}
+	queue    []queuedLatency
+	running  int
 	launched map[*latencyProbe]bool
 	// fails counts consecutive failures per line for the current revision.
 	fails map[string]int
@@ -45,7 +53,7 @@ type latencyRunner struct {
 }
 
 func newLatencyRunner(revision [32]byte) *latencyRunner {
-	return &latencyRunner{revision: revision, done: make(chan latencyDone, 64), slots: make(chan struct{}, latencyParallel), launched: map[*latencyProbe]bool{}, fails: map[string]int{}}
+	return &latencyRunner{revision: revision, done: make(chan latencyDone, latencyParallel), launched: map[*latencyProbe]bool{}, fails: map[string]int{}}
 }
 
 // liveLabel is the short result shown on a line card.
@@ -81,7 +89,6 @@ func (lr *latencyRunner) start(key latencyControl, scope latencyScope, lines map
 	if job == nil {
 		return nil
 	}
-	revision := lr.revision
 	for id, p := range job.pending {
 		if lr.launched[p] {
 			continue
@@ -92,25 +99,41 @@ func (lr *latencyRunner) start(key latencyControl, scope latencyScope, lines map
 			continue
 		}
 		lr.launched[p] = true
-		go func(p *latencyProbe, line config.Line, url string) {
-			lr.slots <- struct{}{}
-			result := probe(line, url)
-			<-lr.slots
-			lr.done <- latencyDone{p, result, revision}
-		}(p, line, target(id))
+		lr.queue = append(lr.queue, queuedLatency{p, line, target(id), probe})
 	}
+	lr.dispatch()
 	if lr.jobs.active[key] != job {
 		return nil
 	}
 	return job
 }
 
+// Dispatch on the tray thread. The last owner stopping a run removes its
+// probe from jobs.probes. A later run with the same ID owns a different probe.
+func (lr *latencyRunner) dispatch() {
+	for lr.running < latencyParallel && len(lr.queue) > 0 {
+		item := lr.queue[0]
+		lr.queue[0] = queuedLatency{}
+		lr.queue = lr.queue[1:]
+		p := item.probe
+		if lr.jobs.probes[p.id] != p {
+			delete(lr.launched, p)
+			continue
+		}
+		lr.running++
+		revision := lr.revision
+		go func() { lr.done <- latencyDone{p, item.run(item.line, item.target), revision} }()
+	}
+}
+
 // drain applies finished probes. It reports whether anything changed.
 func (lr *latencyRunner) drain(now time.Time) bool {
 	changed := false
+	defer lr.dispatch()
 	for {
 		select {
 		case d := <-lr.done:
+			lr.running--
 			delete(lr.launched, d.probe)
 			if d.revision != lr.revision || lr.jobs.probes[d.probe.id] != d.probe {
 				continue

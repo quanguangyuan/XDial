@@ -145,7 +145,7 @@ func TestTrayLineScene(t *testing.T) {
 			}
 			editSceneForm(c, sc, func(_ uintptr, _, _ string, f []formField) bool {
 				forms++
-				if len(f) != 4 || f[3].Selected != 1 || c.outletChoices("")[f[2].Selected].id != "free" {
+				if len(f) != 5 || f[4].Label != "图标" || f[3].Selected != 1 || c.outletChoices("")[f[2].Selected].id != "free" {
 					t.Fatal("wrong initial selection")
 				}
 				if mode == "cancel" {

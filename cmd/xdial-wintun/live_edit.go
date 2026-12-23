@@ -46,7 +46,7 @@ func livePlan(lib string) (digest [32]byte, ok bool) {
 	}
 	sel := c.systemSelection(false)
 	if sel.server == "" {
-		return digest, false
+		sel = c.proxySelection()
 	}
 	raw, err := packetProfile(lib, sel)
 	if err != nil {

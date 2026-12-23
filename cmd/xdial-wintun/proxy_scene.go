@@ -328,6 +328,7 @@ func pinProxyServers(cfg string, pins proxyPins) (string, error) {
 		return "", err
 	}
 	used := map[string][]string{}
+	hasLiteral := false
 	for _, ob := range outbounds {
 		host, literal, ok, err := outboundServer(ob)
 		switch {
@@ -339,6 +340,7 @@ func pinProxyServers(cfg string, pins proxyPins) (string, error) {
 			if !slices.Contains(pins.servers, literal) {
 				return "", errProxyServers
 			}
+			hasLiteral = true
 			continue
 		}
 		addrs := pins.hosts[host]
@@ -358,6 +360,9 @@ func pinProxyServers(cfg string, pins proxyPins) (string, error) {
 		ob["domain_resolver"] = map[string]any{"server": proxyHostsTag, "strategy": "ipv4_only"}
 	}
 	if len(used) == 0 {
+		if hasLiteral {
+			return cfg, nil // no DNS overrides needed
+		}
 		return "", errProxyNone
 	}
 	var dns map[string]json.RawMessage

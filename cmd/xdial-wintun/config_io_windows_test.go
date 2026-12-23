@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"testing"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -14,5 +15,11 @@ func TestOpenFileNameLayout(t *testing.T) {
 	}
 	if off := unsafe.Offsetof(openFileName{}.flags); runtime.GOARCH == "amd64" && off != 96 {
 		t.Fatalf("Flags offset %d", off)
+	}
+}
+
+func TestJSONFileFilter(t *testing.T) {
+	if got := string(utf16.Decode(jsonFileFilter())); got != "JSON 配置 (*.json)\x00*.json\x00\x00" {
+		t.Fatalf("filter = %q", got)
 	}
 }

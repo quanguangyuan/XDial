@@ -130,3 +130,29 @@ func TestLivePlanPending(t *testing.T) {
 		t.Fatal("ended session still tracked")
 	}
 }
+
+func TestProxyLivePlanPending(t *testing.T) {
+	p := proxyFixture()
+	lib, c := proxyLibrary(t, p, "proxy")
+	sel := c.proxySelection()
+	raw, err := packetProfile(lib, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state liveEdits
+	state.start(raw, sel)
+	p.Lines[1].Name = "renamed"
+	p.Lines[3].VMessPort = 8443 // unreachable line
+	unchanged, _ := proxyLibrary(t, p, "proxy")
+	if !state.running || state.observe(unchanged) || state.pending {
+		t.Fatal("cosmetic or unrelated change")
+	}
+	p.Lines[1].TrojanPort = 8443
+	changed, _ := proxyLibrary(t, p, "proxy")
+	if !state.observe(changed) || !state.pending {
+		t.Fatal("missed active proxy change")
+	}
+	if state.observe(lib) || state.pending {
+		t.Fatal("reverted proxy still pending")
+	}
+}

@@ -186,7 +186,7 @@ func TestTraySceneFormPreview(t *testing.T) {
 	for _, locked := range []bool{false, true} {
 		sc.subscriptionDefault = locked
 		editSceneForm(c, sc, func(_ uintptr, _, _ string, f []formField) bool {
-			if (len(f) == 1) != locked {
+			if (len(f) == 2) != locked || f[len(f)-1].Label != "图标" {
 				t.Fatal("wrong default access")
 			}
 			f[0].Value = "New"
@@ -218,8 +218,8 @@ func TestTrayNewScenePreview(t *testing.T) {
 		forms, saves, checks := 0, 0, 0
 		editSceneForm(c, sceneRow{}, func(_ uintptr, _, _ string, f []formField) bool {
 			forms++
-			if len(f) != 4 {
-				t.Fatal("missing selection choice")
+			if len(f) != 5 || f[3].Label != "保存后" || f[4].Label != "图标" {
+				t.Fatal("missing selection or icon choice")
 			}
 			if forms == 1 {
 				if f[3].Selected != 0 {

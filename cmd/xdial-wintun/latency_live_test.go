@@ -143,3 +143,31 @@ func TestLatencyMonitorRetriesAndAlerts(t *testing.T) {
 		t.Fatal("alert survived disconnect")
 	}
 }
+
+func TestStopDropsQueuedProbesExceptShared(t *testing.T) {
+	lr := newLatencyRunner([32]byte{})
+	gate := make(chan struct{})
+	var calls atomic.Int32
+	probe := func(l config.Line, _ string) latencyResult {
+		calls.Add(1)
+		<-gate
+		return latencyResult{at: time.Now(), milliseconds: 5}
+	}
+	start := func(k string, ids ...string) *latencyJob {
+		lines := map[string]config.Line{}
+		for _, id := range ids {
+			lines[id] = config.Line{ID: id}
+		}
+		return lr.start(latencyControl{group: k}, latencyScope{targets: ids}, lines, func(string) string { return "" }, probe)
+	}
+	start("block", "a", "b", "c")
+	job := start("list", "skip", "shared", "restart")
+	start("another", "shared")
+	lr.jobs.stop(latencyControl{group: "list"}, job)
+	start("new", "restart")
+	close(gate)
+	waitDrain(t, lr, time.Now())
+	if calls.Load() != 5 || !lr.jobs.results["shared"].ok() || !lr.jobs.results["restart"].ok() || lr.jobs.results["skip"].ok() || len(lr.launched) > 0 {
+		t.Fatal(calls.Load(), lr.jobs.results)
+	}
+}

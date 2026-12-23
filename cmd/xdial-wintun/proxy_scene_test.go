@@ -505,3 +505,17 @@ func TestProxySceneSOCKSShare(t *testing.T) {
 		t.Fatal("share off changed the request")
 	}
 }
+
+func TestPinLiteralOnly(t *testing.T) {
+	const cfg = "{\"outbounds\":[{\"type\":\"direct\"},{\"type\":\"shadowsocks\",\"server\":\"203.0.113.7\",\"server_port\":8388}]}"
+	pins := proxyPins{servers: []netip.Addr{netip.MustParseAddr("203.0.113.7")}}
+	if got, e := pinProxyServers(cfg, pins); e != nil || got != cfg {
+		t.Fatal(got, e)
+	}
+	if _, e := pinProxyServers(cfg, proxyPins{}); e != errProxyServers {
+		t.Fatal(e)
+	}
+	if _, e := pinProxyServers("{\"outbounds\":[{\"type\":\"direct\"}]}", pins); e != errProxyNone {
+		t.Fatal(e)
+	}
+}

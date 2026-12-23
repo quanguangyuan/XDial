@@ -249,7 +249,7 @@ func checkGeneralPages(t *testing.T, s *settingsDialog) {
 	for _, b := range generalButtons {
 		s.run(uintptr(b.id))
 		want := generalRows(b.page, generalSnapshot())
-		if s.general != b.page || len(s.cards) != len(want) || s.send(prefsRows, 0x18b, 0, 0) != len(want) {
+		if s.general != b.page || len(s.cards) != len(want) || len(s.generalRows) != len(want) || len(s.gs.heights) != len(want) || s.send(prefsRows, 0x18b, 0, 0) != 0 {
 			t.Fatal("general page rows", b.page)
 		}
 		if heading, _ := formText(s.ctrl(prefsHeading)); heading != generalTitles[b.page] {

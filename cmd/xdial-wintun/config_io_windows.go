@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -40,6 +41,11 @@ type openFileName struct {
 	flagsEx         uint32
 }
 
+// OPENFILENAMEW accepts a double-NUL-terminated list of label/pattern pairs.
+func jsonFileFilter() []uint16 {
+	return utf16.Encode([]rune("JSON 配置 (*.json)\x00*.json\x00\x00"))
+}
+
 // saveFileDialog shows the standard Save As dialog. Windows asks before
 // replacing an existing file. Cancel returns false.
 func saveFileDialog(owner uintptr, title, name string) (string, bool) {
@@ -49,8 +55,7 @@ func saveFileDialog(owner uintptr, title, name string) (string, bool) {
 		return "", false
 	}
 	copy(buf, initial)
-	filter, _ := windows.UTF16FromString("JSON 配置 (*.json)\x00*.json\x00")
-	filter = append(filter, 0)
+	filter := jsonFileFilter()
 	ofn := openFileName{
 		owner:   owner,
 		filter:  &filter[0],
