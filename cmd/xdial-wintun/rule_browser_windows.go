@@ -14,7 +14,7 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 	mapping := sceneID != ""
 	m := c.mappings[sceneID]
 	current := func() bool {
-		return c.revision == tray.catalog.revision && (!mapping || tray.canStart() && !m.remote && !m.interleaved)
+		return c.revision == tray.catalog.revision && (!mapping || tray.canEdit() && !m.remote && !m.interleaved)
 	}
 	all := c.ruleChoices(sceneID)
 	query := ""
@@ -32,7 +32,7 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 			{title: toggle, checked: limited},
 		}
 		if !mapping {
-			items = append(items, menuItem{title: "新建手动规则…", disabled: !tray.canStart()})
+			items = append(items, menuItem{title: "新建手动规则…", disabled: !tray.canEdit()})
 		}
 		items = append(items, menuItem{})
 		start := len(items)
@@ -60,7 +60,7 @@ func chooseRule(c catalog, sceneID, hint string, menu func([]menuItem) int, sear
 		case 3:
 			limited = !limited
 		case 4:
-			return ruleRow{}, !mapping && tray.canStart()
+			return ruleRow{}, !mapping && tray.canEdit()
 		default:
 			return rows[i-start].rule, true
 		}

@@ -53,6 +53,8 @@ const (
 	prefsAbout
 	prefsProfile
 	prefsManage
+	prefsLatencyList
+	prefsLatencyOne
 )
 
 // The 通用 sidebar buttons, in the Mac order.
@@ -81,13 +83,18 @@ func settingsTemplate() []uint16 {
 	for i, b := range generalButtons {
 		d.item(0x80, b.id, tab|11, 8, uint16(128+i*18), 87, 16, generalTitles[b.page])
 	}
-	d.item(0x82, prefsHeading, 0x80, 118, 11, 128, 20, "")
-	d.item(0x82, prefsStatus, 0x82, 250, 15, 92, 12, "")
+	d.item(0x82, prefsHeading, 0x80, 118, 11, 104, 20, "")
+	// One line, right-aligned beside the picker; SS_ENDELLIPSIS keeps a long
+	// translation from wrapping into the heading.
+	d.item(0x82, prefsStatus, 0x4082, 226, 15, 116, 12, "")
 	// The Mac toolbar: the configuration picker and 管理配置.
 	d.item(0x80, prefsProfile, tab|11, 346, 10, 96, 16, "配置")
 	d.item(0x80, prefsManage, tab|11, 446, 10, 21, 16, "管理配置")
 	d.item(0x81, prefsSearch, tab|0x80, 136, 38, 310, 11, "")
 	d.item(0x80, prefsClear, tab|11, 447, 37, 15, 13, "清除")
+	// The Mac 测当前列表 beside the search on 线路 and 线路组; placed by
+	// placeLatencyButton, hidden elsewhere.
+	d.item(0x80, prefsLatencyList, tab|11, 0, 0, 0, 0, "测当前列表")
 	// Variable item heights let a 线路 card span several items. The
 	// expanded card's controls are children of the list, which clips them.
 	d.item(0x83, prefsRows, tab|0x161|0x200000|0x02000000, 116, 58, 352, 168, "")
@@ -104,6 +111,7 @@ func settingsTemplate() []uint16 {
 		{prefsLineLogin, "按线路连接…"}, {prefsSceneLogin, "按场景连接…"},
 		{prefsConnect, "线路账号…"}, {prefsSceneCheck, "检查网段…"},
 		{prefsQuick, ""}, {prefsMore, ""}, {prefsRelated, ""},
+		{prefsLatencyOne, "测速所选线路"},
 		{prefsMappings, "场景规则映射…"}, {prefsAutomatic, "Wi-Fi 自动切换…"}, {prefsPlan, "分流预览…"},
 	} {
 		d.item(0x80, cmd.id, 0, 0, 0, 0, 0, cmd.label)
@@ -118,6 +126,7 @@ var settingsCallback = windows.NewCallback(settingsProc)
 
 type settingsDialog struct {
 	hwnd, headingFont    uintptr
+	searchShift          int32 // the search box gives this width to 测当前列表
 	page                 settingsPage
 	hoverRow, pressedRow int // one-based, zero when idle
 	rows                 []memberChoice
@@ -133,9 +142,13 @@ type settingsDialog struct {
 	visit                *settingsLineVisit
 	general              generalPage // a 通用 page replaces the list page
 	generalRows          []generalRow
-	placed               int // 1 list layout, 2 general layout
+	gs                   smoothScroll // pixel scrolling of the 通用 page
+	genFocus             int          // keyboard row on the 通用 page
+	genShown             generalPage  // page the scroll position belongs to
+	placed               int          // 1 list layout, 2 general layout
 	dpi                  uintptr
-	lc                   lineCardsPage // 线路 cards
+	lc                   lineCardsPage  // 线路 cards
+	sc                   sceneCardsPage // 场景 cards
 }
 
 // A temporary F3 lookup must not overwrite the user's normal line search.
@@ -158,6 +171,9 @@ func dialogOwner() uintptr {
 	}
 	return tray.hwnd
 }
+
+// settingsStartGeneral opens the next settings window on a 通用 page.
+var settingsStartGeneral generalPage
 
 func showSettings() {
 	if settingsWindow != nil || tray.menu || tray.quitting || formDraft != nil {
@@ -204,6 +220,7 @@ func (s *settingsDialog) addString(id uintptr, text string) int {
 	return int(int32(r))
 }
 func (s *settingsDialog) label(id uintptr, text string) {
+	text = captionText(s.ctrl(id), text)
 	user32.NewProc("SetDlgItemTextW").Call(s.hwnd, id, uintptr(unsafe.Pointer(wide(text))))
 }
 func (s *settingsDialog) enable(id uintptr, on bool) {
@@ -235,7 +252,12 @@ func (s *settingsDialog) init() bool {
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsSearch), searchCallback, 1, 0)
 	lineListControls.NewProc("SetWindowSubclass").Call(s.ctrl(prefsRows), lineListCallback, 1, 0)
 	s.send(prefsNav, 0x186, 0, 0)
-	s.refresh()
+	if p := settingsStartGeneral; p != generalNone {
+		settingsStartGeneral = generalNone
+		s.openGeneral(p)
+	} else {
+		s.refresh()
+	}
 	return true
 }
 
@@ -247,7 +269,7 @@ func (s *settingsDialog) selection() (settingsSelection, bool) {
 	if !s.current() || i < 0 || i >= len(s.rows) {
 		return settingsSelection{}, false
 	}
-	return tray.catalog.settingsSelection(s.page, s.rows[i], tray.canStart())
+	return tray.catalog.settingsSelection(s.page, s.rows[i], tray.canEdit())
 }
 func (s *settingsDialog) buttons() {
 	sel, ok := s.selection()
@@ -262,6 +284,12 @@ func (s *settingsDialog) buttons() {
 			sel.primary = "收起"
 		}
 	}
+	if ok && s.scenesShown() {
+		sel.primary = "展开"
+		if s.sc.expanded == sel.row.id {
+			sel.primary = "收起"
+		}
+	}
 	s.label(formSave, sel.primary)
 	s.label(prefsRelated, sel.related)
 	s.enable(formSave, ok)
@@ -270,12 +298,12 @@ func (s *settingsDialog) buttons() {
 		line, found := tray.catalog.settingsSceneVPN(sel.row)
 		label := "定位 VPN 线路"
 		if found {
-			label = fmt.Sprintf("定位 F3 #%d", line.ordinal)
+			label = tr(fmt.Sprintf("定位 F3 #%d", line.ordinal), fmt.Sprintf("Locate F3 #%d", line.ordinal))
 		}
 		s.label(prefsLocateVPN, label)
 		s.enable(prefsLocateVPN, ok && found)
 	} else if s.page == settingsLines && s.visit != nil {
-		s.label(prefsLocateVPN, fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal))
+		s.label(prefsLocateVPN, tr(fmt.Sprintf("返回 F2 #%d", s.visit.sceneOrdinal), fmt.Sprintf("Back to F2 #%d", s.visit.sceneOrdinal)))
 		s.enable(prefsLocateVPN, true)
 	}
 
@@ -287,6 +315,7 @@ func (s *settingsDialog) buttons() {
 		s.label(prefsFindScenes, "全部线路")
 		s.enable(prefsFindScenes, true)
 	}
+	s.latencyButtons(sel.row, ok)
 	s.enable(prefsSceneCheck, ok && s.page == settingsScenes)
 	canLogin := ok && s.canOpenSettingsLogin(sel)
 	if ok && sel.page == settingsScenes && sel.row.id != tray.catalog.active {
@@ -297,7 +326,7 @@ func (s *settingsDialog) buttons() {
 	s.enable(prefsSceneLogin, canLogin && sel.page == settingsScenes)
 	s.enable(prefsLineLogin, canLogin && sel.page == settingsLines)
 	s.enable(prefsConnect, ok && s.page == settingsLines && tray.canStart() && tray.catalog.accountSelection(sel.row, previewOnly() || tray.previewLocked).server != "")
-	quick := tray.catalog.settingsQuick(sel.page, sel.row, tray.canStart())
+	quick := liveQuick(tray.catalog.settingsQuick(sel.page, sel.row, tray.canEdit()), tray.trayView)
 	if quick.label == "" {
 		quick.label = "无可用操作"
 	}
@@ -330,6 +359,9 @@ func (s *settingsDialog) refresh() {
 	if !s.linesShown() {
 		s.dropLineCards()
 	}
+	if !s.scenesShown() {
+		s.dropSceneCards()
+	}
 	s.layoutPage()
 	if s.general != generalNone {
 		s.refreshGeneral()
@@ -349,13 +381,13 @@ func (s *settingsDialog) refresh() {
 		if mode != "" {
 			mode += " · "
 		}
-		mode += "连接期间只读"
+		mode += liveSettingsNote()
 	}
 	s.label(prefsStatus, mode)
 	s.enable(prefsAutomatic, tray.canStart())
 	s.label(prefsMore, p.more)
 	s.label(prefsAdd, p.add)
-	s.enable(prefsAdd, tray.canStart() && (s.page != settingsLines || !tray.previewLocked))
+	s.enable(prefsAdd, tray.canEdit() && (s.page != settingsLines || !tray.previewLocked))
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsSearch), 0, 1)
 	clearState := uintptr(0)
 	if s.queries[s.page] != "" {
@@ -372,12 +404,18 @@ func (s *settingsDialog) refresh() {
 		rows = filterNumberedRows(all, s.queries[s.page], nil, false)
 	}
 	s.send(prefsRows, 0xb, 0, 0) // WM_SETREDRAW
-	top, wasShown := s.send(prefsRows, 0x18e, 0, 0), s.lc.shown
+	// At most one of the card pages was shown; the other was dropped above.
+	top, wasShown := s.send(prefsRows, 0x18e, 0, 0), s.lc.shown || s.sc.shown
 	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	index := 0
 	if s.page == settingsLines {
 		s.rows = rows
 		if index = s.fillLineItems(rows); s.lc.items == nil {
+			rows = nil
+		}
+	} else if s.page == settingsScenes {
+		s.rows = rows
+		if index = s.fillSceneItems(rows); s.sc.items == nil {
 			rows = nil
 		}
 	} else {
@@ -398,7 +436,7 @@ func (s *settingsDialog) refresh() {
 	s.cards = make([]settingsSummary, len(rows))
 	names := make(map[string]int, len(rows))
 	for i, row := range rows {
-		v, ok := tray.catalog.compactRow(s.page, row, tray.canStart())
+		v, ok := tray.catalog.compactRow(s.page, row, tray.canEdit())
 		if !ok {
 			continue
 		}
@@ -416,6 +454,9 @@ func (s *settingsDialog) refresh() {
 	if s.page == settingsLines {
 		s.buildLineCards(rows)
 	}
+	if s.page == settingsScenes {
+		s.buildSceneHeads(rows)
+	}
 	if len(rows) > 0 {
 		s.send(prefsRows, 0x186, uintptr(index), 0)
 	}
@@ -423,19 +464,20 @@ func (s *settingsDialog) refresh() {
 		s.lc.shown = true
 		s.settleLineItems(top, wasShown)
 	}
+	if s.page == settingsScenes {
+		s.sc.shown = true
+		s.settleSceneItems(top, wasShown)
+	}
 	s.send(prefsRows, 0xb, 1, 0)
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
-	count := fmt.Sprintf("共 %d 项", len(all))
+	count := tr(fmt.Sprintf("共 %d 项", len(all)), fmt.Sprintf("%d items", len(all)))
 	if len(rows) != len(all) {
-		count = fmt.Sprintf("%d / %d 项", len(rows), len(all))
+		count = tr(fmt.Sprintf("%d / %d 项", len(rows), len(all)), fmt.Sprintf("%d / %d items", len(rows), len(all)))
 	}
 	if hint != "" {
 		count = hint
 	} else if len(rows) == 0 {
-		count = "没有匹配的" + p.title
-		if len(all) == 0 {
-			count = "暂无" + p.title
-		}
+		count = emptyListLabel(p.title, len(all) == 0)
 	}
 	s.label(prefsCount, count)
 	s.buttons()
@@ -468,7 +510,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 			return settingsBrush(w, settingsCanvas)
 		case 0x133:
-			return settingsBrush(w, 0xffffff)
+			return editColors(w, settingsInk)
 		}
 	}
 	if s == nil || s.busy {
@@ -493,6 +535,7 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		if s.current() {
 			s.busy = true
 			s.leaveCard(false)
+			s.leaveSceneCard(false)
 			s.busy = false
 		}
 		user32.NewProc("EndDialog").Call(hwnd, 0)
@@ -510,7 +553,10 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			n := s.send(prefsNav, 0x188, 0, 0)
 			if n >= 0 && n < len(settingsPages) {
 				s.leaveCard(false)
-				s.general = generalNone
+				s.leaveSceneCard(false)
+				s.general, s.genShown = generalNone, generalNone
+				s.gs.drag = false
+				user32.NewProc("KillTimer").Call(s.ctrl(prefsRows), generalScrollTimer)
 				if settingsPage(n) != settingsLines {
 					s.restoreLineSearch()
 				}
@@ -554,12 +600,12 @@ func settingsProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			}
 		} else if notification == 1 {
 			s.buttons()
-			if s.linesShown() {
+			if s.linesShown() || s.scenesShown() {
 				user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 0)
 			}
 		} else if notification == 2 {
-			// On 线路 a single click already expands a card.
-			if v, ok := s.selectedLineCard(); !ok || !v.expandable {
+			// On 线路 and 场景 a single click already expands a card.
+			if v, ok := s.selectedLineCard(); !s.scenesShown() && (!ok || !v.expandable) {
 				s.run(formSave)
 			}
 		}
@@ -657,16 +703,15 @@ func (s *settingsDialog) run(id uintptr) {
 		if previewOnly() || !tray.canStart() || tray.previewLocked {
 			return
 		}
-		locked := tray.catalog.remoteEditor
-		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从文件更新当前配置…", disabled: locked}, {}, {title: "移除当前本地配置…", disabled: locked}, {title: "配置库与连接…"}}) {
+		// The Mac ⋯ menu: per-configuration actions live in 修改配置.
+		busy := restoreAllowed(tray.trayView, tray.homeSession || recState().desired) != nil
+		switch pickForWindow(s.hwnd, []menuItem{{title: "从文件导入…"}, {title: "从链接订阅…", disabled: subs.running}, {}, {title: "恢复默认配置…", disabled: busy}}) {
 		case 0:
 			importLocal(false)
 		case 1:
-			importLocal(true)
+			addSubscription()
 		case 3:
-			removeCurrentSource()
-		case 4:
-			setupTray()
+			restoreDefaultConfig()
 		}
 	case prefsAutomatic:
 		if tray.canStart() {
@@ -702,11 +747,11 @@ func (s *settingsDialog) run(id uintptr) {
 		}
 	case prefsQuick:
 		if sel, ok := s.selection(); ok {
-			current := func() bool { return s.current() && tray.canStart() }
+			current := func() bool { return s.current() && tray.canEdit() }
 			tray.catalog.reviewSettingsQuick(sel.page, sel.row, current, func(body string) bool { return message("确认配置变更", body, 0x134) }, changeOnce)
 		}
 	case prefsAdd:
-		if !tray.canStart() {
+		if !tray.canEdit() {
 			return
 		}
 		switch s.page {
@@ -717,12 +762,19 @@ func (s *settingsDialog) run(id uintptr) {
 		case settingsRules:
 			manualForm(catalogEdit{op: "manualRule", enabled: true}, 0)
 		case settingsScenes:
-			showSceneForm(sceneRow{})
+			s.addSceneCard()
 		}
 	case formSave, prefsRelated:
 		if v, ok := s.selectedLineCard(); ok && id == formSave && v.expandable {
 			if sel, ok := s.selection(); ok {
 				s.toggleCard(sel.row.id)
+			}
+			return
+		}
+		// A scene opens as a card in place, never in a dialog.
+		if id == formSave && s.scenesShown() {
+			if sel, ok := s.selection(); ok {
+				s.toggleSceneCard(sel.row.id)
 			}
 			return
 		}
@@ -800,6 +852,9 @@ func (s *settingsDialog) actionIDs() []uintptr {
 		if s.visit != nil {
 			ids = append(ids, prefsLocateVPN)
 		}
+		ids = append(ids, prefsLatencyOne, prefsLatencyList)
+	case settingsGroups:
+		ids = append(ids, prefsLatencyOne, prefsLatencyList)
 	case settingsScenes:
 		ids = append(ids, prefsQuick, prefsSceneCheck, prefsSceneLogin, prefsLocateVPN)
 		if s.search.line.id != "" {
@@ -824,11 +879,113 @@ func (s *settingsDialog) actionMenu() {
 		return
 	}
 	switch id := ids[n]; id {
+	case prefsLatencyList:
+		s.testCurrentList()
+	case prefsLatencyOne:
+		if sel, ok := s.selection(); ok {
+			toggleLatency(s.latencyKey(true), []memberChoice{sel.row})
+		}
 	case prefsFindScenes:
 		s.findLineScenes()
 	case prefsLocateVPN:
 		s.locateSceneVPN()
 	default:
 		s.run(id)
+	}
+}
+
+// latencyKey identifies a settings test. The list control ignores the search
+// text; the row control follows the selected row.
+func (s *settingsDialog) latencyKey(row bool) latencyControl {
+	key := latencyControl{group: fmt.Sprint("settings-", s.page), filtered: !row}
+	if row {
+		key.line = s.selected[s.page]
+	}
+	return key
+}
+
+func (s *settingsDialog) latencyButtons(row memberChoice, ok bool) {
+	s.placeLatencyButton()
+	if s.page != settingsLines && s.page != settingsGroups {
+		return
+	}
+	single := "测速所选线路"
+	if s.page == settingsGroups {
+		single = "整组测速"
+	}
+	// The Mac LineLatencyBatchButton: the count of testable lines, or 停止本次.
+	if d, t, running := latencyRunning(s.latencyKey(false)); running {
+		s.label(prefsLatencyList, tr(fmt.Sprintf("停止本次（%d）", t-d), fmt.Sprintf("Stop This Run (%d)", t-d)))
+		s.enable(prefsLatencyList, true)
+	} else {
+		n := s.testableCount()
+		s.label(prefsLatencyList, tr(fmt.Sprintf("测当前列表（%d）", n), fmt.Sprintf("Test Current List (%d)", n)))
+		s.enable(prefsLatencyList, n > 0)
+	}
+	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsLatencyList), 0, 0)
+	if d, t, running := latencyRunning(s.latencyKey(true)); ok && running {
+		single = latencyProgress(d, t)
+	}
+	s.label(prefsLatencyOne, single)
+	s.enable(prefsLatencyOne, ok && row.id != "")
+}
+
+// testableCount counts the listed lines a test can reach now: standalone
+// candidates, plus lines only the running connection can test.
+func (s *settingsDialog) testableCount() int {
+	n := len(tray.catalog.latencyScope(s.rows).targets)
+	for _, row := range s.rows {
+		if tray.catalog.line(row.id).standalone {
+			continue
+		}
+		if _, ok := engineTestable(row.id); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// testCurrentList starts or stops the list test, like the Mac button.
+func (s *settingsDialog) testCurrentList() {
+	key := s.latencyKey(false)
+	if _, _, running := latencyRunning(key); running {
+		toggleLatency(key, s.rows)
+		return
+	}
+	engine := testThroughEngine(s.rows)
+	if len(tray.catalog.latencyScope(s.rows).targets) > 0 || engine == 0 {
+		toggleLatency(key, s.rows)
+	}
+}
+
+// placeLatencyButton puts 测当前列表 at the right end of the search row on
+// 线路 and 线路组 and shortens the search box to make room.
+func (s *settingsDialog) placeLatencyButton() {
+	button := s.ctrl(prefsLatencyList)
+	show := s.general == generalNone && (s.page == settingsLines || s.page == settingsGroups)
+	search := paintRect{136, 38, 136 + 310, 38 + 11}
+	clearBox := paintRect{447, 37, 447 + 15, 37 + 13}
+	mapDialog := user32.NewProc("MapDialogRect")
+	mapDialog.Call(s.hwnd, uintptr(unsafe.Pointer(&search)))
+	mapDialog.Call(s.hwnd, uintptr(unsafe.Pointer(&clearBox)))
+	var list paintRect
+	if !user32Rect(s.ctrl(prefsRows), s.hwnd, &list) {
+		return
+	}
+	shift := int32(0)
+	if show {
+		u := s.scale()
+		w := int32(150*u + .5)
+		pad := (search.bottom - search.top) * 3 / 10
+		user32.NewProc("SetWindowPos").Call(button, 0, uintptr(list.right-w), uintptr(search.top-pad), uintptr(w), uintptr(search.bottom-search.top+2*pad), 0x54)
+		shift = w + int32(8*u+.5)
+	} else {
+		user32.NewProc("ShowWindow").Call(button, 0)
+	}
+	user32.NewProc("SetWindowPos").Call(s.ctrl(prefsSearch), 0, uintptr(search.left), uintptr(search.top), uintptr(search.right-search.left-shift), uintptr(search.bottom-search.top), 0x14)
+	user32.NewProc("SetWindowPos").Call(s.ctrl(prefsClear), 0, uintptr(clearBox.left-shift), uintptr(clearBox.top), 0, 0, 0x15)
+	if shift != s.searchShift {
+		s.searchShift = shift
+		user32.NewProc("InvalidateRect").Call(s.hwnd, 0, 1)
 	}
 }

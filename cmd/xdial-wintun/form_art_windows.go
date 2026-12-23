@@ -54,7 +54,7 @@ func paintFormBackground(hwnd, dc uintptr) uintptr {
 		if focus == ctrl && !f.ReadOnly {
 			edge = settingsAccent
 		}
-		panelRect(dc, paintRect{r.left - gap*3/2, r.top - gap, r.right + gap*3/2, r.bottom + gap}, panelPaper, 0xffffff, rgb(edge), float64(gap), 1)
+		panelRect(dc, paintRect{r.left - gap*3/2, r.top - gap, r.right + gap*3/2, r.bottom + gap}, panelPaper, panelCard, rgb(edge), float64(gap), 1)
 	}
 	return 1
 }
@@ -70,7 +70,8 @@ func paintSwitch(dc uintptr, r paintRect, on bool) {
 	if on {
 		x = r.right - h
 	}
-	roundedAccountBox(dc, paintRect{x + pad, r.top + pad, x + h - pad, r.bottom - pad}, 0xffffff, 0xffffff, h)
+	knob := colorRef(knobColor(on))
+	roundedAccountBox(dc, paintRect{x + pad, r.top + pad, x + h - pad, r.bottom - pad}, knob, knob, h)
 }
 func paintFormButton(ptr uintptr) uintptr {
 	if ptr == 0 {
@@ -97,12 +98,12 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		return 1
 	}
 	paper := rgb(bg)
-	fill, ink, edge := uint32(0xffffff), uint32(panelInk), uint32(panelEdge)
+	fill, ink, edge := panelCard, panelInk, panelEdge
 	if flat || it.id == prefsClear || it.id == loginReveal || it.id == accountForget {
 		fill, edge = paper, paper
 	}
 	if primary {
-		fill, ink, edge = panelAccent, 0xffffff, panelAccent
+		fill, ink, edge = panelAccent, panelOnAccent, panelAccent
 	}
 	if it.state&1 != 0 {
 		fill = blend(fill, panelHeaderEnd, .14)
@@ -112,20 +113,20 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		fill, edge = panelRailSelection, panelRailSelection
 	}
 	if it.state&4 != 0 {
-		fill, ink, edge = paper, 0x85969d, paper
+		fill, ink, edge = paper, panelDisabled, paper
 	}
 	border := 1.
 	if it.keyboardFocus() {
 		edge = panelAccent
 		border = 2
 		if primary {
-			edge = panelHeaderEnd
+			edge = panelAccentFocus
 		}
 	}
 	u := float64(h) / 34
 	tile := panelTile(int(r.right-r.left), int(h), paper)
 	if primary && it.state&5 == 0 {
-		tile.panelRows(7*u, border, edge, func(t float64) uint32 { return blend(panelAccent, panelHeaderStart, t) })
+		tile.panelRows(7*u, border, edge, func(t float64) uint32 { return blend(panelAccent, panelAccentShade, t) })
 	} else {
 		tile.panelBox(7*u, border, fill, edge)
 	}
@@ -151,7 +152,7 @@ func (it settingsDrawItem) button(bg uintptr, primary, flat bool) uintptr {
 		label = ""
 	case prefsStartup, prefsAppearance, prefsSystem, prefsAbout:
 		icon := map[uint32]prefsSymbol{prefsStartup: symbolPower, prefsAppearance: symbolAppearance, prefsSystem: symbolShield, prefsAbout: symbolInfo}[it.id]
-		tint := uint32(panelMuted)
+		tint := panelMuted
 		if it.state&4 != 0 {
 			tint = ink
 		}
@@ -199,7 +200,7 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	// Reference data 1: the combo sits on a white 线路 card.
 	bg, paper := settingsCanvas, uint32(panelPaper)
 	if data == 1 {
-		bg, paper = 0xffffff, 0xffffff
+		bg, paper = settingsCard, panelCard
 	}
 	settingsFill(dc, r, bg)
 	focus, _, _ := user32.NewProc("GetFocus").Call()
@@ -210,7 +211,7 @@ func formChoiceProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	if enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(h); enabled == 0 {
 		ink = settingsMuted
 	}
-	panelRect(dc, r, paper, 0xffffff, rgb(edge), float64(height)/5, 1)
+	panelRect(dc, r, paper, panelCard, rgb(edge), float64(height)/5, 1)
 	font, _, _ := user32.NewProc("SendMessageW").Call(h, 0x31, 0, 0)
 	if font != 0 {
 		old, _, _ := gdi.NewProc("SelectObject").Call(dc, font)

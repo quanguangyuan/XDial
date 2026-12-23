@@ -41,6 +41,15 @@ func trayLabels() (string, string) {
 		if tray.phase == trayStarting {
 			return "连接中", "正在建立 VPN 隧道"
 		}
+		if tray.phase == trayOnline && lineAlert != "" {
+			// The band under the dial names the lines, as on the Mac.
+			_, elapsed := tray.labels(time.Now())
+			return "已连接 · 线路异常", elapsed
+		}
+		if livePending() {
+			_, elapsed := tray.labels(time.Now())
+			return "已连接 · 修改待应用", livePendingHint + " · " + elapsed
+		}
 		return tray.labels(time.Now())
 	}
 	if previewOnly() {
@@ -83,6 +92,7 @@ func trayNotification() notifyIcon {
 	if online {
 		n.Icon = windows.Handle(tray.onlineIcon)
 	}
+	status = uiText(status)
 	text := "XDial " + panelVersion() + " · " + status
 	if online && !loadStartup().HideTraffic {
 		down, up := tray.traffic.rates(time.Now())
@@ -299,7 +309,7 @@ func quitMenu() {
 		return
 	}
 	defer user32.NewProc("DestroyMenu").Call(menu)
-	user32.NewProc("AppendMenuW").Call(menu, 0, 5, uintptr(unsafe.Pointer(wide("退出 XDial"))))
+	user32.NewProc("AppendMenuW").Call(menu, 0, 5, uintptr(unsafe.Pointer(wide(uiText("退出 XDial")))))
 	var pt point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
 	user32.NewProc("SetForegroundWindow").Call(tray.hwnd)
@@ -321,7 +331,7 @@ func trayMenu() {
 	}
 	defer user32.NewProc("DestroyMenu").Call(menu)
 	add := func(n uintptr, label string) {
-		user32.NewProc("AppendMenuW").Call(menu, 0, n, uintptr(unsafe.Pointer(wide(label))))
+		user32.NewProc("AppendMenuW").Call(menu, 0, n, uintptr(unsafe.Pointer(wide(uiText(label)))))
 	}
 	add(1, "打开 XDial")
 	if previewOnly() {
@@ -337,6 +347,9 @@ func trayMenu() {
 		}
 	} else if tray.phase == trayOnline {
 		add(3, "断开")
+		if livePending() {
+			add(25, "应用修改并重连")
+		}
 	} else if tray.phase == trayStarting {
 		add(3, "取消连接")
 	}
@@ -348,6 +361,9 @@ func trayMenu() {
 	add(17, "连接诊断…　F11")
 	if !previewOnly() {
 		add(18, "流量统计…")
+	}
+	if tray.homeSession && tray.phase == trayOnline {
+		add(26, "连接详情…")
 	}
 	add(10, "当前场景详情")
 	add(4, "刷新状态")
@@ -368,6 +384,8 @@ func trayMenu() {
 		showTraffic()
 	case 17:
 		showDiagnostics()
+	case 26:
+		showConnectionDetails()
 	case 10:
 		message("当前场景", tray.catalog.description(), 0x40)
 	case 6:
@@ -385,6 +403,8 @@ func trayMenu() {
 	case 24:
 		stopTray()
 		refreshTray()
+	case 25:
+		applyLiveEdits()
 	case 4:
 		pollTray()
 		reloadCatalog()
@@ -405,6 +425,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		return 0
 	case 0x14:
 		return 1
+	case 0x1a: // WM_SETTINGCHANGE: the Windows app mode can change at any time.
+		themeSettingChanged(l)
+		return 0
 	case 0x218: // WM_POWERBROADCAST: automatic or user-initiated resume.
 		if w == 18 || w == 7 {
 			recoveryResume()
@@ -427,9 +450,12 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		}
 		pollTray()
+		pollLatency()
+		pollSubscriptions()
 		pollWifi()
 		pollRecovery()
 		watchNetwork()
+		pollUpdates()
 		return 0
 	case 0x10:
 		hideTray()
@@ -564,6 +590,9 @@ func trayProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return visible()
 		})
 	case trayMessage:
+		if l == 0x405 && loginWindow == nil && updateBalloonClicked() { // NIN_BALLOONUSERCLICK
+			return 0
+		}
 		if loginWindow != nil {
 			switch l {
 			case 0x202:
@@ -608,9 +637,10 @@ func runTray(o trayOptions, selfCheck bool) error {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	defer startUITheme()()
 	// Self-check never enters the message loop or registers a tray icon.
 	// Keep its hidden window independent of an existing interactive instance.
-	mutex := "Local\\XDialWintunTray-v1"
+	mutex := trayMutexName
 	if selfCheck {
 		mutex += "-self-check"
 	}
@@ -649,6 +679,18 @@ func runTray(o trayOptions, selfCheck bool) error {
 	}
 	if e != nil {
 		return errLibrary
+	}
+	if v, ok := runningVersion(); ok && employeeProfile != "" && installedHome() && !previewOnly() && !selfCheck {
+		if root, err := editionDir(); err == nil {
+			go func() {
+				for attempt := 0; attempt < 5; attempt++ {
+					if !cleanUpdateCache(root, v.build) {
+						return
+					}
+					time.Sleep(time.Second)
+				}
+			}()
+		}
 	}
 	tray.dpi = 96
 	tray.restart, _, _ = user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))

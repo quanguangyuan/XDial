@@ -132,10 +132,14 @@ func dialBackdrop(x, y float64, m dialMotion) uint32 {
 	d := (x-264)*(x-264) + (y-129)*(y-129)
 	return blend(base, blend(0xa2b3bc, 0x91ad98, t), glow*math.Exp(-d/4300))
 }
-func (s *surface) rotary(m dialMotion) {
+
+// rotary draws the dial. tint is the lit color: heroSuccess when connected,
+// heroWarning or heroDanger while in-use lines keep failing, like the Mac
+// DialControl connectedTint.
+func (s *surface) rotary(m dialMotion, tint uint32) {
 	t := m.light * m.light * (3 - 2*m.light)
 	const white = 0xffffff
-	const success = 0x91ad98
+	success := tint
 	const accent = 0xa2b3bc
 	ring := blend(0x657780, success, t)
 	// Evaluate coverage against the circle rather than a polygon. Fade the
@@ -153,8 +157,8 @@ func (s *surface) rotary(m dialMotion) {
 		}
 		return blend(ring, accent, min(offset/86, (96-offset)/10))
 	})
-	disc := blend(0x41555f, 0x86a590, t)
-	s.circle(264, 129, 55, blend(0x71828a, 0xb6cbbd, t))
+	disc := blend(0x41555f, blend(tint, 0, .075), t)
+	s.circle(264, 129, 55, blend(0x71828a, blend(tint, white, .3), t))
 	s.round(210, 75, 108, 108, 54, func(x, y float64) uint32 { return blend(disc, white, .095*(1-(y-75)/108)) })
 	for i := 0; i < 6; i++ {
 		x, y := holePoint(i, m.angle)

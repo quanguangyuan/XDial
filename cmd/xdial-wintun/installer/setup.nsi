@@ -4,7 +4,11 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 CRCCheck force
 !include "MUI2.nsh"
+; Relative to this script: makensis runs in its directory. The Mac app icon, also embedded in the tray executable as resource 1.
+!define MUI_ICON "xdial.ico"
+!define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 !ifdef EDITION
 !define APP "XDial ${EDITION} ${REV}"
 !else
@@ -30,6 +34,7 @@ ShowInstDetails show
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchTray
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -89,6 +94,11 @@ Section "主程序和开始菜单入口（必选）" Main
  WriteRegStr HKCU "${KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
  WriteRegDWORD HKCU "${KEY}" "NoModify" 1
  WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+ WriteRegStr HKCU "${KEY}" "Publisher" "X.D. Network Inc."
+ IfErrors rollback
+ ; GetSize clears the error flag, so check before and after.
+ ${GetSize} "$INSTDIR" "/M=*.exe /S=0K /G=0" $R0 $R1 $R2
+ WriteRegDWORD HKCU "${KEY}" "EstimatedSize" $R0
  IfErrors rollback
  Goto done
  collision:
@@ -122,13 +132,36 @@ SectionEnd
  !insertmacro MUI_DESCRIPTION_TEXT ${Desktop} "在当前用户桌面添加带版本号的启动图标。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
-Section "Uninstall"
+; Off by default, and silent uninstalls keep the data. The main section
+; below reads its state.
+Section /o "un.删除所有数据（配置和已保存的账号）" SecData
+SectionEnd
+
+Section "-Uninstall"
  SetShellVarContext current
  ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
  ${If} $0 != $INSTDIR
   MessageBox MB_ICONSTOP "安装位置不匹配，已停止卸载。" /SD IDOK
   SetErrorLevel 1
   Abort
+ ${EndIf}
+ ; Delete the data while the program is still present. 46: a tray is
+ ; running and nothing changed. 45: the data stays or is partly deleted.
+ StrCpy $2 0
+ SectionGetFlags ${SecData} $1
+ IntOp $1 $1 & ${SF_SELECTED}
+ ${If} $1 != 0
+  ClearErrors
+  ExecWait '"$INSTDIR\${GUI}" -remove-user-data' $0
+  ${If} ${Errors}
+   StrCpy $2 1
+  ${ElseIf} $0 == 46
+   MessageBox MB_ICONSTOP "XDial 托盘仍在运行，未做任何更改。请先从托盘菜单退出，再卸载。" /SD IDOK
+   SetErrorLevel 1
+   Abort
+  ${ElseIf} $0 != 0
+   StrCpy $2 1
+  ${EndIf}
  ${EndIf}
  ClearErrors
  Delete "$INSTDIR\${GUI}"
@@ -145,4 +178,11 @@ Section "Uninstall"
  DeleteRegKey HKCU "${KEY}"
  Delete "$INSTDIR\Uninstall.exe"
  RMDir "$INSTDIR"
+ ${If} $2 != 0
+  MessageBox MB_ICONEXCLAMATION "程序已卸载，但配置和账号未能全部删除。可在 %LOCALAPPDATA%\XDial-Wintun 中手动删除此版别的文件夹。" /SD IDOK
+ ${EndIf}
 SectionEnd
+
+!insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
+ !insertmacro MUI_DESCRIPTION_TEXT ${SecData} "删除当前 Windows 用户在本机保存的此版别配置库、启动设置和加密账号。同版别的其他已安装版本和便携版共用这些数据。不勾选则保留。"
+!insertmacro MUI_UNFUNCTION_DESCRIPTION_END

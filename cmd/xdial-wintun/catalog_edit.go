@@ -40,6 +40,9 @@ type catalogEdit struct {
 	previousLineID               string
 	index, toIndex               int
 	toMember                     string
+	// iconSet writes icon (a Mac catalog key, "" for automatic) on op "scene".
+	iconSet bool
+	icon    string
 }
 
 // validVPNServer accepts ASCII hostnames and canonical dotted IPv4 only.
@@ -395,6 +398,17 @@ func editScene(draft editObject, p *config.Profile, edit catalogEdit) error {
 		}
 		if changeLine {
 			scenes[i]["default_line_id"] = editJSON(edit.lineID)
+		}
+		// The same "icon" field as the Mac library. Automatic removes it.
+		if edit.iconSet {
+			if !validSceneIconKey(edit.icon) {
+				return errChanged
+			}
+			if edit.icon == "" {
+				delete(scenes[i], "icon")
+			} else {
+				scenes[i]["icon"] = editJSON(edit.icon)
+			}
 		}
 	}
 	draft["scenarios"] = editJSON(scenes)

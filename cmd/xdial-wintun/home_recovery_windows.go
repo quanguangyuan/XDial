@@ -131,6 +131,9 @@ func launchWaiting() bool {
 }
 
 func pollRecovery() {
+	if pollLiveRedial() {
+		return
+	}
 	if !recoveryEnabled() || tray.homeSession || tray.menu || tray.quitting || loginWindow != nil || settingsWindow != nil || formDraft != nil {
 		return
 	}
@@ -202,7 +205,8 @@ func recoveryLabels() (string, string, bool) {
 	case rec.launch:
 		return "未连接", "正在判断所在网络，稍后自动连接", true
 	case st.phase == "backoff":
-		return "重连中", fmt.Sprintf("连接中断，%d 秒后重试", (st.wait+999)/1000), true
+		wait := (st.wait + 999) / 1000
+		return "重连中", tr(fmt.Sprintf("连接中断，%d 秒后重试", wait), fmt.Sprintf("Connection lost; retrying in %d s", wait)), true
 	case st.phase == "waiting_network" && underlayID() == "":
 		return "重连中", "等待网络恢复", true
 	case st.phase == "waiting_network":

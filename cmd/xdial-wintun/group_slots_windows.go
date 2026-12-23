@@ -5,7 +5,7 @@ import "fmt"
 func changeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	if !current() {
 		return
@@ -40,7 +40,7 @@ func changeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, se
 func removeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir := tray.phase, tray.options.dir
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && tray.catalog.revision == c.revision
 	}
 	if !current() {
 		return
@@ -56,7 +56,7 @@ func removeGroupSlots(c catalog, old memberChoice, menu func([]menuItem) int, se
 func fixGroupSlots(c catalog, target memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
 	}
 	if !current() || !c.line(target.id).canStartScene() {
 		return
@@ -81,7 +81,7 @@ func fixGroupSlots(c catalog, target memberChoice, menu func([]menuItem) int, se
 func restoreAutomaticGroups(c catalog, rows []memberChoice, menu func([]menuItem) int, search func(string) string, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
 	}
 	if !current() {
 		return

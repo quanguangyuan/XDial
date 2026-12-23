@@ -245,14 +245,9 @@ func openAdapter(ctx context.Context, s *session.ConnSession, gateway netip.Addr
 	return openWithBroker(ctx, s, gateway, scope, internet, alias, check, packet, nil, 0)
 }
 func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.Addr, scope []netip.Prefix, internet bool, alias string, check func(*systemAdapter) error, packet string, pipe net.Conn, luid winipcfg.LUID) loginResult {
-	failed := loginResult{status: "无法确认本机网络状态，已停止接入。"}
-	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	existing, err := ipv4Routes()
 	if err != nil {
-		return failed
-	}
-	var existing []netip.Prefix
-	for _, row := range rows {
-		existing = append(existing, row.DestinationPrefix.Prefix())
+		return loginResult{status: adapterUnknown}
 	}
 	p, err := planDial(s, gateway, existing, scope, internet)
 	if err != nil {
@@ -262,9 +257,85 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 		return loginResult{status: err.Error()}
 	}
 	if ctx.Err() != nil {
-		return failed
+		return loginResult{status: adapterUnknown}
 	}
 	p.v6 = packet != "" && internet
+	return openPlanned(ctx, p, adapterLaunch{
+		alias: alias, check: check, packet: packet, pipe: pipe, luid: luid,
+		closed: s.CloseChan,
+		facts:  newFacts(s, gateway, scope, internet, p),
+		start: func(ctx context.Context, name string, a *systemAdapter) (func() error, error) {
+			return startPacket(ctx, packet, s, gateway, name, a)
+		},
+		forward: func(ctx context.Context, cancel context.CancelCauseFunc, a *systemAdapter) *webSession {
+			return forwardSystem(ctx, a.plan, s, a.dev, func() error { cancel(nil); return a.close() })
+		},
+	})
+}
+
+// openProxy opens the packet engine for a scene without AnyConnect. There is
+// no session to watch and no credential; the servers were resolved before
+// this call and are the plan's only exclusions besides the host's routes.
+func openProxy(ctx context.Context, packet string, pins proxyPins, alias string, check func(*systemAdapter) error, pipe net.Conn, luid winipcfg.LUID) loginResult {
+	if packet == "" {
+		return loginResult{status: adapterUnknown}
+	}
+	existing, err := ipv4Routes()
+	if err != nil {
+		return loginResult{status: adapterUnknown}
+	}
+	p, err := planProxy(pins.servers, existing)
+	if err != nil {
+		return loginResult{status: err.Error()}
+	}
+	if ctx.Err() != nil {
+		return loginResult{status: adapterUnknown}
+	}
+	p.v6 = true
+	return openPlanned(ctx, p, adapterLaunch{
+		alias: alias, check: check, packet: packet, pipe: pipe, luid: luid,
+		facts: newProxyFacts(p),
+		start: func(ctx context.Context, name string, a *systemAdapter) (func() error, error) {
+			return startProxyPacket(ctx, packet, pins, name, a)
+		},
+	})
+}
+
+const adapterUnknown = "无法确认本机网络状态，已停止接入。"
+
+func ipv4Routes() ([]netip.Prefix, error) {
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		return nil, err
+	}
+	existing := make([]netip.Prefix, 0, len(rows))
+	for _, row := range rows {
+		existing = append(existing, row.DestinationPrefix.Prefix())
+	}
+	return existing, nil
+}
+
+// adapterLaunch is what differs between an AnyConnect and a proxy-only
+// dial. closed is nil without a VPN session; forward is nil when the packet
+// engine always runs.
+type adapterLaunch struct {
+	alias   string
+	check   func(*systemAdapter) error
+	packet  string
+	pipe    net.Conn
+	luid    winipcfg.LUID
+	closed  <-chan struct{}
+	facts   leaseFacts
+	start   func(context.Context, string, *systemAdapter) (func() error, error)
+	forward func(context.Context, context.CancelCauseFunc, *systemAdapter) *webSession
+}
+
+func openPlanned(ctx context.Context, p systemPlan, l adapterLaunch) loginResult {
+	failed := loginResult{status: adapterUnknown}
+	alias, check, packet, pipe, luid := l.alias, l.check, l.packet, l.pipe, l.luid
+	if packet == "" && l.forward == nil {
+		return failed
+	}
 	name := alias
 	if name == "" {
 		name = "XDial-" + rand.Text()[:18]
@@ -283,7 +354,7 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 		}
 	}
 	select {
-	case <-s.CloseChan:
+	case <-l.closed:
 		return failed
 	default:
 	}
@@ -312,19 +383,19 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 	go func() {
 		select {
 		case <-ctx.Done():
-		case <-s.CloseChan:
+		case <-l.closed:
 			cancel(errSystemPeer)
 		}
 	}()
 	var stop func() error
 	if packet != "" {
-		stop, err = startPacket(ctx, packet, s, gateway, name, a)
+		stop, err = l.start(ctx, name, a)
 	}
 	configure := func() bool {
 		if lease == nil {
 			return a.configure(ctx)
 		}
-		if lease.activate(newFacts(s, gateway, scope, internet, p)) != nil {
+		if lease.activate(l.facts) != nil {
 			return false
 		}
 		// IPv6 is best effort in the service. Watch it only once observed.
@@ -349,7 +420,7 @@ func openWithBroker(ctx context.Context, s *session.ConnSession, gateway netip.A
 	if packet != "" {
 		w = watchPacket(ctx, cancel, a, stop)
 	} else {
-		w = forwardSystem(ctx, p, s, a.dev, func() error { cancel(nil); return a.close() })
+		w = l.forward(ctx, cancel, a)
 	}
 	go func() {
 		timer := time.NewTicker(3 * time.Second)

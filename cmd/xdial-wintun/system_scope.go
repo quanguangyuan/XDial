@@ -17,7 +17,11 @@ import (
 const maxScenePrefixes = 512
 
 var errSceneLimit = errors.New("场景网段过多，请简化 IPv4 规则后再连接。")
-var errSceneUnsupported = errors.New("请在 F6 绑定手动 IPv4 网段，仅使用当前 VPN 和直连。暂不支持域名、应用、订阅或多线路。")
+
+// errSceneUnsupported belongs to the legacy single-target mode only; the
+// standard packet path reports errPacketScene instead.
+var errSceneUnsupported = errors.New("单目标模式只支持在 F6 绑定的手动 IPv4 网段，以及当前 VPN 和直连。域名、应用、订阅和多线路请用标准连接。")
+var errLineNotEditable = errors.New("这条线路含 Windows 版无法编辑的选项（原生高级配置、跳过证书验证或不支持的加密方法），请在 Mac 上修改。")
 var errSceneEmpty = errors.New("所选场景没有分配给此 VPN 的私网 IPv4 网段。")
 
 func (sel systemSelection) sceneScope(c catalog, lib string) ([]netip.Prefix, error) {

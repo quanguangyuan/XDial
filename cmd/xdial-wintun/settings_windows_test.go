@@ -59,6 +59,7 @@ func TestSettingsHiddenWindows(t *testing.T) {
 	}
 	checkGeneralPages(t, s)
 	checkLineCards(t, s)
+	checkSceneCards(t, s)
 	s.page = settingsLines
 	s.refresh()
 	s.label(prefsSearch, "Free VPN")
@@ -168,6 +169,72 @@ func checkLineCards(t *testing.T, s *settingsDialog) {
 		t.Fatal("draft discarded", count())
 	}
 	s.lc.detailOK = false
+}
+
+// A 场景 card expands in place into one list item per row, hosts the name
+// and 添加 SSID fields only while open, and saves each edit at once.
+func checkSceneCards(t *testing.T, s *settingsDialog) {
+	t.Helper()
+	lib := routeFixture(t)
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample, catalog := tray.sample, tray.catalog
+	defer func() { tray.sample, tray.catalog, s.sc.expanded = sample, catalog, "" }()
+	tray.sample, tray.catalog = lib, c
+	s.page = settingsScenes
+	s.refresh()
+	count := func() int { return s.send(prefsRows, 0x18b, 0, 0) }
+	base := count()
+	if base != len(s.rows) || s.sc.hwnds[0] != 0 || !s.sc.matchOK || len(s.sc.heads) != base {
+		t.Fatal("collapsed scene cards", base, len(s.rows))
+	}
+	if title, _ := formText(s.ctrl(formSave)); title != "展开" {
+		t.Fatal("primary action", title)
+	}
+	// Scene B has one Wi-Fi name and one binding.
+	s.run(formSave) // the selected row is the current scene A
+	if s.sc.expanded != "a" {
+		t.Fatal("打开 did not expand the card in place")
+	}
+	s.toggleSceneCard("b")
+	s.refresh()
+	expanded := base - 1 + len(sceneItems(1, 0, 1, 1))
+	if s.sc.expanded != "b" || count() != expanded || s.sc.hwnds[0] == 0 || s.sc.hwnds[1] == 0 {
+		t.Fatal("expanded scene card", count(), expanded)
+	}
+	if name, _ := formText(s.sc.hwnds[0]); name != "B" {
+		t.Fatal("name field", name)
+	}
+	user32.NewProc("SetWindowTextW").Call(s.sc.hwnds[0], uintptr(unsafe.Pointer(wide("Office"))))
+	if !s.commitSceneName() || tray.catalog.scene("b").name != "Office" || s.sc.expanded != "b" {
+		t.Fatal("rename")
+	}
+	s.addSceneSSID("Lab")
+	s.refresh()
+	if count() != expanded+1 || len(s.sc.match.ssids["b"]) != 2 {
+		t.Fatal("added Wi-Fi name", count())
+	}
+	s.addSceneSSID("Lab")
+	if s.sc.err != "" {
+		t.Fatal("a repeated name is a no-op", s.sc.err)
+	}
+	s.copySceneCard("b")
+	s.refresh()
+	if len(tray.catalog.scenes) != 3 || s.sc.expanded == "b" || tray.catalog.scene(s.sc.expanded).name != "Office 副本" {
+		t.Fatal("copy", s.sc.expanded)
+	}
+	s.toggleSceneCard(s.sc.expanded)
+	s.refresh()
+	if count() != base+1 || s.sc.hwnds[0] != 0 {
+		t.Fatal("collapsed again", count())
+	}
+	s.page = settingsLines
+	s.refresh()
+	if s.sc.items != nil || s.sc.shown {
+		t.Fatal("scene cards kept on another page")
+	}
 }
 
 // The four 通用 pages replace the list with their rows and hide the list

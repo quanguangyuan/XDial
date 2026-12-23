@@ -200,8 +200,7 @@ func formProc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		gdi.NewProc("SetBkMode").Call(w, 1)
 		id, _, _ := user32.NewProc("GetDlgCtrlID").Call(l)
 		if id >= formFirst && id < formFirst+uintptr(len(formDraft)) {
-			gdi.NewProc("SetTextColor").Call(w, settingsInk)
-			return settingsBrush(w, 0xffffff)
+			return editColors(w, settingsInk)
 		}
 		gdi.NewProc("SetTextColor").Call(w, settingsMuted)
 		return settingsBrush(w, settingsCanvas)
@@ -260,7 +259,7 @@ type dialogTemplate struct {
 
 func newDialogTemplate(title string, width, height uint16) *dialogTemplate {
 	d := &dialogTemplate{data: []uint16{0x08c0, 0x80c8, 0, 0, 0, 0, 0, width, height, 0, 0}}
-	d.text(title)
+	d.text(uiText(title))
 	d.data = append(d.data, 9)
 	d.text("Microsoft YaHei UI")
 	return d
@@ -279,6 +278,9 @@ func (d *dialogTemplate) item(class, id uint16, style uint32, x, y, w, h uint16,
 	}
 	style |= 0x50000000
 	d.data = append(d.data, uint16(style), uint16(style>>16), 0, 0, x, y, w, h, id, 0xffff, class)
+	if class == 0x80 || class == 0x82 { // fixed button and static captions; edits keep their data
+		caption = uiText(caption)
+	}
 	d.text(caption)
 	d.data = append(d.data, 0)
 	d.data[4]++

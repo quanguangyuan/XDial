@@ -1,5 +1,7 @@
 package main
 
+import "strconv"
+
 // The four 通用 pages follow the Mac settings window: 启动与连接,
 // 外观与语言, 系统与权限 and 关于与更新, in the same order and with the
 // same wording. Options that only exist on Apple platforms (iCloud sync,
@@ -37,7 +39,6 @@ const (
 	keyUninstall     generalKey = "uninstall"
 	keyVersion       generalKey = "version"
 	keyUpdates       generalKey = "updates"
-	socksDefaultPort            = "5181"
 )
 
 // Everything the pages show, gathered by the Windows host. No account,
@@ -51,7 +52,14 @@ type generalState struct {
 	wifiRead     bool // a Wi-Fi name has been read on this run
 	wifiChecking bool
 	version      string
-	edition      string
+	revision     string // seven hex digits, empty when unstamped
+
+	updates generalRow // the 关于与更新 update row; zero means manual updates
+	// The running home dial, for the SOCKS5 status line.
+	connected      bool
+	sessionSOCKS   int // the port the running session was reviewed with, 0 if none
+	socksListening bool
+	socksKnown     bool
 }
 
 // Launch and notification preferences live beside the protected library,
@@ -62,10 +70,16 @@ type startupPrefs struct {
 	NotifyScenario   bool `json:"notify_scenario,omitempty"`
 	NotifyNetwork    bool `json:"notify_network,omitempty"`
 	HideTraffic      bool `json:"hide_traffic,omitempty"` // the Mac default shows it
+	uiPrefs
+	// Local SOCKS5 sharing, off by default like the Mac. A zero or invalid
+	// port means the Mac default 5181. Both apply on the next connection.
+	SOCKSShare bool `json:"socks_share,omitempty"`
+	SOCKSPort  int  `json:"socks_port,omitempty"`
 }
 
 type generalRow struct {
 	key        generalKey
+	progress   *int // nil outside an active download
 	name       string
 	detail     string // footnote or status under the name
 	state      string // value shown at the right
@@ -77,7 +91,7 @@ type generalRow struct {
 
 func (r generalRow) summary() settingsSummary {
 	return settingsSummary{
-		name: r.name, detail: r.detail, state: r.state,
+		progress: r.progress, name: r.name, detail: r.detail, state: r.state,
 		active: r.on, canToggle: r.toggle,
 		plain: true, dim: r.disabled, action: r.act && !r.disabled, note: r.note,
 	}
@@ -86,7 +100,7 @@ func (r generalRow) summary() settingsSummary {
 func generalRows(page generalPage, st generalState) []generalRow {
 	switch page {
 	case generalStartup:
-		portable := "仅网卡服务版支持，便携版每次连接都需要授权"
+		portable := "安装 XDial 后可用，便携版每次连接都需要授权"
 		login := generalRow{key: keyLogin, name: "登录时启动", toggle: true, on: st.login && st.managed, disabled: !st.managed}
 		auto := generalRow{key: keyAutoConnect, name: "启动时自动连接", toggle: true, on: st.prefs.AutoConnect && st.managed, disabled: !st.managed,
 			detail: "下次启动时连接上次使用的场景。修改此选项不会立即连接。"}
@@ -98,21 +112,22 @@ func generalRows(page generalPage, st generalState) []generalRow {
 		network := generalRow{key: keyNotifyNetwork, name: "网络变化时通知", toggle: true, on: st.prefs.NotifyNetwork}
 		recovery := "意外断线后会尝试恢复连接；手动断开后不会自动恢复。"
 		if !st.managed {
-			recovery = "意外断线后不会自动恢复：便携版每次连接都需要授权。安装网卡服务版后可自动恢复。"
+			recovery = "意外断线后不会自动恢复：便携版每次连接都需要授权。安装 XDial 后可自动恢复。"
 		}
 		return []generalRow{
 			login, auto, drop, scene, network,
 			{key: keyIngress, name: "连接方式", state: "接管系统", detail: "系统流量按当前场景分流。", act: true},
-			{key: keySOCKSShare, name: "同时开放本机 SOCKS5", toggle: true, disabled: true, detail: "Windows 版暂未提供本机 SOCKS5"},
-			{key: keySOCKSPort, name: "SOCKS5 端口", state: socksDefaultPort, disabled: true, detail: "端口只接受本机连接，无需认证，支持 TCP 与 UDP。"},
+			{key: keySOCKSShare, name: "同时开放本机 SOCKS5", toggle: true, on: st.prefs.SOCKSShare, detail: socksShareStatus(st)},
+			{key: keySOCKSPort, name: "SOCKS5 端口", state: strconv.Itoa(st.prefs.socksPort()), act: true, detail: "端口只接受本机连接，无需认证，支持 TCP 与 UDP。"},
+			{note: true, name: "本机 SOCKS5 的开关和端口在下次连接时生效，当前连接保持原设置。"},
 			{note: true, name: recovery},
 		}
 	case generalAppearance:
 		traffic := generalRow{key: keyTraffic, name: "在任务栏显示网速", toggle: true, on: !st.prefs.HideTraffic,
 			detail: "连接后在任务栏图标的提示中显示经过 XDial 的下载和上传速率。"}
 		return []generalRow{
-			{key: keyAppearance, name: "外观", state: "浅色", disabled: true, detail: "Windows 版暂时只有浅色外观"},
-			{key: keyLanguage, name: "语言", state: "简体中文", disabled: true, detail: "配置名称和个人输入保持原样。Windows 版暂时只有简体中文。"},
+			{key: keyAppearance, name: "外观", state: appearanceLabel(st.prefs.Appearance), act: true},
+			{key: keyLanguage, name: "语言", state: currentUILanguage().displayName(), act: true, detail: "配置名称和个人输入保持原样。"},
 			traffic,
 		}
 	case generalSystem:
@@ -144,10 +159,15 @@ func generalRows(page generalPage, st generalState) []generalRow {
 			{key: keyUninstall, name: "卸载…", detail: "在 Windows「已安装的应用」中卸载 XDial", act: true},
 		}
 	case generalAbout:
-		return []generalRow{
-			{key: keyVersion, name: "XDial", state: st.version, detail: "Windows Wintun " + st.edition + " · 测试版"},
-			{key: keyUpdates, name: "手动更新", disabled: true, detail: "测试版不接收自动更新。安装新版前请先卸载当前网卡服务版，再运行新的安装器。"},
+		detail := tr("Windows · 测试版", "Windows · Beta")
+		if st.revision != "" {
+			detail += " · " + st.revision
 		}
+		up := st.updates
+		if up.key == "" {
+			up = updateRow(updateState{}, updateManual)
+		}
+		return []generalRow{{key: keyVersion, name: "XDial", state: st.version, detail: detail}, up}
 	}
 	return nil
 }

@@ -19,7 +19,7 @@ func TestRunningRevision(t *testing.T) {
 	}
 	for _, phase := range []trayPhase{trayIdle, trayStarting, trayOnline, trayStopping, trayFailed, trayUnverified} {
 		labels := (&surface{}).panel(phase, "", "", "", "", &trafficMeter{}, now)
-		if labels[1].label != "Wintun 实验版 · 123abcd" {
+		if labels[1].label != "测试版 · 123abcd" {
 			t.Fatal(phase, labels[1].label)
 		}
 	}
@@ -34,8 +34,34 @@ func TestRunningRevision(t *testing.T) {
 	}
 	for _, invalid := range []string{"", commit[:7], commit + "0", strings.ToUpper(commit), commit[:39] + "\n", commit[:38] + "/x"} {
 		buildRevision = invalid
-		if runningRevision() != "unknown" || !strings.Contains(panelVersion(), "未标版本") || !strings.HasPrefix(d.report(now), "XDial Wintun 实验版 · 未标版本\r\n") {
+		if runningRevision() != "unknown" || !strings.Contains(panelVersion(), "未标版本") || !strings.HasPrefix(d.report(now), "XDial · 未标版本\r\n") {
 			t.Fatal("untrusted build label displayed")
 		}
+	}
+}
+
+func TestAppVersion(t *testing.T) {
+	savedRev, savedName, savedBuild := buildRevision, buildVersion, buildNumber
+	defer func() { buildRevision, buildVersion, buildNumber = savedRev, savedName, savedBuild }()
+	buildRevision = "123abcd0123456789abcdef0123456789abcdef0"
+	buildVersion, buildNumber = "0.1.0", "1187"
+	v, ok := runningVersion()
+	if !ok || v.label() != "0.1.0 (1187)" || v.dotted() != "0.1.0.1187" || v.build != 1187 {
+		t.Fatal("stamped version", v, ok)
+	}
+	if panelVersion() != "0.1.0 (1187) · 123abcd" || settingsVersion() != "0.1.0 (1187)" ||
+		diagnosticVersion() != "XDial · 0.1.0 (1187) · "+buildRevision {
+		t.Fatal(panelVersion(), settingsVersion(), diagnosticVersion())
+	}
+	for _, bad := range [][2]string{{"0.1", "1"}, {"0.1.0.1", "1"}, {"0.01.0", "1"}, {"0.1.0", "0"}, {"0.1.0", "2100000001"},
+		{"0.1.0", "-1"}, {"0.1.x", "1"}, {"", ""}, {"0.1.0", "01"}, {"0.1.0", " 1"}} {
+		if _, ok := parseAppVersion(bad[0], bad[1]); ok {
+			t.Error("accepted", bad)
+		}
+	}
+	// A version without a trusted revision is not shown.
+	buildRevision = "x"
+	if _, ok := runningVersion(); ok || !strings.Contains(panelVersion(), "未标版本") {
+		t.Fatal("version without revision")
 	}
 }

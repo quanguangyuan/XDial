@@ -19,14 +19,16 @@ func automaticStatus() string {
 		return "自动 · 仅离线模拟"
 	case !tray.catalog.hasWifi && !tray.catalog.hasRegions:
 		return "自动 · 未设置匹配条件"
+	case wifi.status != "":
+		// The Mac scene card names why this scene was chosen, also while
+		// connected.
+		return wifi.status
 	case tray.phase != trayIdle:
 		return "自动 · 已暂停"
-	case wifi.status != "":
-		return wifi.status
 	case !wifi.armed:
 		return "重新开启自动以授权识别"
 	default:
-		return "正在识别当前网络"
+		return "正在判断所在网络…"
 	}
 }
 func automaticMenu() {

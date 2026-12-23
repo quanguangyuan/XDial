@@ -30,6 +30,7 @@ const (
 	partSwitch
 	partCopy
 	partTrash
+	partRetest
 )
 
 type lineDraftCard struct {
@@ -73,7 +74,7 @@ type lineCardsPage struct {
 }
 
 func draftKey(serial int) string { return "\x00draft" + strconv.Itoa(serial) }
-func lineEditable() bool         { return tray.canStart() && !tray.previewLocked }
+func lineEditable() bool         { return tray.canEdit() && !tray.previewLocked }
 func (s *settingsDialog) linesShown() bool {
 	return s.general == generalNone && s.page == settingsLines
 }
@@ -120,6 +121,12 @@ func (s *settingsDialog) selectedLineCard() (lineCard, bool) {
 
 // rowIndex maps a list index to the visible row of its card, or -1.
 func (s *settingsDialog) rowIndex(i int) int {
+	if s.scenesShown() && s.sc.items != nil {
+		if i < 0 || i >= len(s.sc.items) {
+			return -1
+		}
+		return s.sc.items[i].row
+	}
 	if !s.linesShown() || s.lc.items == nil {
 		return i
 	}
@@ -131,6 +138,9 @@ func (s *settingsDialog) rowIndex(i int) int {
 func (s *settingsDialog) itemCount() int {
 	if s.linesShown() && s.lc.items != nil {
 		return len(s.lc.items)
+	}
+	if s.scenesShown() && s.sc.items != nil {
+		return len(s.sc.items)
 	}
 	return len(s.cards)
 }
@@ -249,6 +259,18 @@ func (s *settingsDialog) buildLineCards(rows []memberChoice) {
 		if !ok {
 			continue
 		}
+		// The Mac row: 运行中, the exit address while connected, the
+		// latency and ↻.
+		if _, on := connectedLine(row.id); on {
+			v.running = true
+			if a := connectedAddress(row.id); a != "" {
+				v.info = a
+			}
+		}
+		v.latency = lineLatencyText(row.id)
+		v.latencyBad = latencyBad(v.latency)
+		_, viaEngine := engineTestable(row.id)
+		v.canRetest = tray.catalog.line(row.id).standalone || viaEngine
 		lc.cards[i] = v
 		names[v.name]++
 	}
@@ -686,7 +708,8 @@ func (s *settingsDialog) addLineCard() {
 		return
 	}
 	if n == len(lineKinds)+1 {
-		endpointForm(config.LineTypeShadowsocks, "", true)
+		showCloudHost()
+		s.refresh()
 		return
 	}
 	k := lineKinds[n]
@@ -864,6 +887,8 @@ func (s *settingsDialog) headerPart(i int, x int32) cardPart {
 		return partCopy
 	case v.showSwitch && in(lay.toggle):
 		return partSwitch
+	case !v.draft && in(lay.retest):
+		return partRetest
 	}
 	return partBody
 }
@@ -890,6 +915,10 @@ func (s *settingsDialog) cardAction(i int, part cardPart) {
 	case partTrash:
 		if v.canTrash {
 			s.trashLineCard(it)
+		}
+	case partRetest:
+		if v.canRetest && it.row >= 0 {
+			s.retestLineCard(s.rows[it.row])
 		}
 	}
 	if settingsWindow == s && !tray.quitting {
@@ -928,9 +957,7 @@ func (s *settingsDialog) cardListMessage(h uintptr, msg uint32, w, l uintptr) (u
 		if f := s.cardField(l); f >= 0 && lc.fields[f].readOnly {
 			ink = settingsMuted
 		}
-		gdi.NewProc("SetTextColor").Call(w, ink)
-		gdi.NewProc("SetBkColor").Call(w, 0xffffff)
-		return settingsBrush(w, 0xffffff), true
+		return editColors(w, ink), true
 	case 0x2b: // WM_DRAWITEM from a card button
 		return s.paintCardButton(l), true
 	case 0x111:
@@ -1082,7 +1109,7 @@ func cardKeyProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 		var c paintRect
 		user32.NewProc("GetClientRect").Call(h, uintptr(unsafe.Pointer(&c)))
 		c.left += 2
-		panelLabel(dc, c, 0x8a9aa1, cue, 0, 13, 400, s.scale())
+		panelLabel(dc, c, panelCue, cue, 0, 13, 400, s.scale())
 		return r
 	}
 	return def()
@@ -1099,20 +1126,20 @@ func (s *settingsDialog) paintCardButton(ptr uintptr) uintptr {
 	if f < 0 || f >= len(s.lc.fields) {
 		return 0
 	}
-	settingsFill(it.dc, it.r, 0xffffff)
+	settingsFill(it.dc, it.r, settingsCard)
 	if s.lc.fields[f].kind == cardAccount {
-		return it.button(0xffffff, false, false)
+		return it.button(settingsCard, false, false)
 	}
 	w, h := int(it.r.right-it.r.left), int(it.r.bottom-it.r.top)
 	if w <= 0 || h <= 0 {
 		return 1
 	}
 	u := s.scale()
-	tile := panelTile(w, h, 0xffffff)
+	tile := panelTile(w, h, panelCard)
 	if it.keyboardFocus() {
-		tile.panelBox(float64(h)/2, 1.5, 0xffffff, panelAccent)
+		tile.panelBox(float64(h)/2, 1.5, panelCard, panelAccent)
 	}
-	tile.toggleArt(4*u, float64(h)/2, u, s.lc.on[f] == 1, it.state&4 == 0, 0xffffff)
+	tile.toggleArt(4*u, float64(h)/2, u, s.lc.on[f] == 1, it.state&4 == 0, panelCard)
 	tile.dc = it.dc
 	tile.flushAt(it.r.left, it.r.top)
 	return 1
@@ -1148,7 +1175,7 @@ func (s *settingsDialog) paintLineItem(it settingsDrawItem) uintptr {
 		return 1
 	}
 	tile := panelTile(w, h, panelPaper)
-	tile.cardSegment(9*u, 1, 0xffffff, panelEdge, false, footer)
+	tile.cardSegment(9*u, 1, panelCard, panelEdge, false, footer)
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
 	lab, ctl := layoutLineField(r.right-r.left, u)
@@ -1166,17 +1193,17 @@ func (s *settingsDialog) paintLineItem(it settingsDrawItem) uintptr {
 	box := s.frameRect(r)
 	switch f.kind {
 	case cardText, cardNumber, cardSecret:
-		edge, stroke, fill := uint32(panelEdge), 1., uint32(0xffffff)
+		edge, stroke, fill := panelEdge, 1., panelCard
 		if focus, _, _ := user32.NewProc("GetFocus").Call(); focus != 0 && focus == lc.hwnds[item.field] && !f.readOnly {
 			edge, stroke = panelAccent, 1.5
 		}
 		if f.readOnly {
-			fill = 0xf6f8f9
+			fill = panelCardShade
 		}
-		panelRect(dc, box, 0xffffff, fill, edge, 6*u, stroke)
+		panelRect(dc, box, panelCard, fill, edge, 6*u, stroke)
 	case cardInsecure:
-		sw := panelTile(int(at(40)), int(at(24)), 0xffffff)
-		sw.toggleArt(2*u, 12*u, u, f.selected == 1, false, 0xffffff)
+		sw := panelTile(int(at(40)), int(at(24)), panelCard)
+		sw.toggleArt(2*u, 12*u, u, f.selected == 1, false, panelCard)
 		sw.dc = dc
 		sw.flushAt(r.left+ctl[0], r.top+at(6))
 		wrapLabel(dc, paintRect{r.left + ctl[0] + at(48), r.top + at(6), r.left + ctl[1], r.bottom - at(2)}, panelMuted, f.note, 11, u)
@@ -1201,9 +1228,9 @@ func (s *settingsDialog) paintLineHeader(dc uintptr, r paintRect, n int, v lineC
 	cur := s.rowIndex(s.send(prefsRows, 0x188, 0, 0))
 	selected := !expanded && cur >= 0 && n < len(s.lc.items) && s.lc.items[n].row == cur
 	hover := s.hoverRow == n+1
-	fill, edge, stroke := uint32(0xffffff), uint32(panelEdge), 1.
+	fill, edge, stroke := panelCard, panelEdge, 1.
 	if hover {
-		fill, edge = 0xf2f6f7, 0xc5d3d8
+		fill, edge = panelHover, panelHoverEdge
 	}
 	if selected {
 		fill, edge = panelSelection, panelSelectionEdge
@@ -1252,8 +1279,24 @@ func (s *settingsDialog) paintLineHeader(dc uintptr, r paintRect, n int, v lineC
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
 	col := func(c [2]int32) paintRect { return paintRect{r.left + c[0], r.top, r.left + c[1], r.bottom} }
+	if v.running {
+		lay = lay.withStatus(u)
+		st := col(lay.status)
+		paintIconGlyph(dc, paintRect{st.left, st.top, st.left + int32(18*u+.5), st.bottom}, panelSuccess, '\ue930', u) // CompletedSolid
+		panelLabel(dc, paintRect{st.left + int32(20*u+.5), st.top, st.right, st.bottom}, panelSuccess, "运行中", 0, 11, 500, u)
+	}
 	panelLabel(dc, col(lay.name), ink, v.name, 0, 14, 500, u)
 	panelLabel(dc, col(lay.info), muted, v.info, 0, 12, 400, u)
+	if v.latency != "" {
+		lat := muted
+		if v.latencyBad {
+			lat = panelDanger
+		}
+		panelLabel(dc, col(lay.latency), lat, v.latency, 2, 12, 400, u)
+	}
+	if !v.draft {
+		paintIconGlyph(dc, col(lay.retest), dim(panelMuted, v.canRetest), '\ue72c', u) // Refresh
+	}
 	panelLabel(dc, col(lay.protocol), muted, v.protocol, 2, 12, 400, u)
 	panelLabel(dc, col(lay.source), muted, v.source, 2, 12, 400, u)
 	return 1
@@ -1268,10 +1311,11 @@ func wrapLabel(dc uintptr, r paintRect, ink uint32, text string, pt int, u float
 	defer gdi.NewProc("SelectObject").Call(dc, old)
 	gdi.NewProc("SetBkMode").Call(dc, 1)
 	gdi.NewProc("SetTextColor").Call(dc, colorRef(ink))
-	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(text))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0xa810) // WORDBREAK|NOPREFIX|EDITCONTROL|END_ELLIPSIS
+	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(uiText(text)))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0xa810) // WORDBREAK|NOPREFIX|EDITCONTROL|END_ELLIPSIS
 }
 
-// measureItem sizes the list items: cards on 线路, uniform rows elsewhere.
+// measureItem sizes the list items: cards on 线路 and 场景, uniform rows
+// elsewhere.
 func (s *settingsDialog) measureItem(ptr uintptr) uintptr {
 	if ptr == 0 {
 		return 0
@@ -1288,6 +1332,22 @@ func (s *settingsDialog) measureItem(ptr uintptr) uintptr {
 	if s.linesShown() && int(m.item) < len(s.lc.heights) {
 		m.height = uint32(s.lc.heights[m.item])
 	}
+	if s.scenesShown() && int(m.item) < len(s.sc.heights) {
+		m.height = uint32(s.sc.heights[m.item])
+	}
 	copyGatewayBytes.Call(ptr, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m))
 	return 1
+}
+
+// retestLineCard is ↻ on one card: the standalone test, or a test through
+// the running connection for a line only it can reach.
+func (s *settingsDialog) retestLineCard(row memberChoice) {
+	if testThroughEngine([]memberChoice{row}) > 0 {
+		return
+	}
+	key := latencyControl{group: "settings-retest", line: row.id}
+	if _, _, running := latencyRunning(key); running {
+		return
+	}
+	toggleLatency(key, []memberChoice{row})
 }

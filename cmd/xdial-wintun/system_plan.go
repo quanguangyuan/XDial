@@ -29,6 +29,11 @@ type systemPlan struct {
 	// v6 captures host IPv6 into the packet engine on a fixed ULA address.
 	// The VPN bridge stays IPv4-only. Rules decide direct or explicit failure.
 	v6 bool
+	// proxy marks a plan without an AnyConnect session: the address and DNS
+	// are the adapter's own, and servers lists the proxy addresses kept
+	// outside the capture. Both are bound by the lease digest.
+	proxy   bool
+	servers []netip.Addr
 }
 
 // IPv6 capture: one ULA host address and two halves of the address space,
@@ -68,20 +73,31 @@ func planSystemScope(s *session.ConnSession, gateway netip.Addr, existing, scope
 	return planDial(s, gateway, existing, scope, false)
 }
 func planDial(s *session.ConnSession, gateway netip.Addr, existing, scope []netip.Prefix, internet bool) (systemPlan, error) {
+	return planPeers(s, []netip.Addr{gateway}, existing, scope, internet)
+}
+
+// planPeers keeps every tunnel or proxy endpoint outside the capture, so the
+// engine's own connections can never be routed back into the adapter. The
+// AnyConnect path passes exactly its gateway; a proxy-only scene passes the
+// resolved address of every proxy server it can dial.
+func planPeers(s *session.ConnSession, peers []netip.Addr, existing, scope []netip.Prefix, internet bool) (systemPlan, error) {
 	var empty systemPlan
 	if s.DynamicSplitTunneling {
 		return empty, errSystemDynamic
 	}
 	local, err := netip.ParseAddr(s.VPNAddress)
-	if err != nil || !local.Is4() || !local.IsPrivate() || !gateway.IsValid() || local == gateway || s.MTU < 576 || s.MTU > 1500 || len(s.SplitInclude)+len(s.SplitExclude) > 512 {
+	if err != nil || !local.Is4() || !local.IsPrivate() || len(peers) == 0 || s.MTU < 576 || s.MTU > 1500 || len(s.SplitInclude)+len(s.SplitExclude) > 512 {
 		return empty, errSystemPlan
 	}
+	for _, peer := range peers {
+		if !peer.IsValid() || local == peer || (internet && !peer.Is4()) {
+			return empty, errSystemPlan
+		}
+	}
+	gateway := peers[0]
 	var b netipx.IPSetBuilder
 	coverage := systemCoverage{scoped: scope != nil}
 	if internet {
-		if !gateway.Is4() {
-			return empty, errSystemPlan
-		}
 		b.AddSet(dialIPv4)
 		for _, p := range scope {
 			if !dialIPv4.ContainsPrefix(p) {
@@ -150,12 +166,19 @@ func planDial(s *session.ConnSession, gateway netip.Addr, existing, scope []neti
 		return empty, errSystemPlan
 	}
 	b.Remove(local)
-	if gateway.Is4() {
-		b.Remove(gateway)
+	for _, peer := range peers {
+		if peer.Is4() {
+			b.Remove(peer)
+		}
 	}
 	set, e := b.IPSet()
 	if e != nil {
 		return empty, errSystemPlan
+	}
+	for _, peer := range peers {
+		if set.Contains(peer) {
+			return empty, errSystemPlan
+		}
 	}
 	plan := systemPlan{coverage: coverage, local: local, mtu: s.MTU, allowed: set, routes: set.Prefixes()}
 	if len(plan.routes) == 0 {

@@ -52,12 +52,29 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		downloadPacketRules(ctx)
 	}
 	raw, err := workerPacket(slot, payload)
+	if err == nil {
+		packetShare = workerShare(payload)
+	}
 	if err != nil || s.stopped() {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
-	a, err := readAccount(slot)
-	if err != nil || a.Server != host || s.stopped() {
+	// A proxy-only scene has no gateway and reads no account. Its servers
+	// are resolved once, over the original network, before any adapter.
+	proxy := strings.HasPrefix(payload, proxyMarker)
+	var a savedAccount
+	var pins proxyPins
+	if proxy {
+		eps, e := packetEndpoints(raw)
+		if e == nil && host == "" {
+			pins, e = resolveProxyServers(ctx, eps, net.DefaultResolver.LookupNetIP)
+		}
+		if e != nil || host != "" || s.stopped() {
+			windows.SetEvent(s.failed)
+			windows.SetEvent(s.cleaned)
+			return loginCause(proxyStatus(e))
+		}
+	} else if a, err = readAccount(slot); err != nil || a.Server != host || s.stopped() {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
@@ -75,12 +92,17 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		defer pipe.Close()
 	}
 	windows.SetEvent(s.starting)
-	result := connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
-		if pipe != nil {
-			return openWithBroker(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health, raw, pipe, luid)
-		}
-		return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
-	})
+	var result loginResult
+	if proxy {
+		result = openProxy(ctx, raw, pins, homeAlias(id), (*systemAdapter).health, pipe, luid)
+	} else {
+		result = connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
+			if pipe != nil {
+				return openWithBroker(ctx, c, g, scope, internet, homeAlias(id), (*systemAdapter).health, raw, pipe, luid)
+			}
+			return openAdapter(ctx, c, g, nil, true, homeAlias(id), (*systemAdapter).health, raw)
+		})
+	}
 	a = savedAccount{}
 	w := result.session
 	var cause error
@@ -131,7 +153,7 @@ func loginCause(status string) error {
 	switch status {
 	case "":
 		return errCancelled
-	case loginUnavailable:
+	case loginUnavailable, errProxyResolve.Error():
 		return errOffline
 	case loginRejected, loginCert:
 		return errRejected
@@ -141,7 +163,7 @@ func loginCause(status string) error {
 }
 
 func workerPacket(slot, payload string) (string, error) {
-	if !strings.HasPrefix(payload, packetMarker) {
+	if !strings.HasPrefix(payload, packetMarker) && !strings.HasPrefix(payload, proxyMarker) {
 		return "", errChanged
 	}
 	dir, e := editionDir()
@@ -161,6 +183,24 @@ func workerPacket(slot, payload string) (string, error) {
 		return "", errPacketRules
 	}
 	return raw, nil
+}
+
+// workerShare returns the reviewed SOCKS5 port when it is free. The worker
+// runs as the desktop user (elevated only in the portable build) and owns
+// the listener; the service never opens a socket for it. A port that is
+// already taken is skipped so the connection itself still starts, as a
+// failed optional listener does on the Mac. The panel reports it.
+func workerShare(payload string) int {
+	_, port, err := splitPacketShare(payload)
+	if err != nil || port == 0 {
+		return 0
+	}
+	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return 0
+	}
+	l.Close()
+	return port
 }
 
 func sampleHome(now time.Time) {

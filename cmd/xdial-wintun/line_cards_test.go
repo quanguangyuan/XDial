@@ -181,8 +181,14 @@ func TestLineItemsLayout(t *testing.T) {
 	if msg, bad := lineCardFooter(config.LineTypeTrojan, true, "", "x"); msg != "x" || !bad {
 		t.Fatal("error first")
 	}
+	if !latencyBad("失败") || !latencyBad("超时") || latencyBad("417 ms") || latencyBad("测速中…") {
+		t.Fatal("only failures use the danger color")
+	}
 	l := layoutLineHeader(600, 1)
-	if !(l.chevron[1] <= l.name[0] && l.name[1] <= l.info[0] && l.info[1] <= l.protocol[0] && l.protocol[1] <= l.source[0] && l.source[1] <= l.toggle[0] && l.toggle[1] <= l.copy[0] && l.copy[1] <= l.trash[0] && l.trash[1] <= 600) {
+	if st := l.withStatus(1); !(st.status[0] == l.name[0] && st.status[1] == st.name[0] && st.name[0] < st.name[1]) {
+		t.Fatalf("status column %+v", st)
+	}
+	if !(l.chevron[1] <= l.name[0] && l.name[1] <= l.info[0] && l.info[1] <= l.latency[0] && l.latency[1] <= l.retest[0] && l.retest[1] <= l.protocol[0] && l.protocol[1] <= l.source[0] && l.source[1] <= l.toggle[0] && l.toggle[1] <= l.copy[0] && l.copy[1] <= l.trash[0] && l.trash[1] <= 600) {
 		t.Fatalf("header columns overlap %+v", l)
 	}
 }

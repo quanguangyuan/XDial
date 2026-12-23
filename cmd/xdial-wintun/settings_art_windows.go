@@ -24,15 +24,15 @@ func (s *settingsDialog) paintBackground(dc uintptr) uintptr {
 		var list paintRect
 		if user32Rect(s.ctrl(prefsRows), s.hwnd, &list) {
 			pad := (r.bottom - r.top) * 3 / 10
-			box := paintRect{list.left, r.top - pad, list.right, r.bottom + pad}
+			box := paintRect{list.left, r.top - pad, list.right - s.searchShift, r.bottom + pad}
 			edge := uint32(panelEdge)
 			if focus, _, _ := user32.NewProc("GetFocus").Call(); focus == s.ctrl(prefsSearch) {
 				edge = panelAccent
 			}
 			tile := panelTile(int(box.right-box.left), int(box.bottom-box.top), panelPaper)
 			u := float64(tile.h) / 36
-			tile.panelBox(8*u, 1, 0xffffff, edge)
-			tile.symbol(symbolSearch, 10*u, 9*u, 18*u, panelMuted, 0xffffff)
+			tile.panelBox(8*u, 1, panelCard, edge)
+			tile.symbol(symbolSearch, 10*u, 9*u, 18*u, panelMuted, panelCard)
 			tile.dc = dc
 			tile.flushAt(box.left, box.top)
 		}
@@ -63,7 +63,10 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 		return 0
 	}
 	if it.id == prefsClear {
-		return it.button(0xffffff, false, true)
+		return it.button(settingsCard, false, true)
+	}
+	if it.id == prefsLatencyList {
+		return s.paintLatencyButton(it)
 	}
 	if it.id != prefsNav && it.id != prefsRows {
 		switch it.id {
@@ -103,6 +106,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	if s.linesShown() {
 		return s.paintLineItem(it)
 	}
+	if s.scenesShown() {
+		return s.paintSceneItem(it)
+	}
 	settingsFill(dc, r, settingsCanvas)
 	if n < 0 || n >= len(s.cards) {
 		return 1
@@ -119,6 +125,9 @@ func (s *settingsDialog) paintItem(ptr uintptr) uintptr {
 	tile.cardArt(s.page, v, selected, it.keyboardFocus(), s.hoverRow == n+1, u)
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
+	if v.glyph != 0 {
+		paintIconGlyph(dc, paintRect{r.left + int32(10*u), r.top, r.left + int32(38*u), r.bottom}, panelAccent, v.glyph, u)
+	}
 	w := r.right - r.left
 	right := r.right - int32(36*u)
 	if v.canToggle {
@@ -152,8 +161,17 @@ var lineListCallback = windows.NewCallback(lineListProc)
 // same accessory so a drag across the row cannot open a dialog.
 func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	s := settingsWindow
+	if s != nil && s.general != generalNone {
+		if r, ok := s.generalListMessage(h, msg, w, l); ok {
+			return r
+		}
+	}
 	if s != nil && s.linesShown() {
 		if r, ok := s.cardListMessage(h, msg, w, l); ok {
+			return r
+		}
+	} else if s != nil && s.scenesShown() {
+		if r, ok := s.sceneListMessage(h, msg, w, l); ok {
 			return r
 		}
 	}
@@ -163,6 +181,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	case 0x100, 0x113, 0x115, 0x200, 0x201, 0x202, 0x20a: // keys, timer, scroll, mouse, wheel
 		if s != nil && s.linesShown() && len(s.lc.hwnds) > 0 && s.send(prefsRows, 0x18e, 0, 0) != s.lc.top {
 			s.placeCardControls()
+			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+		if s != nil && s.scenesShown() && s.sc.hwnds[0] != 0 && s.send(prefsRows, 0x18e, 0, 0) != s.sc.top {
+			s.placeSceneControls()
 			user32.NewProc("InvalidateRect").Call(h, 0, 0)
 		}
 	}
@@ -216,6 +238,10 @@ func lineListProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 		s.lineCardMouse(msg, i, x)
 		return result
 	}
+	if s.scenesShown() {
+		s.sceneCardMouse(msg, i, x)
+		return result
+	}
 	pressed := s.pressedRow
 	s.pressedRow = 0
 	if i < 0 || i != s.send(prefsRows, 0x188, 0, 0) {
@@ -254,10 +280,21 @@ func panelLabel(dc uintptr, r paintRect, ink uint32, label string, align uintptr
 	if label == "" || r.right <= r.left {
 		return
 	}
-	face := cachedFace([3]int{int(float64(pt)*u + .5), weight, 0}, "Microsoft YaHei UI")
+	label = uiText(label)
+	face := fitFace(dc, [3]int{int(float64(pt)*u + .5), weight, 0}, "Microsoft YaHei UI", label, r.right-r.left)
 	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
 	defer gdi.NewProc("SelectObject").Call(dc, old)
 	settingsText(dc, r, colorRef(ink), label, align)
+}
+
+// paintIconGlyph centers one scene icon glyph from the icon font.
+func paintIconGlyph(dc uintptr, r paintRect, ink uint32, glyph rune, u float64) {
+	face := cachedFace([3]int{int(16*u + .5), 400, 2}, sceneIconFont)
+	old, _, _ := gdi.NewProc("SelectObject").Call(dc, face)
+	defer gdi.NewProc("SelectObject").Call(dc, old)
+	gdi.NewProc("SetBkMode").Call(dc, 1)
+	gdi.NewProc("SetTextColor").Call(dc, colorRef(ink))
+	user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(string(glyph)))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x20|4|1|0x800) // SINGLELINE|VCENTER|CENTER|NOPREFIX
 }
 
 // The non-themed dialog does not reliably support EM_SETCUEBANNER. Paint
@@ -280,10 +317,33 @@ func searchProc(h uintptr, msg uint32, w, l, id, data uintptr) uintptr {
 	defer user32.NewProc("ReleaseDC").Call(h, dc)
 	var r paintRect
 	user32.NewProc("GetClientRect").Call(h, uintptr(unsafe.Pointer(&r)))
-	hint := "搜索" + settingsPages[s.page].title
+	hint := searchHint(settingsPages[s.page].title)
 	if s.page == settingsScenes {
 		hint = "搜索场景名称或 ip=…"
 	}
 	panelLabel(dc, r, panelMuted, hint, 0, 13, 400, float64(r.bottom)/23)
 	return result
+}
+
+// paintLatencyButton draws the borderless Mac 测当前列表: ↻ and the label.
+func (s *settingsDialog) paintLatencyButton(it settingsDrawItem) uintptr {
+	dc, r := it.dc, it.r
+	settingsFill(dc, r, settingsCanvas)
+	u := s.scale()
+	ink := uint32(panelAccent)
+	if it.state&4 != 0 { // ODS_DISABLED
+		ink = panelDisabled
+	}
+	if it.keyboardFocus() || it.state&1 != 0 {
+		panelRect(dc, r, panelPaper, panelHover, panelHoverEdge, 6*u, 1)
+	}
+	glyph := '\ue72c' // Refresh
+	label, _ := formText(s.ctrl(prefsLatencyList))
+	if _, _, running := latencyRunning(s.latencyKey(false)); running {
+		glyph = '\ue71a' // Stop
+	}
+	g := int32(20*u + .5)
+	paintIconGlyph(dc, paintRect{r.left + int32(4*u+.5), r.top, r.left + int32(4*u+.5) + g, r.bottom}, ink, glyph, u)
+	panelLabel(dc, paintRect{r.left + int32(6*u+.5) + g, r.top, r.right - int32(2*u+.5), r.bottom}, ink, label, 0, 12, 400, u)
+	return 1
 }

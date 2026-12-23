@@ -6,7 +6,7 @@ import (
 )
 
 func endpointForm(k config.LineType, id string, cloud bool) {
-	if !tray.canStart() || !editableEndpoint(k) {
+	if !tray.canEdit() || !editableEndpoint(k) {
 		return
 	}
 	var l config.Line
@@ -28,7 +28,7 @@ func endpointForm(k config.LineType, id string, cloud bool) {
 		}
 		old := p.FindLine(id)
 		if old == nil || old.Type != k || len(old.NativeOptions) > 0 || old.AllowInsecure || k == config.LineTypeShadowsocks && !slices.Contains(ssMethods, old.SSMethod) {
-			showError(errSceneUnsupported)
+			showError(errLineNotEditable)
 			return
 		}
 		l = *old
@@ -39,7 +39,7 @@ func endpointForm(k config.LineType, id string, cloud bool) {
 	}
 	hint := ""
 	if k == config.LineTypeTailscale {
-		hint = "仅保存出口与 DNS 设置。此版本尚不支持 Tailscale 注册和接入。"
+		hint = "仅保存出口节点与 MagicDNS 设置。Windows 版暂不支持 Tailscale 登录和接入，使用它的场景无法连接。"
 	}
 	if cloud {
 		title = "我的云主机"

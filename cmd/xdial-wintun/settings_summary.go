@@ -8,11 +8,14 @@ import (
 // Search and accessibility retain the complete original label. The visible
 // columns use only projected names and counts, never endpoint details.
 type settingsSummary struct {
+	progress            *int
 	name, detail, state string
 	active, canToggle   bool
 	// General settings rows: no leading icon, a dimmed switch when the
 	// option is unavailable, and a chevron only on rows that open something.
 	plain, dim, action, note bool
+	// glyph is the scene's catalog icon, drawn in place of the page symbol.
+	glyph rune
 }
 
 func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) (settingsSummary, bool) {
@@ -44,7 +47,7 @@ func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) 
 	case settingsGroups:
 		g := c.groups[i]
 		v.name = c.line(g.id).name
-		v.detail = fmt.Sprintf("%d 条线路", len(g.members))
+		v.detail = tr(fmt.Sprintf("%d 条线路", len(g.members)), fmt.Sprintf("%d lines", len(g.members)))
 		v.state = "手动选择"
 		if g.automatic {
 			v.state = "自动选择"
@@ -55,7 +58,7 @@ func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) 
 	case settingsRules:
 		r := c.rules[i]
 		v.name = r.name
-		v.detail = fmt.Sprintf("%d 处引用", r.refs)
+		v.detail = tr(fmt.Sprintf("%d 处引用", r.refs), fmt.Sprintf("%d references", r.refs))
 		v.state = "已停用"
 		if r.enabled {
 			v.state = "已启用"
@@ -63,7 +66,8 @@ func (c catalog) compactRow(page settingsPage, row memberChoice, editable bool) 
 	case settingsScenes:
 		sc := c.scenes[i]
 		v.name = sc.name
-		v.detail = fmt.Sprintf("%d 条规则", sc.bindings)
+		v.glyph = sc.sceneIcon().glyph
+		v.detail = tr(fmt.Sprintf("%d 条规则", sc.bindings), fmt.Sprintf("%d rules", sc.bindings))
 		v.state = c.line(sc.defaultID).name
 		v.active = sc.id == c.active
 		if v.active {

@@ -27,12 +27,12 @@ func shortcutClass(exe string) string {
 func trayLaunchHint(err error) string {
 	switch {
 	case errors.Is(err, errTrayElevated):
-		return "请使用普通用户权限打开 XDial Wintun，无需以管理员身份运行。"
+		return "请使用普通用户权限打开 XDial，无需以管理员身份运行。"
 	case errors.Is(err, errTrayBusy):
-		return "XDial Wintun 正在处理操作。请先完成已打开的菜单或对话框，或等待程序退出。"
+		return "XDial 正在处理操作。请先完成已打开的菜单或对话框，或等待程序退出。"
 	case errors.Is(err, errTrayInstance):
-		return "无法打开已有的 XDial Wintun 面板。请在任务栏通知区（含隐藏图标）查看 XDial。若要切换版本，请先从原托盘菜单退出。"
+		return "无法打开已有的 XDial 面板。请在任务栏通知区（含隐藏图标）查看 XDial。若要切换版本，请先从原托盘菜单退出。"
 	default:
-		return "无法启动 XDial Wintun 托盘。请检查 Windows 任务栏是否正常，以及安装目录中的程序是否完整。"
+		return "无法启动 XDial 托盘。请检查 Windows 任务栏是否正常，以及安装目录中的程序是否完整。"
 	}
 }

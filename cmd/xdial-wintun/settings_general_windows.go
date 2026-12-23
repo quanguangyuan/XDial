@@ -49,21 +49,23 @@ func (s *settingsDialog) openGeneral(p generalPage) {
 func (s *settingsDialog) refreshGeneral() {
 	s.label(prefsHeading, generalTitles[s.general])
 	s.label(prefsStatus, "")
-	keep := s.send(prefsRows, 0x188, 0, 0)
 	s.generalRows = generalRows(s.general, generalSnapshot())
-	s.send(prefsRows, 0xb, 0, 0)
-	s.send(prefsRows, 0x184, 0, 0)
+	// The rows are painted by generalListMessage; the list box stays empty
+	// so it never scrolls by whole items.
+	s.send(prefsRows, 0x184, 0, 0) // LB_RESETCONTENT
 	s.rows = nil
 	s.cards = make([]settingsSummary, len(s.generalRows))
 	for i, r := range s.generalRows {
-		s.addString(prefsRows, r.name)
 		s.cards[i] = r.summary()
 	}
-	s.hoverRow, s.pressedRow = 0, 0
-	if keep >= 0 && keep < len(s.generalRows) {
-		s.send(prefsRows, 0x186, uintptr(keep), 0)
+	if s.genShown != s.general {
+		s.genShown = s.general
+		s.gs.jump(0)
+		s.genFocus = -1
+		s.generalFocusMove(1)
 	}
-	s.send(prefsRows, 0xb, 1, 0)
+	s.hoverRow, s.pressedRow = 0, 0
+	s.generalRelayout(s.ctrl(prefsRows))
 	user32.NewProc("InvalidateRect").Call(s.ctrl(prefsRows), 0, 1)
 }
 
@@ -89,13 +91,16 @@ func (s *settingsDialog) paintGeneralRow(dc uintptr, r paintRect, v settingsSumm
 		box := paintRect{r.left + int32(14*u), r.top + int32(10*u), r.right - int32(14*u), r.bottom - int32(4*u)}
 		gdi.NewProc("SetBkMode").Call(dc, 1)
 		gdi.NewProc("SetTextColor").Call(dc, colorRef(panelMuted))
-		user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(v.name))), ^uintptr(0), uintptr(unsafe.Pointer(&box)), 0x2810) // WORDBREAK|NOPREFIX|EDITCONTROL
+		user32.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(uiText(v.name)))), ^uintptr(0), uintptr(unsafe.Pointer(&box)), 0x2810) // WORDBREAK|NOPREFIX|EDITCONTROL
 		return 1
 	}
 	r.top += h / 16
 	r.bottom -= h / 16
 	tile := panelTile(int(r.right-r.left), int(r.bottom-r.top), panelPaper)
 	tile.cardArt(settingsLines, v, selected, focus, hover && !v.dim, u)
+	if v.progress != nil {
+		tile.updateProgress(*v.progress, u)
+	}
 	tile.dc = dc
 	tile.flushAt(r.left, r.top)
 	ink, muted := uint32(panelInk), uint32(panelMuted)
@@ -115,6 +120,10 @@ func (s *settingsDialog) paintGeneralRow(dc uintptr, r paintRect, v settingsSumm
 	}
 	left := r.left + int32(16*u)
 	textRight := right - stateW - int32(8*u)
+	if v.progress != nil {
+		panelLabel(dc, paintRect{left, r.top, textRight, r.bottom - int32(10*u)}, ink, v.name, 0, 14, 500, u)
+		return 1
+	}
 	if v.detail == "" {
 		panelLabel(dc, paintRect{left, r.top, textRight, r.bottom}, ink, v.name, 0, 14, 500, u)
 		return 1

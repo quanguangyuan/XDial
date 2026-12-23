@@ -17,7 +17,7 @@ func generalNames(rows []generalRow) []string {
 
 // The pages keep the Mac order and wording; Apple-only options are absent.
 func TestGeneralPagesFollowMac(t *testing.T) {
-	st := generalState{managed: true, serviceReady: true, version: "v", edition: "员工版"}
+	st := generalState{managed: true, serviceReady: true, version: "v"}
 	want := map[generalPage][]string{
 		generalStartup:    {"登录时启动", "启动时自动连接", "意外断线与重连时通知", "场景切换时通知", "网络变化时通知", "连接方式", "同时开放本机 SOCKS5", "SOCKS5 端口"},
 		generalAppearance: {"外观", "语言", "在任务栏显示网速"},
@@ -37,8 +37,11 @@ func TestGeneralPagesFollowMac(t *testing.T) {
 		t.Fatal("auto-connect footnote")
 	}
 	for _, r := range rows {
-		if (r.key == keySOCKSShare || r.key == keySOCKSPort) && !r.disabled {
-			t.Fatal("SOCKS5 is not provided on Windows yet")
+		if (r.key == keySOCKSShare || r.key == keySOCKSPort) && r.disabled {
+			t.Fatal("local SOCKS5 sharing is available on Windows")
+		}
+		if r.key == keySOCKSPort && (r.state != "5181" || !r.act) {
+			t.Fatal("SOCKS5 port row", r)
 		}
 	}
 	if generalRows(generalNone, st) != nil {
@@ -62,7 +65,7 @@ func TestGeneralToggleState(t *testing.T) {
 	// A portable copy can neither register at sign-in nor dial unattended.
 	st.managed = false
 	for _, r := range generalRows(generalStartup, st)[:2] {
-		if !r.disabled || r.on || r.detail != "仅网卡服务版支持，便携版每次连接都需要授权" {
+		if !r.disabled || r.on || r.detail != "安装 XDial 后可用，便携版每次连接都需要授权" {
 			t.Fatal("portable", r)
 		}
 	}

@@ -51,7 +51,7 @@ func TestRotaryPalette(t *testing.T) {
 		size := int(160 * scale)
 		s := surface{w: size, h: size, ox: 184, oy: 49, scale: scale, pix: make([]uint32, size*size)}
 		for _, m := range []dialMotion{{}, {working: true, angle: 66, hole: 1}, {light: 1}} {
-			s.rotary(m)
+			s.rotary(m, heroSuccess)
 			x, y := holePoint(1, m.angle)
 			p := s.pix[int((y-s.oy)*scale)*size+int((x-s.ox)*scale)]
 			if m.light == 1 && p != 0xf9fbfa || m.working && p != 0xa2b3bc || !m.working && m.light == 0 && p != 0x30424b {

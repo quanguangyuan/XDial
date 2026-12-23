@@ -29,6 +29,11 @@ const (
 	symbolInfo
 	symbolCopy
 	symbolTrash
+	symbolWifi     // Wi-Fi names on the 场景 cards
+	symbolHandle   // ≡ reorder handle
+	symbolMinus    // ⊖ remove a binding
+	symbolAddRound // ⊕ add a Wi-Fi name
+	symbolUpDown   // the chevron of a line picker
 )
 
 // Center an isotropic 20-unit drawing in a potentially non-square control.
@@ -147,6 +152,25 @@ func (s surface) symbol(icon prefsSymbol, x, y, size float64, ink, bg uint32) {
 		path(5, 5, 6, 17.5, 14, 17.5, 15, 5)
 		path(8.5, 8.5, 8.5, 14.5)
 		path(11.5, 8.5, 11.5, 14.5)
+	case symbolWifi:
+		for _, r := range []float64{4.5, 8.5, 12.5} {
+			s.arc(10, 16.5, r, 225, 315, stroke, ink)
+		}
+		s.circle(10, 16.5, 1.6, ink)
+	case symbolHandle:
+		for _, y := range []float64{6, 10, 14} {
+			path(4, y, 16, y)
+		}
+	case symbolMinus:
+		ring(10, 10, 7.5)
+		path(6.5, 10, 13.5, 10)
+	case symbolAddRound:
+		s.circle(10, 10, 8, ink)
+		s.line(6, 10, 14, 10, 1.8, bg)
+		s.line(10, 6, 10, 14, 1.8, bg)
+	case symbolUpDown:
+		path(6, 8, 10, 4, 14, 8)
+		path(6, 12, 10, 16, 14, 12)
 	}
 }
 
@@ -211,7 +235,7 @@ func (s surface) cardSegment(radius, stroke float64, fill, edge uint32, top, bot
 
 // toggleArt paints a compact 36×20 switch with its left edge at x.
 func (s *surface) toggleArt(x, cy, u float64, on, enabled bool, fill uint32) {
-	track := uint32(panelSwitchOff)
+	track := panelSwitchOff
 	if on {
 		track = panelAccent
 	}
@@ -223,9 +247,11 @@ func (s *surface) toggleArt(x, cy, u float64, on, enabled bool, fill uint32) {
 	if on {
 		knob += 16 * u
 	}
-	s.circle(knob, cy, 8*u, 0xffffff)
+	s.circle(knob, cy, 8*u, knobColor(on))
 }
 
+// accountMark is the app mark on its own dark tile, so it keeps the light
+// palette's slate accent in both appearances.
 func (s surface) accountMark() {
 	size := float64(min(s.w, s.h))
 	s.scale = size / 40
@@ -233,21 +259,21 @@ func (s surface) accountMark() {
 	s.oy = (size - float64(s.h)) / (2 * s.scale)
 	s.round(0, 0, 40, 40, 11, func(x, y float64) uint32 { return headerSurface((x + y) / 80) })
 	s.circle(20, 20, 13, 0xc5d9d9)
-	s.circle(20, 20, 11.7, panelAccent)
+	s.circle(20, 20, 11.7, lightPalette.Accent)
 	for i := 0; i < 6; i++ {
 		x, y := holePoint(i, 0)
 		s.circle(20+(x-264)*.215, 20+(y-129)*.215, 1.95, 0xffffff)
 	}
 	s.circle(20, 20, 3.7, 0xffffff)
-	s.circle(20, 20, 2.4, panelAccent)
+	s.circle(20, 20, 2.4, lightPalette.Accent)
 	s.line(26, 26, 28, 28, 2.4, 0xffffff)
 }
 
 func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, hover bool, u float64) {
-	fill, edge, stroke := uint32(0xffffff), uint32(panelEdge), 1.
+	fill, edge, stroke := panelCard, panelEdge, 1.
 	if hover {
-		fill = 0xf2f6f7
-		edge = 0xc5d3d8
+		fill = panelHover
+		edge = panelHoverEdge
 	}
 	if selected {
 		fill = panelSelection
@@ -262,7 +288,7 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		s.panelBox(9*u, stroke, fill, edge)
 	}
 	symbol := prefsSymbol(page)
-	tint := uint32(panelAccent)
+	tint := panelAccent
 	if page == settingsLines {
 		if v.detail == "直连" {
 			symbol = symbolDirect
@@ -274,19 +300,21 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 	if page == settingsScenes && v.active {
 		symbol = symbolCheck
 	}
-	chip := uint32(panelChip)
+	chip := panelChip
 	if selected {
-		chip = 0xffffff
+		chip = panelCard
 	}
 	y := float64(s.h) / 2
 	if !v.plain {
 		s.circle(24*u, y, 14*u, chip)
-		s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+		if v.glyph == 0 {
+			s.symbol(symbol, 15*u, y-9*u, 18*u, tint, chip)
+		}
 	}
 	if v.canToggle {
 		h := float64(s.h)
 		w := float64(s.w)
-		track := uint32(panelSwitchOff)
+		track := panelSwitchOff
 		if v.active {
 			track = panelAccent
 		}
@@ -299,8 +327,22 @@ func (s surface) cardArt(page settingsPage, v settingsSummary, selected, focus, 
 		if v.active {
 			knob += 16 * u
 		}
-		s.circle(knob, h/2, 8*u, 0xffffff)
+		s.circle(knob, h/2, 8*u, knobColor(v.active))
 	} else if !v.plain || v.action {
 		s.symbol(symbolNext, float64(s.w)-26*u, y-7*u, 14*u, panelMuted, fill)
+	}
+}
+
+// Draw the byte percentage below the label, including the empty track at 0%.
+func (s surface) updateProgress(percent int, u float64) {
+	w := float64(s.w) - 32*u
+	if w <= 0 {
+		return
+	}
+	y := float64(s.h) - 12*u
+	s.round(16*u, y, w, 5*u, 2.5*u, solid(panelEdge))
+	if percent > 0 {
+		filled := w * float64(min(percent, 100)) / 100
+		s.round(16*u, y, filled, 5*u, min(filled/2, 2.5*u), solid(panelAccent))
 	}
 }

@@ -8,7 +8,7 @@ import (
 func editGroupIntervals(c catalog, rows []memberChoice, menu func([]menuItem) int, search func(string) string, form func(uintptr, string, string, []formField, string) bool, notify func(string, string, uintptr) bool, save func(catalogEdit)) {
 	phase, dir, sample := tray.phase, tray.options.dir, previewOnly()
 	current := func() bool {
-		return !tray.quitting && tray.canStart() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
+		return !tray.quitting && tray.canEdit() && tray.phase == phase && tray.options.dir == dir && previewOnly() == sample && tray.catalog.revision == c.revision
 	}
 	fields := []formField{{Label: "新间隔（例如 5m，留空恢复默认 3m）"}}
 	for current() && form(tray.hwnd, "批量设置测速间隔", "最长 30 分钟。下一步选择线路组。保留各组地址，不启动测速。", fields, "下一步") && current() {
