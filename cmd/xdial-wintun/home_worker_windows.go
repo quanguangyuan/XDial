@@ -59,6 +59,16 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
+	lines, err := reviewedLines(raw)
+	if err != nil {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
+	}
+	s.probes, err = openProbeChannel(systemSignalID(id, "@"+slot+"\n"+payload), false)
+	if err != nil {
+		windows.SetEvent(s.failed)
+		return windows.SetEvent(s.cleaned)
+	}
 	// A proxy-only scene has no gateway and reads no account. Its servers
 	// are resolved once, over the original network, before any adapter.
 	proxy := strings.HasPrefix(payload, proxyMarker)
@@ -123,6 +133,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 				}
 			}
 		}
+		waitProbes := s.probes.serve(ctx, lines, w.prober)
 		if ctx.Err() == nil && windows.SetEvent(s.ready) == nil {
 			select {
 			case <-ctx.Done():
@@ -136,6 +147,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		windows.SetEvent(s.stopping)
 		cancel()
 		w.close()
+		waitProbes()
 		if w.cleanupFailed != nil && w.cleanupFailed() {
 			return errCleanup
 		}

@@ -113,6 +113,10 @@ func dialHome(auto bool) error {
 	if err != nil {
 		return skip("场景规则无法加载", func() { showError(err) })
 	}
+	snapshot, err := reviewedLines(raw)
+	if err != nil {
+		return errPacketScene
+	}
 	// Local SOCKS5 sharing is part of the reviewed request, so a running
 	// session never picks up a later change of the switch or port.
 	share := loadStartup().sharePort()
@@ -194,10 +198,13 @@ func dialHome(auto bool) error {
 	layoutPanel()
 	refreshTray()
 	key := systemSignalID(id, payload)
-	if managed {
-		e = s.launchManaged(exe, key, id)
-	} else {
-		e = s.launchWorker(tray.hwnd, exe, key, args)
+	s.probes, e = openProbeChannel(key, true)
+	if e == nil {
+		if managed {
+			e = s.launchManaged(exe, key, id)
+		} else {
+			e = s.launchWorker(tray.hwnd, exe, key, args)
+		}
 	}
 	if e != nil {
 		s.close()
@@ -211,6 +218,8 @@ func dialHome(auto bool) error {
 		return e
 	}
 	tray.diagnostic.record(workerStarted, time.Now())
+	liveLatency = newLatencyRunner(sel.revision)
+	s.active = &activeConnection{connectionLines: snapshot, catalog: tray.catalog, runner: liveLatency}
 	live.start(raw, sel)
 	if tray.quitting {
 		stopTray()

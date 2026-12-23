@@ -113,7 +113,6 @@ func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a 
 		return a.dev, nil
 	})
 	stop := func() error {
-		packetEngine.CompareAndSwap(client, nil)
 		return errors.Join(client.Stop(), clean())
 	}
 	client.SetDefaultInterface(nic.Name, nic.Index)
@@ -123,7 +122,7 @@ func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a 
 	if e = start(client, cfg); e != nil || !opened.Load() || !client.IsRunning() {
 		return stop, errPacketRules
 	}
-	packetEngine.Store(client)
+	a.prober = client
 	return stop, nil
 }
 
@@ -132,5 +131,5 @@ func watchPacket(ctx context.Context, cancel context.CancelCauseFunc, a *systemA
 	done := make(chan struct{})
 	var failed atomic.Bool
 	go func() { <-ctx.Done(); failed.Store(a.closeWithEngine(stop) != nil); close(done) }()
-	return &webSession{systemPlan: &a.plan, done: done, cleanupFailed: failed.Load, stopCause: func() error { return context.Cause(ctx) }, close: func() { cancel(nil); <-done }}
+	return &webSession{prober: a.prober, systemPlan: &a.plan, done: done, cleanupFailed: failed.Load, stopCause: func() error { return context.Cause(ctx) }, close: func() { cancel(nil); <-done }}
 }

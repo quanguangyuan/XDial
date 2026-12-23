@@ -2,38 +2,32 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"reflect"
-	"sync/atomic"
 	"time"
 
 	"github.com/kafeifei/xdial/core/config"
-	"github.com/kafeifei/xdial/core/libbox"
 )
 
-// packetEngine is the running Wintun sing-box instance, set once it started
-// and cleared before it stops. The tray only borrows it for the bounded exit
-// address and latency probes of the connection overview; libbox leases the
-// outbound for the probe's lifetime.
-var packetEngine atomic.Pointer[libbox.Libbox]
-
-type lineNetDone struct {
-	gen              uint64
-	id, addr         string
-	addrDone, msDone bool
-	ms               int
+// Retain the reviewed inputs for this dial independently of edits in Settings.
+type activeConnection struct {
+	*connectionLines
+	catalog catalog
+	runner  *latencyRunner
 }
 
-// lineNet belongs to the tray thread, except done and slots. gen drops the
-// results of an earlier connection.
-var lineNet = struct {
-	gen         uint64
-	addr        map[string]string // exit address, "" while unknown
+// Results and pending slots belong to the tray thread. Each new dial owns a
+// different mapping, so a previous worker cannot complete a new request.
+type lineNetState struct {
+	addr        map[string]string
 	addrFailed  map[string]bool
-	ms          map[string]int // >0 ms, <0 failed, absent while unknown
+	ms          map[string]int
 	busy, asked map[string]bool
-	done        chan lineNetDone
-	slots       chan struct{}
-}{done: make(chan lineNetDone, 64), slots: make(chan struct{}, latencyParallel)}
+	queue       []probeRequest
+	pending     [latencyParallel]probeRequest
+}
+
+var lineNet lineNetState
 
 func lineNetReady() {
 	if lineNet.addr == nil {
@@ -42,76 +36,80 @@ func lineNetReady() {
 	}
 }
 
-// probeLineNet asks the running engine for one line's public IPv4 exit and,
-// for lines the standalone monitor does not test, its latency through the
-// running outbound. Only fixed libbox endpoints and the line's test address
-// are contacted.
-func probeLineNet(l shownLine, address, latency bool, target string) {
-	lineNetReady()
-	if l.tag == "" || lineNet.busy[l.id] || (!address && !latency) {
+func probeLineNet(l shownLine, address, latency bool) {
+	a := tray.session.active
+	if a == nil || l.tag == "" || lineNet.busy[l.id] || (!address && !latency) {
 		return
 	}
-	lineNet.busy[l.id] = true
-	if latency {
-		delete(lineNet.ms, l.id)
-	}
-	gen := lineNet.gen
-	go func() {
-		lineNet.slots <- struct{}{}
-		defer func() { <-lineNet.slots }()
-		d := lineNetDone{gen: gen, id: l.id, addrDone: address, msDone: latency, ms: -1}
-		if eng := packetEngine.Load(); eng != nil {
-			if address {
-				if a, e := eng.ProbeOutboundIPForFamily(l.tag, "ipv4", 6000); e == nil {
-					d.addr = a
-				}
-			}
-			if latency {
-				if ms, e := eng.TestOutbound(l.tag, target, 5000); e == nil && ms > 0 {
-					d.ms = ms
-				}
-			}
+	lineNetReady()
+	for i, shown := range a.shown {
+		if shown.id != l.id {
+			continue
 		}
-		lineNet.done <- d
-	}()
+		req := probeRequest{index: uint32(i)}
+		if address {
+			req.flags |= probeAddress
+		}
+		if latency {
+			req.flags |= probeLatency
+			delete(lineNet.ms, l.id)
+		}
+		lineNet.busy[l.id] = true
+		lineNet.queue = append(lineNet.queue, req)
+		return
+	}
 }
 
-func drainLineNet() {
-	lineNetReady()
+func drainLineNet(active *activeConnection) {
 	changed := false
-	defer func() {
-		if changed {
-			refreshLatencyViews()
-		}
-	}()
-	for {
-		select {
-		case d := <-lineNet.done:
-			if d.gen != lineNet.gen {
+	for i, slot := range tray.session.probes.slots {
+		q := lineNet.pending[i]
+		if q.flags != 0 {
+			reply, ready := slot.receive()
+			if !ready {
 				continue
 			}
+			id := active.shown[q.index].id
+			delete(lineNet.busy, id)
+			if q.flags&probeAddress != 0 {
+				addr := netip.AddrFrom4(reply.ipv4)
+				lineNet.addrFailed[id] = addr.IsUnspecified()
+				if !addr.IsUnspecified() {
+					lineNet.addr[id] = addr.String()
+				}
+			}
+			if q.flags&probeLatency != 0 {
+				lineNet.ms[id] = int(reply.ms)
+			}
+			lineNet.pending[i] = probeRequest{}
 			changed = true
-			delete(lineNet.busy, d.id)
-			if d.addrDone {
-				lineNet.addr[d.id] = d.addr
-				lineNet.addrFailed[d.id] = d.addr == ""
-			}
-			if d.msDone {
-				lineNet.ms[d.id] = d.ms
-			}
-		default:
-			return
 		}
+		if len(lineNet.queue) > 0 {
+			req := lineNet.queue[0]
+			lineNet.queue = lineNet.queue[1:]
+			if slot.send(req) == nil {
+				lineNet.pending[i] = req
+			} else {
+				id := active.shown[req.index].id
+				delete(lineNet.busy, id)
+				if req.flags&probeAddress != 0 {
+					lineNet.addrFailed[id] = true
+				}
+				if req.flags&probeLatency != 0 {
+					lineNet.ms[id] = 0
+				}
+				changed = true
+			}
+		}
+	}
+	if changed {
+		refreshLatencyViews()
 	}
 }
 
-// showConnected rebuilds the overview and the alert band of the tray panel.
-func showConnected(lr *latencyRunner, failing []string, all bool, inUse []string) {
-	_, urls, _, ok := latencyLines()
-	if !ok {
-		return
-	}
-	drainLineNet()
+func showConnected(active *activeConnection, failing []string, all bool) {
+	lineNetReady()
+	lr, inUse := active.runner, active.inUse
 	monitored, failed := map[string]bool{}, map[string]bool{}
 	for _, id := range inUse {
 		monitored[id] = true
@@ -121,10 +119,10 @@ func showConnected(lr *latencyRunner, failing []string, all bool, inUse []string
 	}
 	var rows []liveLine
 	latency := map[string]string{}
-	for _, l := range latencyCache.shown {
+	for _, l := range active.shown {
 		if l.tag != "" && !lineNet.asked[l.id] {
 			lineNet.asked[l.id] = true
-			probeLineNet(l, true, !monitored[l.id], urls[l.id])
+			probeLineNet(l, true, !monitored[l.id])
 		}
 		lat := ""
 		if monitored[l.id] {
@@ -150,7 +148,7 @@ func showConnected(lr *latencyRunner, failing []string, all bool, inUse []string
 		}
 		name := l.name
 		if name == "" {
-			name = tray.catalog.line(l.id).name
+			name = active.catalog.line(l.id).name
 		}
 		rows = append(rows, liveLine{id: l.id, name: name, address: addr, latency: lat, failing: failed[l.id], retest: monitored[l.id] || l.tag != ""})
 		latency[l.id] = lat
@@ -160,10 +158,11 @@ func showConnected(lr *latencyRunner, failing []string, all bool, inUse []string
 	}
 	health := lineHealth{all: all}
 	for _, id := range failing {
-		health.names = append(health.names, tray.catalog.line(id).name)
+		health.names = append(health.names, active.catalog.line(id).name)
 		health.retrying = health.retrying || lr.jobs.probes[id] != nil
 	}
-	routes := tray.catalog.panelRoutes(tray.catalog.scene(tray.catalog.active), func(id string) string { return latency[id] })
+	routes := active.catalog.panelRoutes(active.catalog.scene(active.catalog.active), func(id string) string { return latency[id] })
+	drainLineNet(active)
 	setConnected(health, rows, routes)
 }
 
@@ -184,8 +183,7 @@ func clearConnected() {
 	if lineNet.addr == nil && home.lines == nil && home.routes == nil && !home.health.alerting() {
 		return
 	}
-	lineNet.gen++
-	lineNet.addr = nil
+	lineNet = lineNetState{}
 	setConnected(lineHealth{}, nil, nil)
 	home.details = false
 }
@@ -193,11 +191,11 @@ func clearConnected() {
 // retestFailingLines is 重新测速 in the alert band: retest every failing
 // in-use line now, as the Mac retryFailedLines does.
 func retestFailingLines() {
-	lr := liveLatency
-	lines, urls, inUse, ok := latencyLines()
-	if lr == nil || lr.monitor == nil || !ok {
+	active := tray.session.active
+	if active == nil || active.runner.monitor == nil || tray.phase != trayOnline {
 		return
 	}
+	lr, lines, urls, inUse := active.runner, active.lines, active.urls, active.inUse
 	failing, _ := lr.alerting(inUse)
 	for _, id := range failing {
 		startMonitorProbe(lr, id, lines, urls)
@@ -215,11 +213,11 @@ func startMonitorProbe(lr *latencyRunner, id string, lines map[string]config.Lin
 
 // retestLine is the ↻ on one overview row.
 func retestLine(id string) {
-	lr := liveLatency
-	lines, urls, inUse, ok := latencyLines()
-	if lr == nil || lr.monitor == nil || !ok {
+	active := tray.session.active
+	if active == nil || active.runner.monitor == nil || tray.phase != trayOnline {
 		return
 	}
+	lr, lines, urls, inUse := active.runner, active.lines, active.urls, active.inUse
 	for _, m := range inUse {
 		if m == id {
 			startMonitorProbe(lr, id, lines, urls)
@@ -227,10 +225,10 @@ func retestLine(id string) {
 			return
 		}
 	}
-	for _, l := range latencyCache.shown {
+	for _, l := range active.shown {
 		if l.id == id {
 			lineNetReady()
-			probeLineNet(l, lineNet.addrFailed[id], true, urls[id])
+			probeLineNet(l, lineNet.addrFailed[id], true)
 		}
 	}
 	pollLatency()
@@ -238,11 +236,20 @@ func retestLine(id string) {
 
 // connectedLine returns the overview entry of a line the connection uses.
 func connectedLine(id string) (shownLine, bool) {
-	if tray.phase != trayOnline || latencyCache.revision != tray.catalog.revision {
+	active := tray.session.active
+	if tray.phase != trayOnline || active == nil {
 		return shownLine{}, false
 	}
-	for _, l := range latencyCache.shown {
+	for _, l := range active.shown {
 		if l.id == id {
+			if active.catalog.revision != tray.catalog.revision && id != "direct" {
+				saved, _, ok := latencyLines()
+				a, b := active.lines[id], saved[id]
+				a.Name, b.Name = "", ""
+				if !ok || a.ID == "" || !reflect.DeepEqual(a, b) {
+					return shownLine{}, false
+				}
+			}
 			return l, true
 		}
 	}
@@ -281,13 +288,12 @@ func connectedAddress(id string) string {
 // engineTestable reports a line only the running connection can test.
 func engineTestable(id string) (shownLine, bool) {
 	l, ok := connectedLine(id)
-	return l, ok && l.tag != "" && packetEngine.Load() != nil
+	return l, ok && l.tag != "" && tray.session.probes != nil
 }
 
 // testThroughEngine tests the listed lines that the standalone probe cannot
 // reach, through the running connection. It returns how many started.
 func testThroughEngine(rows []memberChoice) int {
-	_, urls, _, _ := latencyLines()
 	n := 0
 	for _, row := range rows {
 		c := tray.catalog.line(row.id)
@@ -295,7 +301,7 @@ func testThroughEngine(rows []memberChoice) int {
 			continue
 		}
 		if l, ok := engineTestable(row.id); ok && !lineNet.busy[row.id] {
-			probeLineNet(l, lineNet.addrFailed[row.id] || lineNet.addr[row.id] == "", true, urls[row.id])
+			probeLineNet(l, lineNet.addrFailed[row.id] || lineNet.addr[row.id] == "", true)
 			n++
 		}
 	}

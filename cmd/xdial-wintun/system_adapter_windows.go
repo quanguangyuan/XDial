@@ -20,6 +20,7 @@ const systemCleanupWarning = "无法确认临时网卡和路由已移除。请�
 // Operate only on a fresh adapter's LUID. Never use sing-tun's default
 // route expansion, global DNS interception or strict routing filters here.
 type systemAdapter struct {
+	prober       outboundProber
 	dev          tun.WinTun
 	id           winipcfg.LUID
 	plan         systemPlan

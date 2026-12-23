@@ -22,8 +22,6 @@ var latencyCache struct {
 	ok       bool
 	lines    map[string]config.Line
 	urls     map[string]string
-	inUse    []string
-	shown    []shownLine
 }
 
 func latencyRunnerNow() *latencyRunner {
@@ -35,38 +33,27 @@ func latencyRunnerNow() *latencyRunner {
 
 // latencyLines reads the exact saved Lines once per catalog revision. Group
 // members use their group's test address, as the Mac does.
-func latencyLines() (map[string]config.Line, map[string]string, []string, bool) {
+func latencyLines() (map[string]config.Line, map[string]string, bool) {
 	c := &latencyCache
 	if c.revision == tray.catalog.revision && c.lines != nil {
-		return c.lines, c.urls, c.inUse, c.ok
+		return c.lines, c.urls, c.ok
 	}
-	c.revision, c.ok, c.lines, c.urls, c.inUse = tray.catalog.revision, false, map[string]config.Line{}, map[string]string{}, nil
+	c.revision, c.ok, c.lines, c.urls = tray.catalog.revision, false, map[string]config.Line{}, map[string]string{}
 	lib, e := currentLibrary()
 	if e != nil || tray.catalog.checkSnapshot(lib) != nil {
-		return c.lines, c.urls, nil, false
+		return c.lines, c.urls, false
 	}
 	raw, e := config.ProfileLibraryRuntime(lib)
 	if e != nil {
-		return c.lines, c.urls, nil, false
+		return c.lines, c.urls, false
 	}
 	p, e := config.ParseRuntimeProfile([]byte(raw))
 	if e != nil {
-		return c.lines, c.urls, nil, false
+		return c.lines, c.urls, false
 	}
-	for _, l := range p.Lines {
-		c.lines[l.ID] = l
-	}
-	for _, l := range p.Lines {
-		if l.IsGroup() && l.GroupURL != "" {
-			for _, m := range l.GroupMembers {
-				if _, set := c.urls[m]; !set {
-					c.urls[m] = l.GroupURL
-				}
-			}
-		}
-	}
-	c.inUse, c.shown, c.ok = inUseLines(p), connectedLines(p), true
-	return c.lines, c.urls, c.inUse, true
+	c.lines, c.urls = lineInputs(p)
+	c.ok = true
+	return c.lines, c.urls, true
 }
 
 // probeLine runs the shared standalone probe: only this proxy and one
@@ -93,7 +80,7 @@ func probeLine(l config.Line, target string) latencyResult {
 
 // toggleLatency starts the probes of one control, or stops a running one.
 func toggleLatency(key latencyControl, rows []memberChoice) {
-	lines, urls, _, ok := latencyLines()
+	lines, urls, ok := latencyLines()
 	if !ok {
 		showError(errChanged)
 		return
@@ -134,33 +121,34 @@ func latencyLabel(id string) string {
 
 // pollLatency runs on the tray timer.
 func pollLatency() {
-	online := homeMode() && !previewOnly() && tray.phase == trayOnline
-	if liveLatency == nil && !online {
-		return
-	}
-	lr := latencyRunnerNow()
+	active := tray.session.active
 	now := time.Now()
-	changed := lr.drain(now)
+	changed := false
+	if liveLatency != nil {
+		changed = latencyRunnerNow().drain(now)
+	}
 	alert := ""
-	if online {
-		if lines, urls, inUse, ok := latencyLines(); ok {
-			for _, id := range lr.watch(now, inUse) {
-				lr.start(latencyControl{group: "monitor", line: id}, latencyScope{targets: []string{id}}, lines, func(id string) string { return urls[id] }, probeLine)
-				changed = true
-			}
-			failing, all := lr.alerting(inUse)
-			alert = alertText(failing)
-			showConnected(lr, failing, all, inUse)
-			if all && !lr.noticed {
-				lr.noticed = true
-				notifyUser(loadStartup().NotifyDisconnect, "线路异常", "当前连接使用的线路都连续测速失败。连接仍保持，可在设置 → 线路重新测速。")
-			} else if !all {
-				lr.noticed = false
-			}
+	if active != nil && tray.phase == trayOnline {
+		lr := active.runner
+		if lr != liveLatency {
+			changed = lr.drain(now) || changed
+		}
+		for _, id := range lr.watch(now, active.inUse) {
+			startMonitorProbe(lr, id, active.lines, active.urls)
+			changed = true
+		}
+		failing, all := lr.alerting(active.inUse)
+		alert = alertText(active.catalog, failing)
+		showConnected(active, failing, all)
+		if all && !lr.noticed {
+			lr.noticed = true
+			notifyUser(loadStartup().NotifyDisconnect, "线路异常", "当前连接使用的线路都连续测速失败。连接仍保持，可在托盘重新测速。")
+		} else if !all {
+			lr.noticed = false
 		}
 	} else {
-		if lr.monitor != nil {
-			lr.unwatch()
+		if liveLatency != nil && liveLatency.monitor != nil {
+			liveLatency.unwatch()
 		}
 		clearConnected()
 	}
@@ -174,12 +162,12 @@ func pollLatency() {
 	}
 }
 
-func alertText(failing []string) string {
+func alertText(c catalog, failing []string) string {
 	switch len(failing) {
 	case 0:
 		return ""
 	case 1:
-		name := tray.catalog.line(failing[0]).name
+		name := c.line(failing[0]).name
 		return tr("「"+name+"」连续测速失败", "Latency tests keep failing on “"+name+"”")
 	}
 	return tr(fmt.Sprintf("%d 条线路连续测速失败", len(failing)), fmt.Sprintf("Latency tests keep failing on %d lines", len(failing)))

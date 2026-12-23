@@ -27,6 +27,7 @@ const (
 )
 
 type webSession struct {
+	prober        outboundProber
 	systemPlan    *systemPlan
 	systemDNS     *systemDNSStats
 	cleanupFailed func() bool

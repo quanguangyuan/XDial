@@ -69,9 +69,14 @@ func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 // No stream crosses the UAC boundary. Each event carries one bit.
 // The worker watches the tray process independently of the Stop event.
-type traySession struct{ proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway, focus, failed, stopping windows.Handle }
+type traySession struct {
+	probes                                                                                                       *probeChannel
+	active                                                                                                       *activeConnection
+	proc, ready, stop, verified, starting, cleaned, resume, checking, restored, gateway, focus, failed, stopping windows.Handle
+}
 
 func (s *traySession) close() {
+	s.probes.close()
 	s.releaseGateway()
 	for _, h := range []windows.Handle{s.proc, s.ready, s.stop, s.verified, s.starting, s.cleaned, s.resume, s.checking, s.restored, s.focus, s.failed, s.stopping} {
 		if h != 0 {
