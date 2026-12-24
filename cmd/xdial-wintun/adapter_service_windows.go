@@ -98,6 +98,21 @@ func brokerInstall(remove bool) error {
 		_, e := removeBroker(m, exe)
 		return e
 	}
+	// A previous interrupted install can leave the service behind after the
+	// installer has rolled back its files and registry values. Recover only a
+	// service that is still bound to this exact image and a valid desktop SID.
+	// A service owned by another image or user must never be taken over.
+	if existing, openErr := m.OpenService(brokerName()); openErr == nil {
+		owned := ownBroker(existing, exe)
+		started := owned && startBroker(existing)
+		existing.Close()
+		if started {
+			return nil
+		}
+		return windows.ERROR_SERVICE_EXISTS
+	} else if openErr != windows.ERROR_SERVICE_DOES_NOT_EXIST {
+		return openErr
+	}
 	// Bind to the interactive desktop owner, including over-the-shoulder UAC.
 	shell, _, _ := user32.NewProc("GetShellWindow").Call()
 	var pid uint32
