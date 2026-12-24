@@ -51,7 +51,12 @@ func installedHome() bool {
 // The command line prefix the service was registered with. The bound
 // desktop user's SID follows it.
 func brokerCommand(image string) string { return windows.EscapeArg(image) + " -adapter-service " }
-func processIdentity(pid uint32, sameImage bool) (string, error) {
+// processIdentity returns the SID of a process that is allowed to represent
+// the interactive desktop user. UAC's "Never notify" policy makes the shell
+// and its children elevated even for ordinary launches, so callers must state
+// whether that token shape is valid for their operation. Same-image checks
+// still apply to adapter and update requests.
+func processIdentity(pid uint32, sameImage, allowElevated bool) (string, error) {
 	if pid == 0 {
 		return "", errLease
 	}
@@ -66,7 +71,7 @@ func processIdentity(pid uint32, sameImage bool) (string, error) {
 	}
 	defer t.Close()
 	u, e := t.GetTokenUser()
-	if e != nil || u.User.Sid == nil || t.IsElevated() {
+	if e != nil || u.User.Sid == nil || (!allowElevated && t.IsElevated()) {
 		return "", errLease
 	}
 	if sameImage {
@@ -100,7 +105,9 @@ func brokerInstall(remove bool) error {
 		return errLease
 	}
 	windows.GetWindowThreadProcessId(windows.HWND(shell), &pid)
-	sid, e := processIdentity(pid, false)
+	// With UAC disabled, Explorer is elevated. The SID still identifies the
+	// interactive desktop owner and is used to bind this service.
+	sid, e := processIdentity(pid, false, true)
 	if e != nil {
 		return e
 	}
@@ -322,7 +329,7 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 }
 func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapterOwner) bool {
 	pid := pipePID(c, false)
-	sid, e := processIdentity(pid, false)
+	sid, e := processIdentity(pid, false, true)
 	if e != nil || sid != s.sid {
 		return true
 	}
@@ -343,7 +350,7 @@ func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapt
 		}
 		return sendFrame(c, []byte{1}) == nil
 	}
-	if _, e = processIdentity(pid, true); e != nil {
+	if _, e = processIdentity(pid, true, true); e != nil {
 		finishBroker(c)
 		return true
 	}

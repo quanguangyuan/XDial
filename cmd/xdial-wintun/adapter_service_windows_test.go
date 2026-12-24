@@ -62,3 +62,10 @@ func TestLeasePipeWindows(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestProcessIdentityAllowsElevatedDesktopPolicy(t *testing.T) {
+	sid, e := processIdentity(uint32(os.Getpid()), true, true)
+	if e != nil || sid == "" {
+		t.Fatalf("elevated desktop identity was rejected: sid=%q err=%v", sid, e)
+	}
+}
