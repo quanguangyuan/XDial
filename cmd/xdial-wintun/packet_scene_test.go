@@ -133,6 +133,23 @@ func TestDirectSceneReview(t *testing.T) {
 	}
 }
 
+func TestPacketPayloadAdmissionIncludesDirectSessions(t *testing.T) {
+	for _, payload := range []string{
+		packetMarker + "revision:gateway",
+		proxyMarker + "revision",
+		directMarker + "revision",
+	} {
+		if !isPacketPayload(payload) {
+			t.Fatalf("packet payload rejected: %q", payload)
+		}
+	}
+	for _, payload := range []string{"", "+scene-malformed", "+direct-malformed"} {
+		if isPacketPayload(payload) {
+			t.Fatalf("invalid packet payload admitted: %q", payload)
+		}
+	}
+}
+
 func TestPacketProfileIgnoresUnusedResources(t *testing.T) {
 	p := scopedFixture()
 	p.Lines = append(p.Lines,

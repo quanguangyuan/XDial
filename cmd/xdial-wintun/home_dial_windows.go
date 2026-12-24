@@ -72,14 +72,12 @@ func dialHome(auto bool) error {
 	if auto && !installedHome() {
 		return errAutoSkipped{"便携版不支持自动连接"}
 	}
-	// Automatic selection keeps an all-direct scene disconnected. A manual
-	// click still starts the same direct packet session as macOS.
+	// An all-direct scene still starts the packet session. This mirrors the
+	// Mac home screen: automatic selection may show the scene as connected
+	// while all traffic remains direct and no AnyConnect tunnel is created.
 	scene := tray.catalog.scene(tray.catalog.active)
 	direct := scene.vpnID == "" && !scene.routed
 	proxy := scene.vpnID == "" && scene.routed
-	if direct && auto {
-		return errAutoSkipped{"自动选择保持直连"}
-	}
 	sel, slot, target := tray.catalog.proxySelection(), "", ""
 	if direct {
 		sel = tray.catalog.directSelection()

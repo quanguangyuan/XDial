@@ -40,6 +40,15 @@ func packetRequest(sel systemSelection) string {
 func directRequest(sel systemSelection) string {
 	return fmt.Sprintf("%s%x", directMarker, sel.revision)
 }
+
+// isPacketPayload is the single admission check shared by the desktop worker
+// and the reviewed profile path. Direct-only scenes use their own marker even
+// though they still run through the sing-box packet engine.
+func isPacketPayload(payload string) bool {
+	return strings.HasPrefix(payload, packetMarker) ||
+		strings.HasPrefix(payload, proxyMarker) ||
+		strings.HasPrefix(payload, directMarker)
+}
 func directSlot(edition, scene string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(edition+"\x00direct\x00"+scene)))
 }

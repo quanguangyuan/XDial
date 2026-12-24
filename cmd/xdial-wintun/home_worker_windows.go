@@ -183,7 +183,7 @@ func loginCause(status string) error {
 }
 
 func workerPacket(slot, payload string) (string, error) {
-	if !strings.HasPrefix(payload, packetMarker) && !strings.HasPrefix(payload, proxyMarker) {
+	if !isPacketPayload(payload) {
 		return "", errChanged
 	}
 	dir, e := editionDir()

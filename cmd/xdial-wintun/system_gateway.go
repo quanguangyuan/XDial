@@ -24,9 +24,9 @@ func (c catalog) systemSelection(sample bool) systemSelection {
 	return systemSelection{revision: c.revision, scene: c.active, line: c.selected().id, server: server}
 }
 
-// directSelection is the explicit, manual connection of an all-direct
-// scenario. It keeps the same reviewed library snapshot as a VPN selection,
-// but carries no account or gateway. Automatic recovery must never request it.
+// directSelection is the reviewed connection of an all-direct scenario. It
+// keeps the same library snapshot as a VPN selection, but carries no account
+// or gateway. Manual and automatic home sessions may request it.
 func (c catalog) directSelection() systemSelection {
 	sc := c.scene(c.active)
 	if sc.id == "" || sc.routed || sc.vpnID != "" {
