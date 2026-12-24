@@ -66,6 +66,12 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${LABEL}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "Comments" "${REV}"
 
+!if "${MODE}" == "Employee"
+!ifdef FULLREV
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "XDialUpdate" "xdial-windows-employee/amd64/${FULLREV}"
+!endif
+!endif
+
 Var OldName
 Var OldVersion
 Var OldBuild
@@ -251,18 +257,22 @@ Section
  StrCmp $0 0 0 upgrade_broken
  StrCmp $1 0 upgrade_kept upgrade_broken
  upgrade_untouched:
+ WriteRegStr HKLM "${KEY}" "UpdateResult" "unchanged"
  MessageBox MB_ICONSTOP "未能准备升级，原版本未改动。" /SD IDOK
  SetErrorLevel 1
  Abort
  upgrade_kept:
+ WriteRegStr HKLM "${KEY}" "UpdateResult" "restored"
  MessageBox MB_ICONSTOP "升级未完成，原版本已恢复运行。请从开始菜单重新打开托盘，稍后再试。" /SD IDOK
  SetErrorLevel 1
  Abort
  upgrade_broken:
+ WriteRegStr HKLM "${KEY}" "UpdateResult" "broken"
  MessageBox MB_ICONSTOP "升级未完成，且未能恢复原网卡服务。请在「已安装的应用」卸载 XDial 后重新安装。账号和配置会保留。" /SD IDOK
  SetErrorLevel 1
  Abort
  done:
+ WriteRegStr HKLM "${KEY}" "UpdateResult" "success"
  ; Both a successful new install and an upgrade arrive here. Use the common
  ; desktop so elevation with a different admin account still gives the user
  ; the shortcut. Copy the Start link without replacing any existing file.

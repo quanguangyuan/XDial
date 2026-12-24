@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/netip"
 	"testing"
 	"unsafe"
 
@@ -62,7 +63,15 @@ func TestWifiConnectedSelectionSchedulesReconnect(t *testing.T) {
 	tray.homeSession = true
 	tray.phase = trayOnline
 	wifi = wifiSession{armed: true}
+	oldPath := regionPath
+	defer func() { regionPath = oldPath }()
+	path := networkPath{luid: 1, source: netip.MustParseAddr("192.0.2.2"), hop: netip.MustParseAddr("192.0.2.1")}
+	regionPath = func() networkPath { return path }
 	processWifi(wifiReading{name: "Home"})
+	if tray.phase != trayOnline || wifi.pendingScene != "" {
+		t.Fatal("stopped before preparation")
+	}
+	processWifi(wifiReading{name: "Home", prepared: "direct-scene", path: path})
 	if tray.phase != trayStopping || wifi.pendingScene != "direct-scene" || tray.catalog.active != "office" || !tray.catalog.automatic {
 		t.Fatalf("connected Wi-Fi switch was not deferred: pending=%q active=%q automatic=%t", wifi.pendingScene, tray.catalog.active, tray.catalog.automatic)
 	}

@@ -237,7 +237,7 @@ func dialHome(auto bool) error {
 	tray.diagnostic.record(workerStarted, time.Now())
 	liveLatency = newLatencyRunner(sel.revision)
 	s.active = &activeConnection{connectionLines: snapshot, catalog: tray.catalog, runner: liveLatency}
-	live.start(raw, sel)
+	live.start(raw, sel, tray.catalog.automatic)
 	if tray.quitting {
 		stopTray()
 	}
@@ -302,8 +302,8 @@ func pollHome() {
 					showError(err)
 				} else {
 					wifi.armed = true
-					wifi.status = "已自动切换到「" + sceneTitle(pendingScene) + "」"
-					notifyUser(loadStartup().NotifyScenario, "场景已切换", tr("已自动切换到「"+sceneTitle(pendingScene)+"」", "Switched automatically to “"+sceneTitle(pendingScene)+"”"))
+					wifi.confirming = pendingScene
+					wifi.status = "正在连接「" + sceneTitle(pendingScene) + "」"
 				}
 			}
 		}
@@ -320,6 +320,11 @@ func pollHome() {
 	case noticeOnline:
 		if tray.phase == trayStarting {
 			recoveryOnline()
+			if id := wifi.confirming; id != "" && id == tray.catalog.active {
+				wifi.status = "已自动切换到「" + sceneTitle(id) + "」"
+				notifyUser(loadStartup().NotifyScenario, "场景已切换", tr(wifi.status, "Switched automatically to “"+sceneTitle(id)+"”"))
+			}
+			wifi.confirming = ""
 		}
 		tray.ready(time.Now())
 		// The worker reads the library before it reports ready.

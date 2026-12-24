@@ -48,7 +48,9 @@ func livePlan(lib string) (digest [32]byte, ok bool) {
 		return digest, false
 	}
 	sel := c.systemSelection(false)
-	if sel.server == "" {
+	if c.directSelection().direct {
+		sel = c.directSelection()
+	} else if sel.server == "" {
 		sel = c.proxySelection()
 	}
 	raw, err := packetProfile(lib, sel)
@@ -93,10 +95,9 @@ type liveEdits struct {
 	reconnect        bool // the user asked to apply: dial once the session ended
 }
 
-func (l *liveEdits) start(raw string, sel systemSelection) {
+func (l *liveEdits) start(raw string, sel systemSelection, automatic bool) {
 	digest, ok := planFingerprint(raw, sel)
-	c, e := projectLibrary(raw)
-	*l = liveEdits{applied: digest, appliedAutomatic: e == nil && c.automatic, running: ok}
+	*l = liveEdits{applied: digest, appliedAutomatic: automatic, running: ok}
 }
 
 // observe returns true when the saved library newly differs from the plan.

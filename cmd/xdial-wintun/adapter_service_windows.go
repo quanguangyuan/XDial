@@ -51,11 +51,12 @@ func installedHome() bool {
 // The command line prefix the service was registered with. The bound
 // desktop user's SID follows it.
 func brokerCommand(image string) string { return windows.EscapeArg(image) + " -adapter-service " }
+
 // processIdentity returns the SID of a process that is allowed to represent
 // the interactive desktop user. UAC's "Never notify" policy makes the shell
 // and its children elevated even for ordinary launches, so callers must state
-// whether that token shape is valid for their operation. Same-image checks
-// still apply to adapter and update requests.
+// whether that token shape is valid for their operation. Adapter requests require the installed
+// image. Updates stream bytes and require independent release verification.
 func processIdentity(pid uint32, sameImage, allowElevated bool) (string, error) {
 	if pid == 0 {
 		return "", errLease
@@ -295,6 +296,7 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 	if e != nil || sid.String() != s.sid {
 		return false, 1
 	}
+
 	listener, e := winio.ListenPipe(brokerPipe(), brokerConfig(s.sid))
 	if e != nil {
 		return false, 2
@@ -307,6 +309,9 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 	defer o.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if employeeProfile != "" {
+		cleanPreviousStage(ctx)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -359,11 +364,12 @@ func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapt
 		return true
 	}
 	if req, update := parseBrokerUpdateFrame(body); update {
-		if _, e = brokerUpdateAllowed(req, sid); e != nil || launchBrokerUpdate(req.Path) != nil {
+		if stageBrokerUpdate(ctx, c, req) != nil {
 			finishBroker(c)
 			return true
 		}
-		return sendFrame(c, []byte{1}) == nil
+		_ = sendFrame(c, []byte{1})
+		return true
 	}
 	if _, e = processIdentity(pid, true, true); e != nil {
 		finishBroker(c)

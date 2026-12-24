@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+
 	"time"
 
 	"github.com/tailscale/go-winio"
@@ -17,10 +17,9 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const brokerUpdatePrefix = "XDIAL-UPDATE-V1\n"
+const brokerUpdatePrefix = "XDIAL-UPDATE-V2\n"
 
 type brokerUpdateRequest struct {
-	Path string   `json:"path"`
 	Args []string `json:"args"`
 }
 
@@ -43,91 +42,12 @@ func parseBrokerUpdateFrame(body []byte) (brokerUpdateRequest, bool) {
 	return req, true
 }
 
-func profilePathForSID(sid string) (string, bool) {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\`+sid, registry.QUERY_VALUE|registry.WOW64_64KEY)
-	if err != nil {
-		return "", false
-	}
-	defer k.Close()
-	p, _, err := k.GetStringValue("ProfileImagePath")
-	if err != nil {
-		return "", false
-	}
-	p = os.ExpandEnv(p)
-	return p, filepath.IsAbs(p) && filepath.Clean(p) == p
-}
-
-func brokerUpdateRoot(sid string) (string, bool) {
-	profile, ok := profilePathForSID(sid)
-	if !ok {
-		return "", false
-	}
-	return filepath.Join(profile, "AppData", "Local", dataFolder, editionFolder(), "updates"), true
-}
-
-func plainUpdatePath(path string) bool {
-	fi, err := os.Lstat(path)
-	return err == nil && fi.Mode().IsRegular() && !reparsePoint(fi)
-}
-
-func plainUpdateDir(path string) bool {
-	fi, err := os.Lstat(path)
-	return err == nil && plainDir(fi)
-}
-
-func brokerUpdateAllowed(req brokerUpdateRequest, sid string) (string, error) {
-	current, ok := runningVersion()
-	if !ok {
-		return "", errors.New("untrusted current version")
-	}
-	root, ok := brokerUpdateRoot(sid)
-	if !ok {
-		return "", errors.New("invalid update directory")
-	}
-	rel, err := validateBrokerUpdateRequest(req, current, root)
-	if err != nil {
-		return "", err
-	}
-	if verifyInstaller(req.Path, rel) != nil {
-		return "", errors.New("update verification failed")
-	}
-	return req.Path, nil
-}
-
-// validateBrokerUpdateRequest performs all checks that do not depend on the
-// installer's Authenticode signature. Keeping this separate makes the service
-// boundary testable without ever accepting an unverified executable.
-func validateBrokerUpdateRequest(req brokerUpdateRequest, current appVersion, root string) (updateRelease, error) {
-	if (len(req.Args) != 5 && len(req.Args) != 6) || !filepath.IsAbs(req.Path) || filepath.Clean(req.Path) != req.Path {
-		return updateRelease{}, errors.New("invalid update request")
-	}
-	rel, ok := updateArguments(req.Args, current)
-	if !ok {
-		return updateRelease{}, errors.New("invalid update version")
-	}
-	if !plainUpdateDir(root) || !plainUpdatePath(req.Path) {
-		return updateRelease{}, errors.New("invalid update directory")
-	}
-	want := filepath.Join(root, rel.fileName())
-	if !strings.EqualFold(req.Path, want) {
-		return updateRelease{}, errors.New("invalid update path")
-	}
-	return rel, nil
-}
-
-func launchBrokerUpdate(path string) error {
-	cmd := exec.Command(path, "/S", "/UPDATEONLY", "/FULLCODE")
-	cmd.Dir = filepath.Dir(path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
-}
-
 func requestBrokerUpdate(path string, rel updateRelease) error {
 	args := []string{rel.version.name, strconv.Itoa(rel.version.build), rel.revision, strconv.FormatInt(rel.size, 10), rel.sha256}
 	if rel.version.display != "" {
 		args = append(args, rel.version.display)
 	}
-	body, err := brokerUpdateFrame(brokerUpdateRequest{Path: path, Args: args})
+	body, err := brokerUpdateFrame(brokerUpdateRequest{Args: args})
 	if err != nil {
 		return err
 	}
@@ -138,7 +58,7 @@ func requestBrokerUpdate(path string, rel updateRelease) error {
 		return errLease
 	}
 	defer c.Close()
-	if pipePID(c, true) != brokerPID() {
+	if pid := pipePID(c, true); pid == 0 || pid != brokerPID() {
 		return errLease
 	}
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -149,6 +69,21 @@ func requestBrokerUpdate(path string, rel updateRelease) error {
 	if err := sendFrame(c, body); err != nil {
 		return err
 	}
+	if c.SetDeadline(time.Now().Add(90*time.Second)) != nil {
+		return errLease
+	}
+	ready, err := nextFrame(c, 1)
+	if err != nil || len(ready) != 1 || ready[0] != 2 {
+		return errLease
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if _, err = io.CopyN(c, file, rel.size); err != nil {
+		return err
+	}
 	ack, err := nextFrame(c, 1)
 	if err != nil || len(ack) != 1 || ack[0] != 1 {
 		return errLease
@@ -156,13 +91,27 @@ func requestBrokerUpdate(path string, rel updateRelease) error {
 	return nil
 }
 
-func waitBrokerUpdate(image string, rel updateRelease) bool {
+func waitBrokerUpdate(image string, rel updateRelease) error {
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
-		if facts := readInstallFacts(filepath.Dir(image)); matchesInstallation(facts, rel.version, rel.revision) && brokerPID() != 0 {
-			return true
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, updateResultKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
+		if err == nil {
+			state, _, _ := k.GetStringValue("UpdateResult")
+			k.Close()
+			switch state {
+			case "success":
+				if matchesInstallation(readInstallFacts(filepath.Dir(image)), rel.version, rel.revision) && brokerPID() != 0 {
+					return nil
+				}
+			case "unchanged":
+				return errors.New(tr("更新未完成，原版本未改动。请稍后重试。", "Update failed before replacement. Try again later."))
+			case "restored":
+				return errors.New(tr("更新失败，原版本已恢复。请重新打开 XDial。", "Update failed. The old version was restored. Reopen XDial."))
+			case "broken":
+				return errors.New(tr("更新失败，未能恢复原服务。请使用完整安装包修复。", "Service recovery failed. Repair with the full installer."))
+			}
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return false
+	return errors.New(tr("更新等待超时，结果尚未确认。请先检查版本和服务状态，避免重复安装。", "Update timed out. Check the installed version and service before retrying."))
 }

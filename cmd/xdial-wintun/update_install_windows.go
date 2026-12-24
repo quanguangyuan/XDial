@@ -50,8 +50,12 @@ func applyUpdate(args []string) int {
 		return updateInvalid
 	}
 	applyUIPreferences()
-	if err = requestBrokerUpdate(path, rel); err != nil || !waitBrokerUpdate(image, rel) {
-		showError(errors.New(tr("服务没有完成更新，请点击“重试安装”。更新失败不会替换当前程序。", "The service did not complete the update. Click “Retry Installation”. The current program was left unchanged.")))
+	if err = requestBrokerUpdate(path, rel); err != nil {
+		showError(errors.New(tr("服务未确认更新请求，请检查网络和版本后重试。", "The service did not acknowledge the update. Check your network and version.")))
+		return updateReported
+	}
+	if err = waitBrokerUpdate(image, rel); err != nil {
+		showError(err)
 		return updateReported
 	}
 	cmd := exec.Command(image)

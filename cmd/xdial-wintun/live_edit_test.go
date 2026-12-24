@@ -91,7 +91,7 @@ func TestLivePlanPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	var l liveEdits
-	l.start(raw, sel)
+	l.start(raw, sel, c.automatic)
 	if !l.running || l.observe(base) || l.pending {
 		t.Fatal("unchanged library marked pending")
 	}
@@ -150,7 +150,7 @@ func TestProxyLivePlanPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state liveEdits
-	state.start(raw, sel)
+	state.start(raw, sel, c.automatic)
 	p.Lines[1].Name = "renamed"
 	p.Lines[3].VMessPort = 8443 // unreachable line
 	unchanged, _ := proxyLibrary(t, p, "proxy")
