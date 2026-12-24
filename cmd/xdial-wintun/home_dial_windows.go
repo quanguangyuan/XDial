@@ -314,7 +314,7 @@ func pollHome() {
 // A managed dial inherits the tray's standard user token. Never fall back
 // to runas if service admission or startup fails.
 func (s *traySession) launchManaged(exe, key, id string) error {
-	if windows.GetCurrentProcessToken().IsElevated() || s.create(key) != nil {
+	if elevatedDesktopRejected() || s.create(key) != nil {
 		return errLease
 	}
 	var si windows.StartupInfo

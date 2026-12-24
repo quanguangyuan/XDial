@@ -74,7 +74,7 @@ func run() error {
 		case "-login":
 			// Started by the per-user Run entry. Stay hidden, never prompt,
 			// and quietly yield to an instance that is already running.
-			if len(os.Args) != 2 || !installedHome() || windows.GetCurrentProcessToken().IsElevated() {
+			if len(os.Args) != 2 || !installedHome() || elevatedDesktopRejected() {
 				return nil
 			}
 			loginLaunch = true
@@ -87,7 +87,7 @@ func run() error {
 			}
 			return e
 		case "-managed-home-worker":
-			if len(os.Args) != 3 || !installedHome() || windows.GetCurrentProcessToken().IsElevated() {
+			if len(os.Args) != 3 || !installedHome() || elevatedDesktopRejected() {
 				return errLease
 			}
 			return runSystemWorker(os.Args[2], true)
@@ -95,7 +95,7 @@ func run() error {
 	}
 	// Read-only check of the bundled policy. Never open the user library or vault.
 	if len(os.Args) == 2 && os.Args[1] == "-scene-check" {
-		if trayBuild != "1" || employeeProfile == "" || windows.GetCurrentProcessToken().IsElevated() {
+		if trayBuild != "1" || employeeProfile == "" || elevatedDesktopRejected() {
 			return errCancelled
 		}
 		lib, e := initialLibrary(employeeProfile)
@@ -137,7 +137,7 @@ func run() error {
 	// Only the exact standalone GUI invocation can enter this mode. All
 	// combinations with other flags are rejected by the normal flag parser.
 	if len(os.Args) == 2 && os.Args[1] == "-tray-self-check" {
-		if trayBuild != "1" || windows.GetCurrentProcessToken().IsElevated() {
+		if trayBuild != "1" || elevatedDesktopRejected() {
 			return errors.New("self-check requires the GUI and a standard user")
 		}
 		tray.previewLocked = true
@@ -161,7 +161,7 @@ func run() error {
 		return errScopedRules
 	}
 	if *preview || shortcutLaunch(trayBuild, len(os.Args)) {
-		if windows.GetCurrentProcessToken().IsElevated() {
+		if elevatedDesktopRejected() {
 			return errTrayElevated
 		}
 		if flag.NArg() != 0 || flag.NFlag() > 1 {
@@ -204,7 +204,7 @@ func run() error {
 			return errors.New("tray requires one private IPv4 /32")
 		}
 		if *panel {
-			if windows.GetCurrentProcessToken().IsElevated() {
+			if elevatedDesktopRejected() {
 				return errTrayElevated
 			}
 			return runTray(trayOptions{*dir, target, *uplink, false}, false)
