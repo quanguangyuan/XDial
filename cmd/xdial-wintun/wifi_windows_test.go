@@ -43,3 +43,17 @@ func TestWifiSyntheticSelection(t *testing.T) {
 		t.Fatal("manual override")
 	}
 }
+
+func TestWifiConnectedSelectionSchedulesReconnect(t *testing.T) {
+	oldTray, oldWifi := tray, wifi
+	defer func() { tray, wifi = oldTray, oldWifi }()
+	tray.sample = editTestApply(t, autoFixture(t), catalogEdit{op: "automatic", enabled: true})
+	tray.catalog, _ = projectLibrary(tray.sample)
+	tray.homeSession = true
+	tray.phase = trayOnline
+	wifi = wifiSession{armed: true}
+	processWifi(wifiReading{name: "Home"})
+	if wifi.pendingScene != "direct-scene" || tray.catalog.active != "office" || !tray.catalog.automatic {
+		t.Fatalf("connected Wi-Fi switch was not deferred: pending=%q active=%q automatic=%t", wifi.pendingScene, tray.catalog.active, tray.catalog.automatic)
+	}
+}

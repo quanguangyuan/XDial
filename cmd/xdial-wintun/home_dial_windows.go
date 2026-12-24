@@ -41,6 +41,9 @@ func homeDial() {
 		return
 	}
 	if tray.homeSession {
+		// A user click while an automatic Wi-Fi switch is winding down
+		// cancels that switch instead of reconnecting to its target.
+		wifi.pendingScene = ""
 		stopTray()
 		return
 	}
@@ -260,6 +263,7 @@ func pollHome() {
 	}
 	s.observe(&tray.diagnostic, time.Now())
 	if r == windows.WAIT_OBJECT_0 {
+		pendingScene := wifi.pendingScene
 		cleaned, e := windows.WaitForSingleObject(s.cleaned, 0)
 		failed, _ := windows.WaitForSingleObject(s.failed, 0)
 		var code uint32
@@ -271,10 +275,12 @@ func pollHome() {
 		live.end()
 		switch {
 		case e != nil || cleaned != windows.WAIT_OBJECT_0:
+			wifi.pendingScene = ""
 			tray.diagnostic.finish(exitCleanup, time.Now())
 			tray.finish(exitCleanup)
 			recoveryEnded(exitCleanup)
 		case failed == windows.WAIT_OBJECT_0:
+			wifi.pendingScene = ""
 			tray.diagnostic.finish(homeDiagnosticCode(code), time.Now())
 			tray.finish(exitLost)
 			tray.detail = "请检查账号、网关和接入范围"
@@ -294,6 +300,19 @@ func pollHome() {
 			tray.finish(exitCancelled)
 			tray.detail = "已断开"
 			recoveryEnded(exitCancelled)
+			if pendingScene != "" && !tray.quitting {
+				if err := applyChange(catalogEdit{op: "automatic", id: pendingScene, enabled: true}); err != nil {
+					showError(err)
+					wifi.pendingScene = ""
+					recoveryStop()
+				} else {
+					wifi.pendingScene = ""
+					wifi.armed = true
+					wifi.status = "已自动切换到「" + sceneTitle(pendingScene) + "」"
+					recoveryManual()
+					notifyUser(loadStartup().NotifyScenario, "场景已切换", tr("已自动切换到「"+sceneTitle(pendingScene)+"」", "Switched automatically to “"+sceneTitle(pendingScene)+"”"))
+				}
+			}
 		}
 		refreshTray()
 		if tray.quitting && tray.phase != trayUnverified {

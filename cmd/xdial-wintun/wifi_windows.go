@@ -115,6 +115,7 @@ type wifiSession struct {
 	until    time.Time
 	armed    bool
 	status   string
+	pendingScene string
 	next     time.Time
 	pending  <-chan wifiReading
 	revision [32]byte
@@ -142,7 +143,7 @@ func pollWifi() {
 	if !wifi.armed {
 		return
 	}
-	if tray.menu || formDraft != nil || tray.phase != trayIdle || (!c.autoConsent && !visible()) || (!c.hasWifi && !c.hasRegions) {
+	if tray.menu || formDraft != nil || (tray.phase != trayIdle && tray.phase != trayOnline) || (!c.autoConsent && !visible()) || (!c.hasWifi && !c.hasRegions) {
 		cancelObservation()
 		wifi.next = time.Time{}
 		return
@@ -228,6 +229,15 @@ func processWifi(r wifiReading) {
 		return
 	}
 	if result.ID != tray.catalog.active {
+		if tray.homeSession && tray.phase == trayOnline {
+			// Mac asks the tunnel extension to switch in place. The Windows
+			// worker has one immutable packet plan, so stop cleanly and let
+			// automatic recovery start the newly selected scene.
+			wifi.pendingScene = result.ID
+			wifi.status = "正在切换到「" + sceneTitle(result.ID) + "」"
+			stopTray()
+			return
+		}
 		if err = applyChange(catalogEdit{op: "automatic", id: result.ID, enabled: true}); err != nil {
 			wifi.armed = false
 			wifi.status = "选择未保存，请刷新"
