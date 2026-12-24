@@ -109,16 +109,16 @@ func connectedWifi() wifiReading {
 // All session state belongs to the window thread. Results from an older
 // library, a manual choice or an interrupted observation are discarded.
 type wifiSession struct {
-	cancel   context.CancelFunc
-	denied   bool
-	last     wifiReading
-	until    time.Time
-	armed    bool
-	status   string
+	cancel       context.CancelFunc
+	denied       bool
+	last         wifiReading
+	until        time.Time
+	armed        bool
+	status       string
 	pendingScene string
-	next     time.Time
-	pending  <-chan wifiReading
-	revision [32]byte
+	next         time.Time
+	pending      <-chan wifiReading
+	revision     [32]byte
 }
 
 var wifi wifiSession
@@ -143,7 +143,10 @@ func pollWifi() {
 	if !wifi.armed {
 		return
 	}
-	if tray.menu || formDraft != nil || (tray.phase != trayIdle && tray.phase != trayOnline) || (!c.autoConsent && !visible()) || (!c.hasWifi && !c.hasRegions) {
+	// Only the installed home client can restart without a prompt. Keep
+	// one-time Wi-Fi observation and the portable client idle-only.
+	online := liveConnected() && c.autoConsent && recoveryEnabled()
+	if tray.menu || formDraft != nil || (tray.phase != trayIdle && !online) || (!c.autoConsent && !visible()) || (!c.hasWifi && !c.hasRegions) {
 		cancelObservation()
 		wifi.next = time.Time{}
 		return
@@ -233,9 +236,11 @@ func processWifi(r wifiReading) {
 			// Mac asks the tunnel extension to switch in place. The Windows
 			// worker has one immutable packet plan, so stop cleanly and let
 			// automatic recovery start the newly selected scene.
-			wifi.pendingScene = result.ID
-			wifi.status = "正在切换到「" + sceneTitle(result.ID) + "」"
 			stopTray()
+			if tray.phase == trayStopping {
+				wifi.pendingScene = result.ID
+				wifi.status = "正在切换到「" + sceneTitle(result.ID) + "」"
+			}
 			return
 		}
 		if err = applyChange(catalogEdit{op: "automatic", id: result.ID, enabled: true}); err != nil {

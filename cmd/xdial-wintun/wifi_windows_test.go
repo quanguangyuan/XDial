@@ -3,6 +3,9 @@ package main
 import (
 	"testing"
 	"unsafe"
+
+	"github.com/kafeifei/xdial/core/recovery"
+	"golang.org/x/sys/windows"
 )
 
 func TestWifiConnectionHeader(t *testing.T) {
@@ -45,15 +48,26 @@ func TestWifiSyntheticSelection(t *testing.T) {
 }
 
 func TestWifiConnectedSelectionSchedulesReconnect(t *testing.T) {
-	oldTray, oldWifi := tray, wifi
-	defer func() { tray, wifi = oldTray, oldWifi }()
+	oldTray, oldWifi, oldRec := tray, wifi, rec
+	defer func() { tray, wifi, rec = oldTray, oldWifi, oldRec }()
+	rec = homeRecovery{ctl: recovery.NewConnectionController(), base: oldRec.base}
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(stop)
+	tray.session = traySession{stop: stop}
 	tray.sample = editTestApply(t, autoFixture(t), catalogEdit{op: "automatic", enabled: true})
 	tray.catalog, _ = projectLibrary(tray.sample)
 	tray.homeSession = true
 	tray.phase = trayOnline
 	wifi = wifiSession{armed: true}
 	processWifi(wifiReading{name: "Home"})
-	if wifi.pendingScene != "direct-scene" || tray.catalog.active != "office" || !tray.catalog.automatic {
+	if tray.phase != trayStopping || wifi.pendingScene != "direct-scene" || tray.catalog.active != "office" || !tray.catalog.automatic {
 		t.Fatalf("connected Wi-Fi switch was not deferred: pending=%q active=%q automatic=%t", wifi.pendingScene, tray.catalog.active, tray.catalog.automatic)
+	}
+	stopTray()
+	if wifi.pendingScene != "" || recState().desired {
+		t.Fatal("explicit stop did not cancel pending switch")
 	}
 }

@@ -125,6 +125,8 @@ func showTray() {
 }
 func hideTray() { user32.NewProc("ShowWindow").Call(tray.hwnd, 0) }
 func stopTray() {
+	// An explicit stop also cancels a switch awaiting adapter cleanup.
+	wifi.pendingScene = ""
 	if tray.homeSession || recState().desired {
 		recoveryStop()
 		rec.stopped = ""
