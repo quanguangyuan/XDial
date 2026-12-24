@@ -11,11 +11,25 @@ CRCCheck force
 !include "FileFunc.nsh"
 ; RequestExecutionLevel admin normally triggers UAC before .onInit. Keep an
 ; explicit token check so a policy that suppresses elevation cannot continue
-; into service registration with a filtered token.
+; into service registration with a filtered token. Windows policies set to
+; "Never notify" can intentionally suppress the system UAC window. In that
+; case this installer shows its own consent message for a manual install.
 Function .onInit
  System::Call 'shell32::IsUserAnAdmin() i.r0'
- StrCmp $0 1 done
+ StrCmp $0 1 admin_ok
  MessageBox MB_ICONSTOP "管理员权限没有生效，网卡服务未安装。请右键此安装包，选择“以管理员身份运行”，完成 UAC 确认后重试。" /SD IDOK
+ Abort
+ admin_ok:
+ ; Service-mediated updates invoke the installer silently. Never block them
+ ; on a desktop consent dialog. Manual installation gets an explicit trust
+ ; confirmation even when the Windows UAC policy is set to "Never notify".
+ ${GetParameters} $1
+ ClearErrors
+ ${GetOptions} $1 "/UPDATEONLY" $2
+ IfErrors 0 done
+ MessageBox MB_ICONQUESTION|MB_YESNO "XDial 需要安装系统服务和虚拟网卡。你已获得管理员权限，但当前 Windows UAC 策略可能不会显示系统确认窗口。请确认你信任 XDial 并允许本次安装继续。" /SD IDYES IDNO cancel
+ Goto done
+ cancel:
  Abort
  done:
 FunctionEnd
