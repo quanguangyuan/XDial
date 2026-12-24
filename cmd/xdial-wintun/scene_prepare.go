@@ -4,7 +4,7 @@ import "context"
 
 // Build the proposed selection entirely in memory. No adapter, library write
 // or authentication is allowed until the caller accepts the result.
-func prepareAutoScene(ctx context.Context, lib, target string, checkVPN func(context.Context, systemSelection) error) error {
+func prepareAutoScene(ctx context.Context, lib, target string, checkVPN func(context.Context, systemSelection) error, prepare func(string, bool) error) error {
 	if target == "" || ctx.Err() != nil {
 		return errChanged
 	}
@@ -32,15 +32,8 @@ func prepareAutoScene(ctx context.Context, lib, target string, checkVPN func(con
 	if err != nil {
 		return err
 	}
-	if sc.vpnID == "" && sc.routed {
-		if _, err = packetEndpoints(raw); err != nil {
-			return err
-		}
-	}
-	if employeeProfile != "" {
-		if err = validatePacket(raw); err != nil {
-			return err
-		}
+	if err = prepare(raw, sc.vpnID == "" && sc.routed); err != nil {
+		return err
 	}
 	if _, err = reviewedLines(raw); err != nil {
 		return err

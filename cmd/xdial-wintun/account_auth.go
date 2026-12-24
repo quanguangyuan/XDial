@@ -14,7 +14,6 @@ import (
 	"sslcon/auth"
 	"sslcon/base"
 	"sslcon/session"
-	"sslcon/utils/vpnc"
 	"sslcon/vpn"
 )
 
@@ -79,14 +78,6 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 	if err := engine.ApplyAnyConnectIdentity(base.Cfg, false); err != nil {
 		return loginResult{status: loginUnavailable}
 	}
-	// The shared macOS entry point refreshes the physical underlay before
-	// authentication. The Windows Wintun path must do the same because the
-	// gateway uses X-CSTP-Local-VPNAddress-IP4 and the session snapshot also
-	// records this interface. Refresh on every attempt so a Wi-Fi/Ethernet
-	// change never reuses an address from the previous network.
-	if err := vpnc.GetLocalInterface(); err != nil {
-		return loginResult{status: loginUnavailable}
-	}
 	original := auth.Prof
 	p := &auth.Profile{StrictLogin: true, Scheme: "https://", Host: server, HostWithPort: addr, DialHostWithPort: addr, TLSServerName: host, ComputerName: original.ComputerName, DeviceType: original.DeviceType, PlatformVersion: original.PlatformVersion, UniqueId: original.UniqueId}
 	auth.Prof = p
@@ -111,6 +102,8 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		return loginResult{}
 	}
 	transport := auth.Conn
+	// Use the actual TLS route, including on-link, PPP and WWAN paths.
+	*base.LocalInterface = transportInterface(transport.LocalAddr())
 	cancelIO := context.AfterFunc(ctx, func() { transport.NetConn().Close() })
 	defer cancelIO()
 	if err := auth.InitAuthOnConnection(); err != nil || ctx.Err() != nil {
@@ -165,4 +158,26 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 	bridge.Start(sess)
 	connected = true
 	return loginResult{status: loginConnected, session: &webSession{stats: bridge.Stats, route: webRoute{bridge, servers}, done: sess.CloseChan, close: sync.OnceFunc(func() { bridge.Close(); sess.Close(); transport.NetConn().Close(); accountOwner.Unlock() })}}
+}
+
+// The source address is authoritative. Interface metadata is optional and
+// must never come from another network or block a working connection.
+func transportInterface(addr net.Addr) base.Interface {
+	local, ok := addr.(*net.TCPAddr)
+	if !ok || local.IP.To4() == nil {
+		return base.Interface{}
+	}
+	info := base.Interface{Ip4: local.IP.String()}
+	interfaces, _ := net.Interfaces()
+	for _, nic := range interfaces {
+		addrs, _ := nic.Addrs()
+		for _, a := range addrs {
+			if ip, ok := a.(*net.IPNet); ok && ip.IP.Equal(local.IP) {
+				info.Name = nic.Name
+				info.Mac = nic.HardwareAddr.String()
+				return info
+			}
+		}
+	}
+	return info
 }

@@ -43,15 +43,17 @@ type systemPlan struct {
 var directPeer = netip.MustParseAddr("192.0.2.1")
 
 func planDirect(existing []netip.Prefix) (systemPlan, error) {
-	a := proxyAddresses[0]
-	s := &session.ConnSession{VPNAddress: a.local.String(), MTU: proxyMTU, DNS: []string{a.dns.String()}}
-	p, err := planPeers(s, []netip.Addr{directPeer}, existing, nil, true)
-	if err != nil || p.local != a.local || len(p.dns) != 1 || p.dns[0] != a.dns {
-		return systemPlan{}, errProxyPlan
+	for _, a := range proxyAddresses {
+		s := &session.ConnSession{VPNAddress: a.local.String(), MTU: proxyMTU, DNS: []string{a.dns.String()}}
+		p, err := planPeers(s, []netip.Addr{directPeer}, existing, nil, true)
+		if err != nil || p.local != a.local || len(p.dns) != 1 || p.dns[0] != a.dns {
+			continue
+		}
+		p.proxy = true
+		p.servers = nil
+		return p, nil
 	}
-	p.proxy = true
-	p.servers = nil
-	return p, nil
+	return systemPlan{}, errProxyPlan
 }
 
 // IPv6 capture: one ULA host address and two halves of the address space,

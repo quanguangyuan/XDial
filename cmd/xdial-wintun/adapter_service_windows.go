@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tun "github.com/sagernet/sing-tun"
@@ -309,23 +310,33 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 	defer o.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if employeeProfile != "" {
+	// Keep one serialized adapter owner. Updates have their own listener,
+	// so a long-lived lease never holds up the installer control channel.
+	var updates net.Listener
+	if employeeProfile != "" && updateBase != "" {
 		cleanPreviousStage(ctx)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for ctx.Err() == nil {
-			c, e := listener.Accept()
-			if e != nil {
-				return
-			}
-			valid := s.serve(ctx, c, o)
-			c.Close()
-			if !valid {
-				return
-			}
+		updates, e = winio.ListenPipe(updatePipe(), brokerConfig(s.sid))
+		if e != nil {
+			return false, 5
 		}
+	}
+	var wg sync.WaitGroup
+	done := make(chan struct{}, 2)
+	start := func(l net.Listener, serve func(net.Conn) bool) {
+		wg.Add(1)
+		go func() { defer wg.Done(); serveBrokerChannel(ctx, l, serve); done <- struct{}{} }()
+	}
+	start(listener, func(c net.Conn) bool { return s.serve(ctx, c, o) })
+	if updates != nil {
+		start(updates, func(c net.Conn) bool { s.serveUpdate(ctx, c); return true })
+	}
+	defer func() {
+		cancel()
+		listener.Close()
+		if updates != nil {
+			updates.Close()
+		}
+		wg.Wait()
 	}()
 	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	status <- running
@@ -337,9 +348,6 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 			switch r.Cmd {
 			case svc.Stop, svc.Shutdown:
 				status <- svc.Status{State: svc.StopPending, WaitHint: 20000}
-				cancel()
-				listener.Close()
-				<-done
 				return false, 0
 			case svc.Interrogate:
 				status <- running
@@ -349,7 +357,7 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 }
 func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapterOwner) bool {
 	pid := pipePID(c, false)
-	sid, e := processIdentity(pid, false, true)
+	sid, e := processIdentity(pid, true, true)
 	if e != nil || sid != s.sid {
 		return true
 	}
@@ -361,18 +369,6 @@ func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapt
 	}
 	body, e := nextFrame(c, 65535)
 	if e != nil {
-		return true
-	}
-	if req, update := parseBrokerUpdateFrame(body); update {
-		if stageBrokerUpdate(ctx, c, req) != nil {
-			finishBroker(c)
-			return true
-		}
-		_ = sendFrame(c, []byte{1})
-		return true
-	}
-	if _, e = processIdentity(pid, true, true); e != nil {
-		finishBroker(c)
 		return true
 	}
 	rows, e := winipcfg.GetIPForwardTable2(windows.AF_INET)
@@ -446,5 +442,19 @@ func finishBroker(c net.Conn) {
 		c.SetReadDeadline(time.Now().Add(time.Second))
 		var b [1]byte
 		_, _ = c.Read(b[:])
+	}
+}
+
+func serveBrokerChannel(ctx context.Context, l net.Listener, serve func(net.Conn) bool) {
+	for ctx.Err() == nil {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		valid := serve(c)
+		c.Close()
+		if !valid {
+			return
+		}
 	}
 }

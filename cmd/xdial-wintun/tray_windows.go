@@ -128,6 +128,7 @@ func stopTray() {
 	// An explicit stop also cancels a switch awaiting adapter cleanup.
 	cancelObservation()
 	wifi.pendingScene, wifi.confirming = "", ""
+	wifi.resources = nil
 	if tray.homeSession || recState().desired {
 		recoveryStop()
 		rec.stopped = ""

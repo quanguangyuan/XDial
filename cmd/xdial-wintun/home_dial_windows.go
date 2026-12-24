@@ -193,6 +193,9 @@ func dialHome(auto bool) error {
 	id := fmt.Sprintf("%d-%s", os.Getpid(), rand.Text())
 	payload = "@" + slot + "\n" + payload
 	s := &tray.session
+	if auto && wifi.confirming == sel.scene && wifi.confirming != "" {
+		s.resources = string(wifi.resources)
+	}
 	args, e := s.systemArgs(id, payload)
 	if e != nil {
 		return skip(e.Error(), func() { showError(e) })
@@ -214,7 +217,7 @@ func dialHome(auto bool) error {
 	home.facts = tray.catalog.connectionFacts(sel, share)
 	layoutPanel()
 	refreshTray()
-	key := systemSignalID(id, payload)
+	key := s.dialKey(id, payload)
 	s.probes, e = openProbeChannel(key, true)
 	if e == nil {
 		if managed {
@@ -234,6 +237,7 @@ func dialHome(auto bool) error {
 		}
 		return e
 	}
+	wifi.resources = nil
 	tray.diagnostic.record(workerStarted, time.Now())
 	liveLatency = newLatencyRunner(sel.revision)
 	s.active = &activeConnection{connectionLines: snapshot, catalog: tray.catalog, runner: liveLatency}
@@ -251,6 +255,7 @@ func pollHome() {
 	if s.gateway != 0 {
 		if r, _ := windows.WaitForSingleObject(s.verified, 0); r == windows.WAIT_OBJECT_0 {
 			s.releaseGateway()
+			s.resources = ""
 		}
 	}
 	r, e := windows.WaitForSingleObject(s.proc, 0)
@@ -325,6 +330,7 @@ func pollHome() {
 				notifyUser(loadStartup().NotifyScenario, "场景已切换", tr(wifi.status, "Switched automatically to “"+sceneTitle(id)+"”"))
 			}
 			wifi.confirming = ""
+			wifi.resources = nil
 		}
 		tray.ready(time.Now())
 		// The worker reads the library before it reports ready.

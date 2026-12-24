@@ -97,11 +97,14 @@ func checkFacts(data []byte, existing []netip.Prefix) (systemPlan, error) {
 		p, e = planProxyAt(proxyAddress{local, dns}, f.Servers, existing)
 	case leaseDirect:
 		// Direct sessions have no gateway, scope or proxy exclusions. The
-		// adapter address and DNS are still fixed by planDirect.
+		// service independently selects the first unclaimed pair.
 		if f.Gateway.IsValid() || len(f.Servers) != 0 || f.Scope != nil || f.Include != nil || f.Exclude != nil || len(f.DNS) != 1 || f.MTU != proxyMTU || !f.Internet {
 			return systemPlan{}, errLease
 		}
 		p, e = planDirect(existing)
+		if e != nil || f.Local != p.local.String() || f.DNS[0] != p.dns[0].String() {
+			return systemPlan{}, errLease
+		}
 	default:
 		return systemPlan{}, errLease
 	}

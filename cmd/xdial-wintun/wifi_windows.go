@@ -25,6 +25,7 @@ type wlanConnectionHead struct {
 	ssid        [32]byte
 }
 type wifiReading struct {
+	resources   []byte
 	prepared    string
 	country     string
 	path        networkPath
@@ -110,6 +111,7 @@ func connectedWifi() wifiReading {
 // All session state belongs to the window thread. Results from an older
 // library, a manual choice or an interrupted observation are discarded.
 type wifiSession struct {
+	resources     []byte
 	cancel        context.CancelFunc
 	denied        bool
 	last          wifiReading
@@ -193,6 +195,7 @@ func pollWifi() {
 		wifi.next = time.Now().Add(10 * time.Second)
 		if r.looked {
 			wifi.last = r
+			wifi.last.resources = nil
 			wifi.until = time.Now().Add(10 * time.Minute)
 			if r.country == "" {
 				wifi.until = time.Now().Add(20 * time.Second)
@@ -255,6 +258,7 @@ func processWifi(r wifiReading) {
 			stopTray()
 			if tray.phase == trayStopping {
 				wifi.pendingScene = result.ID
+				wifi.resources = r.resources
 				wifi.status = "正在切换到「" + sceneTitle(result.ID) + "」"
 			}
 			return

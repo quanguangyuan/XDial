@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
@@ -48,10 +49,22 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		}
 	}()
 	// Watch stop and parent exit before rule preparation, which may download.
-	if employeeProfile == "" {
-		downloadPacketRules(ctx)
+	var prepared sceneResources
+	lookup := net.DefaultResolver.LookupNetIP
+	if len(s.resources) > 0 {
+		if json.Unmarshal([]byte(s.resources), &prepared) != nil {
+			windows.SetEvent(s.failed)
+			return windows.SetEvent(s.cleaned)
+		}
+		lookup = prepared.lookup
+		packetFetch = prepared.fetch
+	} else if employeeProfile == "" {
+		packetFetch = ruleDownloader(ctx, make(map[string][]byte))
 	}
 	raw, err := workerPacket(slot, payload)
+	if len(s.resources) > 0 && !prepared.matches(raw) {
+		err = errChanged
+	}
 	if err == nil {
 		packetShare = workerShare(payload)
 	}
@@ -64,11 +77,12 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
-	s.probes, err = openProbeChannel(systemSignalID(id, "@"+slot+"\n"+payload), false)
+	s.probes, err = openProbeChannel(s.dialKey(id, "@"+slot+"\n"+payload), false)
 	if err != nil {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
+	s.resources = ""
 	// A proxy-only scene has no gateway and reads no account. Its servers
 	// are resolved once, over the original network, before any adapter.
 	proxy := strings.HasPrefix(payload, proxyMarker)
@@ -78,7 +92,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	if proxy {
 		eps, e := packetEndpoints(raw)
 		if e == nil && host == "" {
-			pins, e = resolveProxyServers(ctx, eps, net.DefaultResolver.LookupNetIP)
+			pins, e = resolveProxyServers(ctx, eps, lookup)
 		}
 		if e != nil || host != "" || s.stopped() {
 			windows.SetEvent(s.failed)

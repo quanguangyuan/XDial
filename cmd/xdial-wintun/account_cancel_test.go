@@ -129,3 +129,11 @@ func TestAccountCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestTransportSourceWithoutGateway(t *testing.T) {
+	for _, source := range []string{"127.0.0.1", "192.0.2.17"} {
+		if got := transportInterface(&net.TCPAddr{IP: net.ParseIP(source)}); got.Ip4 != source || got.Gateway != "" {
+			t.Fatal("wrong transport source", got)
+		}
+	}
+}

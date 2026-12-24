@@ -143,3 +143,25 @@ func TestLeaseMissingCleanup(t *testing.T) {
 		t.Fatal("missing receipt accepted")
 	}
 }
+
+func TestDirectLeaseFallback(t *testing.T) {
+	var existing []netip.Prefix
+	for _, a := range proxyAddresses {
+		p, err := planDirect(existing)
+		if err != nil || p.local != a.local || p.dns[0] != a.dns {
+			t.Fatal("wrong direct pair", err)
+		}
+		f := newDirectFacts(p)
+		b, _ := json.Marshal(f)
+		if _, err = checkFacts(b, existing); err != nil {
+			t.Fatal(err)
+		}
+		existing = append(existing, netip.PrefixFrom(a.local, 16).Masked())
+		if _, err = checkFacts(b, existing); err == nil {
+			t.Fatal("accepted stale pair")
+		}
+	}
+	if _, err := planDirect(existing); err == nil {
+		t.Fatal("no free pair")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,17 +54,12 @@ func requestBrokerUpdate(path string, rel updateRelease) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	c, err := winio.DialPipeAccess(ctx, brokerPipe(), windows.GENERIC_READ|windows.FILE_WRITE_DATA)
+	c, err := winio.DialPipeAccess(ctx, updatePipe(), windows.GENERIC_READ|windows.FILE_WRITE_DATA)
 	if err != nil {
 		return errLease
 	}
 	defer c.Close()
 	if pid := pipePID(c, true); pid == 0 || pid != brokerPID() {
-		return errLease
-	}
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
-	luid, err := nextFrame(c, 8)
-	if err != nil || len(luid) != 8 || string(luid) == string(make([]byte, 8)) {
 		return errLease
 	}
 	if err := sendFrame(c, body); err != nil {
@@ -114,4 +110,24 @@ func waitBrokerUpdate(image string, rel updateRelease) error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return errors.New(tr("更新等待超时，结果尚未确认。请先检查版本和服务状态，避免重复安装。", "Update timed out. Check the installed version and service before retrying."))
+}
+
+func updatePipe() string { return brokerPipe() + "-update" }
+
+func (s adapterService) serveUpdate(ctx context.Context, c net.Conn) {
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	sid, err := processIdentity(pipePID(c, false), false, true)
+	if err != nil || sid != s.sid || c.SetReadDeadline(time.Now().Add(90*time.Second)) != nil {
+		return
+	}
+	body, err := nextFrame(c, 65535)
+	if err != nil {
+		return
+	}
+	req, ok := parseBrokerUpdateFrame(body)
+	if !ok || stageBrokerUpdate(ctx, c, req) != nil {
+		return
+	}
+	_ = sendFrame(c, []byte{1})
 }
