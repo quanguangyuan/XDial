@@ -14,6 +14,7 @@ import (
 	"sslcon/auth"
 	"sslcon/base"
 	"sslcon/session"
+	"sslcon/utils/vpnc"
 	"sslcon/vpn"
 )
 
@@ -76,6 +77,14 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		base.InitLog()
 	})
 	if err := engine.ApplyAnyConnectIdentity(base.Cfg, false); err != nil {
+		return loginResult{status: loginUnavailable}
+	}
+	// The shared macOS entry point refreshes the physical underlay before
+	// authentication. The Windows Wintun path must do the same because the
+	// gateway uses X-CSTP-Local-VPNAddress-IP4 and the session snapshot also
+	// records this interface. Refresh on every attempt so a Wi-Fi/Ethernet
+	// change never reuses an address from the previous network.
+	if err := vpnc.GetLocalInterface(); err != nil {
 		return loginResult{status: loginUnavailable}
 	}
 	original := auth.Prof
