@@ -30,6 +30,8 @@ func trayExit(err error) int {
 	switch {
 	case err == nil:
 		return 0
+	case errors.Is(err, errInstallOwner):
+		return installOwnerRefused
 	case errors.Is(err, errCleanup):
 		return exitCleanup
 	case errors.Is(err, errCancelled):

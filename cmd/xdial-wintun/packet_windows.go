@@ -91,6 +91,13 @@ func runPacket(ctx context.Context, raw string, peer netip.Addr, name string, a 
 	if e != nil || id == a.id {
 		return nil, errPacketRules
 	}
+	if a.plan.proxy && len(a.plan.servers) == 0 {
+		// A direct session has no tunnel disconnect signal. TEST-NET stays
+		// outside capture, so this lookup still sees the physical route.
+		binding := physicalBinding(nic, src)
+		read := gatewayPath(directPeer, 0)
+		a.checkDirect = func() error { return binding.checkDirect(uint64(id), read()) }
+	}
 	servers, e := id.DNS()
 	if e != nil {
 		return nil, e

@@ -100,33 +100,31 @@ func brokerInstall(remove bool) error {
 		_, e := removeBroker(m, exe)
 		return e
 	}
-	// A previous interrupted install can leave the service behind after the
-	// installer has rolled back its files and registry values. Recover only a
-	// service that is still bound to this exact image and a valid desktop SID.
-	// A service owned by another image or user must never be taken over.
-	if existing, openErr := m.OpenService(brokerName()); openErr == nil {
-		owned := ownBroker(existing, exe)
-		started := owned && startBroker(existing)
-		existing.Close()
-		if started {
-			return nil
-		}
-		return windows.ERROR_SERVICE_EXISTS
-	} else if openErr != windows.ERROR_SERVICE_DOES_NOT_EXIST {
-		return openErr
-	}
-	// Bind to the interactive desktop owner, including over-the-shoulder UAC.
+	// Use the interactive shell even when a different administrator elevates setup.
 	shell, _, _ := user32.NewProc("GetShellWindow").Call()
-	var pid uint32
 	if shell == 0 {
-		return errLease
+		return errInstallOwner
 	}
+	var pid uint32
 	windows.GetWindowThreadProcessId(windows.HWND(shell), &pid)
-	// With UAC disabled, Explorer is elevated. The SID still identifies the
-	// interactive desktop owner and is used to bind this service.
-	sid, e := processIdentity(pid, false, true)
+	sid, e := installDesktopUser(pid, processIdentity)
 	if e != nil {
 		return e
+	}
+	// An interrupted install can leave a service after file rollback. Never
+	// start or rebind it unless both the image and desktop owner match.
+	if existing, openErr := m.OpenService(brokerName()); openErr == nil {
+		defer existing.Close()
+		bound, ok := brokerUser(existing, exe)
+		if !canRecoverBroker(sid, bound, ok) {
+			return errInstallOwner
+		}
+		if !startBroker(existing) {
+			return windows.ERROR_SERVICE_EXISTS
+		}
+		return nil
+	} else if openErr != windows.ERROR_SERVICE_DOES_NOT_EXIST {
+		return errInstallOwner
 	}
 	s, e := m.CreateService(brokerName(), exe, mgr.Config{StartType: mgr.StartAutomatic, DisplayName: brokerDisplay(), Description: brokerDescription}, "-adapter-service", sid)
 	if e != nil {

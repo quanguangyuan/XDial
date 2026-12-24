@@ -76,6 +76,7 @@ Var OldName
 Var OldVersion
 Var OldBuild
 Var RegisteredVersion
+Var InstallResult
 
 ; Programs and Features: publisher, version, size and commit. DisplayName
 ; and DisplayVersion are written by the callers, which may restore them.
@@ -132,9 +133,9 @@ Section
  ; GetSize clears the error flag, so check before and after.
  !insertmacro Describe
  IfErrors failed
- ExecWait '"$INSTDIR\${GUI}" -install-adapter' $0
+ ExecWait '"$INSTDIR\${GUI}" -install-adapter' $InstallResult
  IfErrors failed
- StrCmp $0 0 done failed
+ StrCmp $InstallResult 0 done failed
  collision:
  MessageBox MB_ICONSTOP "已有的安装目录、注册信息或服务与本安装包不符，无法就地升级。请先在「已安装的应用」卸载原来的 XDial，再运行本安装包。账号和配置会保留。" /SD IDOK
  SetErrorLevel 1
@@ -146,7 +147,12 @@ Section
  Delete "$INSTDIR\${GUI}"
  SetOutPath "$TEMP"
  RMDir "$INSTDIR"
+ StrCmp $InstallResult 47 owner_refused
  MessageBox MB_ICONSTOP "网卡服务安装失败，可能是管理员授权或 Windows 安全策略未允许创建服务。请右键此安装包，选择“以管理员身份运行”，完成 UAC 确认后重试。若仍失败，请检查 Windows 服务和驱动安装策略。" /SD IDOK
+ Goto install_abort
+ owner_refused:
+ MessageBox MB_ICONSTOP "无法确认当前桌面用户，或已有 XDial 服务与本次安装不匹配。请登录原安装账户，在 Windows 桌面重新运行安装包。若仍失败，请联系 IT 核实并清理残留服务后重试。" /SD IDOK
+ install_abort:
  SetErrorLevel 1
  Abort
 
