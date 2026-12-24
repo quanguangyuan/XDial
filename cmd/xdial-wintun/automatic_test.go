@@ -111,6 +111,38 @@ func TestAutomaticSelection(t *testing.T) {
 	editTestReject(t, strings.Replace(editFixture, `"name":"Local"`, `"name":"Local","source":{}`, 1), catalogEdit{op: "activation", id: "a", ssids: "Lab"})
 }
 
+func TestAutomaticToggleWhileLive(t *testing.T) {
+	lib := autoFixture(t)
+	dir := t.TempDir()
+	keys := &windowsdesktop.MemoryKeys{}
+	store, err := windowsdesktop.LoadOrCreate(dir, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Save(lib); err != nil {
+		t.Fatal(err)
+	}
+	c, err := projectLibrary(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	online := trayView{phase: trayOnline, live: true}
+	c, err = c.commit(store, catalogEdit{op: "automatic", enabled: true}, online)
+	if err != nil || !c.automatic || c.active != "office" {
+		t.Fatal("live enable", err)
+	}
+	if _, err = c.commit(store, catalogEdit{op: "automatic", id: "direct-scene", enabled: true}, online); !errors.Is(err, errSceneLive) {
+		t.Fatal("live automatic selection", err)
+	}
+	c, err = c.commit(store, catalogEdit{op: "automatic", enabled: false}, online)
+	if err != nil {
+		t.Fatal("live disable", err)
+	}
+	if _, err = c.commit(store, catalogEdit{op: "automatic", enabled: true}, trayView{phase: trayStarting, live: true}); !errors.Is(err, errLocked) {
+		t.Fatal("live start phase", err)
+	}
+}
+
 func TestAutomaticSummary(t *testing.T) {
 	lib := autoFixture(t)
 	c, err := projectLibrary(lib)

@@ -321,7 +321,8 @@ func (s adapterService) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 	}
 }
 func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapterOwner) bool {
-	sid, e := processIdentity(pipePID(c, false), true)
+	pid := pipePID(c, false)
+	sid, e := processIdentity(pid, false)
 	if e != nil || sid != s.sid {
 		return true
 	}
@@ -333,6 +334,17 @@ func (s adapterService) serve(ctx context.Context, c net.Conn, o *tun.XDialAdapt
 	}
 	body, e := nextFrame(c, 65535)
 	if e != nil {
+		return true
+	}
+	if req, update := parseBrokerUpdateFrame(body); update {
+		if _, e = brokerUpdateAllowed(req, sid); e != nil || launchBrokerUpdate(req.Path) != nil {
+			finishBroker(c)
+			return true
+		}
+		return sendFrame(c, []byte{1}) == nil
+	}
+	if _, e = processIdentity(pid, true); e != nil {
+		finishBroker(c)
 		return true
 	}
 	rows, e := winipcfg.GetIPForwardTable2(windows.AF_INET)

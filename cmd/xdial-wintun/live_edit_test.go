@@ -96,6 +96,16 @@ func TestLivePlanPending(t *testing.T) {
 		t.Fatal("unchanged library marked pending")
 	}
 
+	// Automatic mode is not part of the packet plan, but changing it still
+	// needs to wait for the next connection.
+	automatic := editTestApply(t, base, catalogEdit{op: "automatic", enabled: true})
+	if !l.observe(automatic) || !l.pending {
+		t.Fatal("automatic mode change not pending")
+	}
+	if l.observe(base) || l.pending {
+		t.Fatal("automatic mode revert still pending")
+	}
+
 	// Names and resources the scene cannot reach do not change the plan.
 	p := scopedFixture()
 	p.Lines[0].Name = "renamed"

@@ -9,6 +9,16 @@ CRCCheck force
 !define MUI_UNICON "xdial.ico"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+; RequestExecutionLevel admin normally triggers UAC before .onInit. Keep an
+; explicit token check so a policy that suppresses elevation cannot continue
+; into service registration with a filtered token.
+Function .onInit
+ System::Call 'shell32::IsUserAnAdmin() i.r0'
+ StrCmp $0 1 done
+ MessageBox MB_ICONSTOP "管理员权限没有生效，网卡服务未安装。请右键此安装包，选择“以管理员身份运行”，完成 UAC 确认后重试。" /SD IDOK
+ Abort
+ done:
+FunctionEnd
 ; REV is the edition and commit (Employee-5c3b8db) and identifies this
 ; installer to its uninstaller. VERSION is the four-part version Windows
 ; shows (0.1.0.1187), LABEL the same as the app shows it: 0.1.0 (1187).
@@ -130,7 +140,7 @@ Section
  Delete "$INSTDIR\${GUI}"
  SetOutPath "$TEMP"
  RMDir "$INSTDIR"
- MessageBox MB_ICONSTOP "网卡服务安装失败。请检查桌面用户、系统服务和驱动授权。" /SD IDOK
+ MessageBox MB_ICONSTOP "网卡服务安装失败，可能是管理员授权或 Windows 安全策略未允许创建服务。请右键此安装包，选择“以管理员身份运行”，完成 UAC 确认后重试。若仍失败，请检查 Windows 服务和驱动安装策略。" /SD IDOK
  SetErrorLevel 1
  Abort
 

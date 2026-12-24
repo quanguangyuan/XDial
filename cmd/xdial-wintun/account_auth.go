@@ -69,7 +69,7 @@ func connectTunnel(ctx context.Context, server, user, password string, open syst
 		return loginResult{status: loginUnavailable}
 	}
 	accountInit.Do(func() {
-		engine.SetClientIdentity(engine.ClientVersion(), "Windows", "", engine.DeviceDesktop)
+		engine.SetClientIdentity(wireClientVersion(), "Windows", "", engine.DeviceDesktop)
 		base.Cfg = &base.ClientConfig{NoTUN: true, NoDTLS: true, LogLevel: "Fatal"}
 		engine.ApplyAnyConnectCompatibility(base.Cfg)
 		base.Cfg.SetXDialForceDPD(5)
