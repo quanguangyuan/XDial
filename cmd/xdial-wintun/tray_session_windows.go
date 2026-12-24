@@ -136,7 +136,7 @@ func (s *traySession) attach(id string) error {
 	}
 	defer token.Close()
 	parent, e := token.GetTokenUser()
-	if e != nil || (token.IsElevated() && !uacDisabled()) {
+	if e != nil {
 		return errCancelled
 	}
 	self, e := windows.GetCurrentProcessToken().GetTokenUser()

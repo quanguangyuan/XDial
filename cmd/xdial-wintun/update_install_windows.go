@@ -20,7 +20,7 @@ func lockUpdateFile(path string) (windows.Handle, error) {
 }
 
 func applyUpdate(args []string) int {
-	if employeeProfile == "" || elevatedDesktopRejected() || installedHome() {
+	if employeeProfile == "" || installedHome() {
 		return updateInvalid
 	}
 	current, ok := runningVersion()

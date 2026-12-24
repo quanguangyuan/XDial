@@ -257,7 +257,7 @@ func installUpdate() {
 // with the desktop user's token so it can wait for setup and reopen the tray.
 func runUpdateHelper(path string, rel updateRelease) error {
 	image, ok := installedImage()
-	if !ok || !installedHome() || elevatedDesktopRejected() {
+	if !ok || !installedHome() {
 		return errLease
 	}
 	src, err := os.Open(image)

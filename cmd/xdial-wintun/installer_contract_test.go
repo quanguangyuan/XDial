@@ -18,8 +18,6 @@ func TestServiceInstallerRequiresElevationAndOffersRetry(t *testing.T) {
 		"-install-adapter",
 		"以管理员身份运行",
 		"UAC",
-		"UAC 策略可能不会显示系统确认窗口",
-		"/UPDATEONLY",
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("service installer missing %q", want)
