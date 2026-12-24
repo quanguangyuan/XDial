@@ -72,15 +72,23 @@ func dialHome(auto bool) error {
 	if auto && !installedHome() {
 		return errAutoSkipped{"便携版不支持自动连接"}
 	}
-	// A scene with no AnyConnect line connects through its proxies with no
-	// account. A scene that only goes direct needs no tunnel at all.
+	// Automatic selection keeps an all-direct scene disconnected. A manual
+	// click still starts the same direct packet session as macOS.
 	scene := tray.catalog.scene(tray.catalog.active)
+	direct := scene.vpnID == "" && !scene.routed
 	proxy := scene.vpnID == "" && scene.routed
-	if scene.vpnID == "" && !scene.routed {
-		return skip("当前场景全部直连，无需连接", func() { message("当前场景", "此场景全部直连，无需连接。", 0x40) })
+	if direct && auto {
+		return errAutoSkipped{"自动选择保持直连"}
 	}
 	sel, slot, target := tray.catalog.proxySelection(), "", ""
-	if proxy {
+	if direct {
+		sel = tray.catalog.directSelection()
+		if sel.scene == "" {
+			return skip("当前场景无法启动", func() { message("当前场景", "当前场景配置已变化，请刷新后重试。", 0x40) })
+		}
+		slot = directSlot(editionName(), sel.scene)
+		target = "当前场景　" + tray.catalog.sceneCard(sel.scene).scene + "\n全部流量按当前场景直连"
+	} else if proxy {
 		slot, target = proxySlot(sel), "当前场景　"+tray.catalog.sceneCard(sel.scene).scene+"\n只用直连和代理线路，无需账号"
 	} else {
 		sel = homeSelection()
@@ -121,12 +129,17 @@ func dialHome(auto bool) error {
 	// session never picks up a later change of the switch or port.
 	share := loadStartup().sharePort()
 	payload := packetShareRequest(sel, share)
+	if direct {
+		payload = withShare(directRequest(sel), share)
+	}
 	internet := true
 	scopeText := "按当前场景的域名、IP 和随包规则分流，默认走直连。"
 	if employeeProfile == "" {
 		scopeText = "按当前场景的域名、IP 和规则集分流，默认走直连。网址规则集会在连接前直接下载。"
 	}
-	if proxy {
+	if direct {
+		scopeText = "按当前场景的规则全部直连，不建立 AnyConnect 隧道。"
+	} else if proxy {
 		payload = withShare(proxyRequest(sel), share)
 		if d := tray.catalog.scene(sel.scene).defaultID; d != "direct" && d != "" {
 			scopeText = strings.Replace(scopeText, "默认走直连", "默认走代理线路", 1)
@@ -154,6 +167,9 @@ func dialHome(auto bool) error {
 	}
 	if !managed {
 		title, how := "连接 VPN", "将使用已保存的账号连接一次。"
+		if direct {
+			title, how = "启用场景分流", "将启用当前场景的纯直连分流，不使用 VPN 账号。"
+		}
 		if proxy {
 			title, how = "连接代理线路", "不使用 VPN，也不需要账号。"
 		}
@@ -163,7 +179,9 @@ func dialHome(auto bool) error {
 		}
 	}
 	current := homeSelection()
-	if proxy {
+	if direct {
+		current = tray.catalog.directSelection()
+	} else if proxy {
 		current = tray.catalog.proxySelection()
 	}
 	fresh, e := currentLibrary()
@@ -190,6 +208,7 @@ func dialHome(auto bool) error {
 	home.internet = internet
 	home.packet = true
 	home.proxy = proxy
+	home.direct = direct
 	home.routed = false
 	home.lastSample = time.Time{}
 	home.expanded = false

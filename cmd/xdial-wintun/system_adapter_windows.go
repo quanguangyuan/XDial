@@ -302,6 +302,34 @@ func openProxy(ctx context.Context, packet string, pins proxyPins, alias string,
 	})
 }
 
+// openDirect starts the reviewed packet engine for a manually requested
+// all-direct scene. It still uses the installed broker when available, so the
+// service owns adapter creation and cleanup just like VPN and proxy sessions.
+func openDirect(ctx context.Context, packet, alias string, check func(*systemAdapter) error, pipe net.Conn, luid winipcfg.LUID) loginResult {
+	if packet == "" {
+		return loginResult{status: adapterUnknown}
+	}
+	existing, err := ipv4Routes()
+	if err != nil {
+		return loginResult{status: adapterUnknown}
+	}
+	p, err := planDirect(existing)
+	if err != nil {
+		return loginResult{status: err.Error()}
+	}
+	if ctx.Err() != nil {
+		return loginResult{status: adapterUnknown}
+	}
+	p.v6 = true
+	return openPlanned(ctx, p, adapterLaunch{
+		alias: alias, check: check, packet: packet, pipe: pipe, luid: luid,
+		facts: newDirectFacts(p),
+		start: func(ctx context.Context, name string, a *systemAdapter) (func() error, error) {
+			return startDirectPacket(ctx, packet, name, a)
+		},
+	})
+}
+
 const adapterUnknown = "无法确认本机网络状态，已停止接入。"
 
 func ipv4Routes() ([]netip.Prefix, error) {

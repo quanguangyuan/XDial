@@ -40,6 +40,30 @@ func TestLeaseScope(t *testing.T) {
 		t.Fatal("oversize frame")
 	}
 }
+
+func TestDirectLease(t *testing.T) {
+	p, e := planDirect(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := newDirectFacts(p)
+	if f.Session != leaseDirect || len(f.Servers) != 0 || f.Gateway.IsValid() {
+		t.Fatalf("direct facts: %+v", f)
+	}
+	b, e := json.Marshal(f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := checkFacts(b, nil)
+	if e != nil || planDigest(got) != planDigest(p) {
+		t.Fatalf("direct lease disagreement: %v", e)
+	}
+	f.Gateway = netip.MustParseAddr("192.0.2.2")
+	b, _ = json.Marshal(f)
+	if _, e = checkFacts(b, nil); e == nil {
+		t.Fatal("direct lease accepted a gateway")
+	}
+}
 func TestLeaseReconnect(t *testing.T) {
 	f, p := leaseFixture(t)
 	for range 2 {

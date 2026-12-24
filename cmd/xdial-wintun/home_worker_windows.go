@@ -72,6 +72,7 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	// A proxy-only scene has no gateway and reads no account. Its servers
 	// are resolved once, over the original network, before any adapter.
 	proxy := strings.HasPrefix(payload, proxyMarker)
+	direct := strings.HasPrefix(payload, directMarker)
 	var a savedAccount
 	var pins proxyPins
 	if proxy {
@@ -84,7 +85,12 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 			windows.SetEvent(s.cleaned)
 			return loginCause(proxyStatus(e))
 		}
-	} else if a, err = readAccount(slot); err != nil || a.Server != host || s.stopped() {
+	} else if !direct {
+		if a, err = readAccount(slot); err != nil || a.Server != host || s.stopped() {
+			windows.SetEvent(s.failed)
+			return windows.SetEvent(s.cleaned)
+		}
+	} else if host != "" || s.stopped() {
 		windows.SetEvent(s.failed)
 		return windows.SetEvent(s.cleaned)
 	}
@@ -105,6 +111,8 @@ func runHomeWorker(s *traySession, id, slot, payload string) error {
 	var result loginResult
 	if proxy {
 		result = openProxy(ctx, raw, pins, homeAlias(id), (*systemAdapter).health, pipe, luid)
+	} else if direct {
+		result = openDirect(ctx, raw, homeAlias(id), (*systemAdapter).health, pipe, luid)
 	} else {
 		result = connectTunnel(ctx, host, a.User, a.Password, func(ctx context.Context, c *session.ConnSession, g netip.Addr) loginResult {
 			if pipe != nil {
